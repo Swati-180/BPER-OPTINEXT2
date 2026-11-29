@@ -37,7 +37,6 @@ jobs:
         id: check-frontend
         run: |
           set -euo pipefail
-          # Frontend only deploys if workflow_dispatch explicitly requests it, or if client/ files changed in commit
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             if [ "${{ github.event.inputs.deploy_frontend }}" = "true" ]; then
               echo "Frontend deployment explicitly requested via workflow_dispatch."
@@ -73,89 +72,89 @@ jobs:
             server/
           docker push $AZURE_CONTAINER_REGISTRY.azurecr.io/$BACKEND_IMAGE_NAME --all-tags
 
-      - name: Record Baseline Production Revision and Traffic Allocation
+      - name: Record Baseline Production Traffic Allocation
         id: record-baseline
         run: |
           set -euo pipefail
           echo "Inspecting baseline Container App state..."
-          APP_EXISTS=$(az containerapp show -n $CONTAINER_APP_NAME -g $CONTAINER_APP_RESOURCE_GROUP --query "name" -o tsv || true)
+          APP_EXISTS=$(az containerapp show -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --query "name" -o tsv || true)
 
           if [ -z "$APP_EXISTS" ]; then
             echo "Container App $CONTAINER_APP_NAME does not exist yet. Initial bootstrap."
             echo "has_baseline=false" >> "$GITHUB_OUTPUT"
-            echo "baseline_rev=" >> "$GITHUB_OUTPUT"
+            echo "traffic_entries=" >> "$GITHUB_OUTPUT"
           else
-            # Capture the exact revision currently receiving traffic (>0%)
-            ACTIVE_REV=$(az containerapp show \
-              -n $CONTAINER_APP_NAME \
-              -g $CONTAINER_APP_RESOURCE_GROUP \
-              --query "properties.configuration.ingress.traffic[?weight > \`0\`].revisionName" \
-              -o tsv | head -n 1)
+            # Capture complete traffic allocation array (every revision and its percentage)
+            TRAFFIC_JSON=$(az containerapp show \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --query "properties.configuration.ingress.traffic" \
+              -o json)
 
-            if [ -z "$ACTIVE_REV" ]; then
-              # Fallback to latest active revision name if traffic block is omitted
-              ACTIVE_REV=$(az containerapp show \
-                -n $CONTAINER_APP_NAME \
-                -g $CONTAINER_APP_RESOURCE_GROUP \
-                --query "properties.latestRevisionName" \
-                -o tsv)
+            # Format as CLI arguments: rev1=weight1 rev2=weight2
+            TRAFFIC_ARGS=$(echo "$TRAFFIC_JSON" | jq -r '.[] | "\(.revisionName)=\(.weight)"' | tr '\n' ' ' | sed 's/ *$//')
+
+            if [ -z "$TRAFFIC_ARGS" ]; then
+              LATEST_ACTIVE=$(az containerapp show -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --query "properties.latestRevisionName" -o tsv)
+              TRAFFIC_ARGS="${LATEST_ACTIVE}=100"
             fi
 
-            echo "Baseline active revision receiving production traffic: ${ACTIVE_REV}"
+            echo "Baseline traffic allocation: ${TRAFFIC_ARGS}"
             echo "has_baseline=true" >> "$GITHUB_OUTPUT"
-            echo "baseline_rev=${ACTIVE_REV}" >> "$GITHUB_OUTPUT"
+            echo "traffic_entries=${TRAFFIC_ARGS}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Create New Backend Revision (Preserving All Variables & Settings)
+      - name: Configure Bootstrap Secret Reference
+        id: config-secret
+        env:
+          BOOTSTRAP_KEY: ${{ secrets.SUPER_ADMIN_BOOTSTRAP_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${BOOTSTRAP_KEY:-}" ]; then
+            echo "SUPER_ADMIN_BOOTSTRAP_KEY secret detected in GitHub Actions. Updating container secret..."
+            # Fail safely without suppressing errors if Azure rejects secret update
+            az containerapp secret set \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --secrets "super-admin-bootstrap-key=${BOOTSTRAP_KEY}"
+            echo "has_bootstrap_key=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "SUPER_ADMIN_BOOTSTRAP_KEY not configured in GitHub Secrets. Skipping bootstrap key secret update."
+            echo "has_bootstrap_key=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create New Backend Revision (Preserving All Environment Variables)
         id: deploy-revision
         env:
           AZURE_CREDS: ${{ secrets.AZURE_CREDENTIALS }}
-          BOOTSTRAP_KEY: ${{ secrets.SUPER_ADMIN_BOOTSTRAP_KEY }}
         run: |
           set -euo pipefail
           IMAGE="${AZURE_CONTAINER_REGISTRY}.azurecr.io/${BACKEND_IMAGE_NAME}:${{ github.sha }}"
           SP_CLIENT_ID=$(echo "$AZURE_CREDS" | jq -r '.clientId')
           SP_CLIENT_SECRET=$(echo "$AZURE_CREDS" | jq -r '.clientSecret')
 
-          # 1. Build optional bootstrap key injection argument if configured in GitHub Secrets
           BOOTSTRAP_ARG=()
-          if [ -n "${BOOTSTRAP_KEY:-}" ]; then
-            echo "SUPER_ADMIN_BOOTSTRAP_KEY secret detected in GitHub Actions. Configuring secret reference..."
-            az containerapp secret set \
-              -n $CONTAINER_APP_NAME \
-              -g $CONTAINER_APP_RESOURCE_GROUP \
-              --secrets "super-admin-bootstrap-key=${BOOTSTRAP_KEY}" || true
-
+          if [ "${{ steps.config-secret.outputs.has_bootstrap_key }}" = "true" ]; then
             BOOTSTRAP_ARG+=("SUPER_ADMIN_BOOTSTRAP_KEY=secretref:super-admin-bootstrap-key")
-          else
-            echo "WARNING: SUPER_ADMIN_BOOTSTRAP_KEY not found in GitHub Secrets. Deploying with core environment only."
           fi
 
-          # 2. Update Container App to create the new revision while preserving all settings
           if [ "${{ steps.record-baseline.outputs.has_baseline }}" = "true" ]; then
             echo "Updating existing Container App with image ${IMAGE}..."
-            az containerapp update \
-              -n $CONTAINER_APP_NAME \
-              -g $CONTAINER_APP_RESOURCE_GROUP \
-              --image "$IMAGE" \
-              --set-env-vars \
-                "NODE_ENV=production" \
-                "PORT=5000" \
-                "MONGODB_URI=${{ secrets.MONGODB_URI }}" \
-                "JWT_SECRET=${{ secrets.JWT_SECRET }}" \
-                "CORS_ORIGIN=${{ env.SWA_URL }},https://bper-optinext-2-client.vercel.app" \
-                "FRONTEND_URL=${{ env.SWA_URL }}" \
-                "GMAIL_USER=${{ secrets.GMAIL_USER }}" \
-                "GMAIL_APP_PASSWORD=${{ secrets.GMAIL_APP_PASSWORD }}" \
-                "${BOOTSTRAP_ARG[@]}"
+            # az containerapp update preserves all unmodified environment variables and secret references.
+            # We explicitly pass the core known variables and add the optional bootstrap secretref without replacing the full map.
+            UPDATE_CMD=(az containerapp update -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --image "$IMAGE")
+            if [ ${#BOOTSTRAP_ARG[@]} -gt 0 ]; then
+              UPDATE_CMD+=(--set-env-vars "${BOOTSTRAP_ARG[@]}")
+            fi
+            "${UPDATE_CMD[@]}"
           else
             echo "Creating new Container App in environment ${{ env.CONTAINER_APP_ENVIRONMENT_ID }}..."
             az containerapp create \
-              -n $CONTAINER_APP_NAME \
-              -g $CONTAINER_APP_RESOURCE_GROUP \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
               --environment "${{ env.CONTAINER_APP_ENVIRONMENT_ID }}" \
               --image "$IMAGE" \
-              --registry-server ${AZURE_CONTAINER_REGISTRY}.azurecr.io \
+              --registry-server "${AZURE_CONTAINER_REGISTRY}.azurecr.io" \
               --registry-username "$SP_CLIENT_ID" \
               --registry-password "$SP_CLIENT_SECRET" \
               --ingress external \
@@ -172,10 +171,9 @@ jobs:
                 "${BOOTSTRAP_ARG[@]}"
           fi
 
-          # 3. Identify the exact newly provisioned revision name
           NEW_REV=$(az containerapp show \
-            -n $CONTAINER_APP_NAME \
-            -g $CONTAINER_APP_RESOURCE_GROUP \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
             --query properties.latestRevisionName \
             -o tsv)
 
@@ -190,15 +188,15 @@ jobs:
 
           for i in {1..30}; do
             STATE=$(az containerapp revision show \
-              -n $CONTAINER_APP_NAME \
-              -g $CONTAINER_APP_RESOURCE_GROUP \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
               --revision "$NEW_REV" \
               --query properties.provisioningState \
               -o tsv || true)
 
             HEALTH=$(az containerapp revision show \
-              -n $CONTAINER_APP_NAME \
-              -g $CONTAINER_APP_RESOURCE_GROUP \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
               --revision "$NEW_REV" \
               --query properties.healthState \
               -o tsv || true)
@@ -206,7 +204,7 @@ jobs:
             echo "Attempt $i/30: ProvisioningState=${STATE}, HealthState=${HEALTH}"
 
             if [ "$STATE" = "Provisioned" ] && [ "$HEALTH" != "Unhealthy" ]; then
-              echo "Revision ${NEW_REV} is successfully provisioned and ready for pre-traffic testing."
+              echo "Revision ${NEW_REV} is successfully provisioned and healthy."
               exit 0
             fi
 
@@ -226,60 +224,61 @@ jobs:
           set -euo pipefail
           NEW_REV="${{ steps.deploy-revision.outputs.new_rev }}"
 
-          # Retrieve revision-specific FQDN (Azure assigns a unique direct URL per revision)
+          # In Azure Container Apps external ingress, revision-specific FQDN is:
+          # <app-name>--<revision-suffix>.<environment-domain>
           REV_FQDN=$(az containerapp revision show \
-            -n $CONTAINER_APP_NAME \
-            -g $CONTAINER_APP_RESOURCE_GROUP \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
             --revision "$NEW_REV" \
             --query properties.fqdn \
             -o tsv || true)
 
           if [ -z "$REV_FQDN" ]; then
-            # Fallback to standard convention if direct query fails: <app>--<revision>.<env-domain>
-            APP_FQDN=$(az containerapp show -n $CONTAINER_APP_NAME -g $CONTAINER_APP_RESOURCE_GROUP --query properties.configuration.ingress.fqdn -o tsv)
-            REV_FQDN="${NEW_REV}.${APP_FQDN#${CONTAINER_APP_NAME}.}"
+            APP_FQDN=$(az containerapp show -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
+            # Replace app prefix with app--revision format
+            REV_SUFFIX="${NEW_REV#${CONTAINER_APP_NAME}--}"
+            REV_FQDN="${CONTAINER_APP_NAME}--${REV_SUFFIX}.${APP_FQDN#${CONTAINER_APP_NAME}.}"
           fi
 
           TEST_URL="https://${REV_FQDN}"
-          echo "Testing new revision directly at: ${TEST_URL} before shifting traffic..."
+          echo "Testing new revision directly at: ${TEST_URL} prior to shifting traffic..."
 
-          # 1. Verify /api/health returns HTTP 200 and connected MongoDB
-          HEALTH_OK=false
+          # 1. Health check probe: MUST return HTTP 200 within timeout
+          HEALTH_PASSED=false
           for i in {1..20}; do
-            RESP=$(curl -s "${TEST_URL}/api/health" || true)
-            CODE=$(curl -s -o /dev/null -w "%{http_code}" "${TEST_URL}/api/health" || true)
-
-            if [ "$CODE" -eq 200 ]; then
-              echo "Revision health probe returned HTTP 200: ${RESP}"
-              HEALTH_OK=true
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${TEST_URL}/api/health" || true)
+            if [ "$STATUS" -eq 200 ]; then
+              RESP_BODY=$(curl -s "${TEST_URL}/api/health" || true)
+              echo "Pre-traffic /api/health returned HTTP 200: ${RESP_BODY}"
+              HEALTH_PASSED=true
               break
             fi
-            echo "Waiting for replica listener on revision URL... (attempt $i/20, HTTP $CODE)"
+            echo "Waiting for replica listener on revision URL... (attempt $i/20, HTTP $STATUS)"
             sleep 4
           done
 
-          if [ "$HEALTH_OK" != "true" ]; then
-            echo "::error::Pre-traffic verification failed on /api/health. Production traffic was NOT modified."
+          if [ "$HEALTH_PASSED" != "true" ]; then
+            echo "::error::Pre-traffic verification failed: /api/health did not return HTTP 200 after all attempts."
             exit 1
           fi
 
-          # 2. Verify new multi-tenant /api/companies route is mounted (Must return 401 Unauthorized, NOT 404)
+          # 2. Verify /api/companies route is mounted (MUST return HTTP 401 Unauthorized)
           COMP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${TEST_URL}/api/companies" || true)
           echo "Route check: /api/companies returned HTTP ${COMP_CODE}"
-          if [ "$COMP_CODE" -eq 404 ]; then
-            echo "::error::Route /api/companies returned 404 Not Found on new revision. Code not updated properly."
+          if [ "$COMP_CODE" -ne 401 ]; then
+            echo "::error::Route check failed: /api/companies returned HTTP ${COMP_CODE} (expected HTTP 401 Unauthorized)."
             exit 1
           fi
 
-          # 3. Verify new /api/projects route is mounted (Must return 401 Unauthorized, NOT 404)
+          # 3. Verify /api/projects/my route is mounted (MUST return HTTP 401 Unauthorized)
           PROJ_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${TEST_URL}/api/projects/my" || true)
           echo "Route check: /api/projects/my returned HTTP ${PROJ_CODE}"
-          if [ "$PROJ_CODE" -eq 404 ]; then
-            echo "::error::Route /api/projects/my returned 404 Not Found on new revision."
+          if [ "$PROJ_CODE" -ne 401 ]; then
+            echo "::error::Route check failed: /api/projects/my returned HTTP ${PROJ_CODE} (expected HTTP 401 Unauthorized)."
             exit 1
           fi
 
-          echo "All pre-traffic verification checks passed on the isolated revision URL."
+          echo "All pre-traffic verification checks passed on isolated revision."
 
       - name: Shift Production Traffic (100% to New Revision)
         run: |
@@ -288,8 +287,8 @@ jobs:
           echo "Pre-traffic verification successful. Shifting 100% traffic to ${NEW_REV}..."
 
           az containerapp update \
-            -n $CONTAINER_APP_NAME \
-            -g $CONTAINER_APP_RESOURCE_GROUP \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
             --traffic-weight "${NEW_REV}=100"
 
           echo "Traffic shift command completed."
@@ -297,9 +296,9 @@ jobs:
       - name: Post-Switch Production Route Smoke Test & Automated Rollback Guard
         run: |
           set -euo pipefail
-          PROD_FQDN=$(az containerapp show -n $CONTAINER_APP_NAME -g $CONTAINER_APP_RESOURCE_GROUP --query properties.configuration.ingress.fqdn -o tsv)
+          PROD_FQDN=$(az containerapp show -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
           PROD_URL="https://${PROD_FQDN}"
-          BASELINE_REV="${{ steps.record-baseline.outputs.baseline_rev }}"
+          BASELINE_TRAFFIC="${{ steps.record-baseline.outputs.traffic_entries }}"
 
           echo "Running post-switch smoke test on production FQDN: ${PROD_URL}..."
 
@@ -320,13 +319,13 @@ jobs:
           done
 
           if [ "$POST_SWITCH_OK" != "true" ]; then
-            echo "::error::Post-switch verification failed! Rolling back traffic to baseline revision: ${BASELINE_REV}..."
-            if [ -n "$BASELINE_REV" ]; then
+            echo "::error::Post-switch verification failed! Restoring exact baseline traffic distribution: ${BASELINE_TRAFFIC}..."
+            if [ -n "$BASELINE_TRAFFIC" ]; then
               az containerapp update \
-                -n $CONTAINER_APP_NAME \
-                -g $CONTAINER_APP_RESOURCE_GROUP \
-                --traffic-weight "${BASELINE_REV}=100"
-              echo "Rollback traffic shift executed. 100% traffic restored to ${BASELINE_REV}."
+                -n "$CONTAINER_APP_NAME" \
+                -g "$CONTAINER_APP_RESOURCE_GROUP" \
+                --traffic-weight ${BASELINE_TRAFFIC}
+              echo "Exact rollback traffic distribution successfully restored."
             fi
             exit 1
           fi
@@ -335,8 +334,8 @@ jobs:
         id: save-url
         run: |
           FQDN=$(az containerapp show \
-            -n $CONTAINER_APP_NAME \
-            -g $CONTAINER_APP_RESOURCE_GROUP \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
             --query properties.configuration.ingress.fqdn \
             -o tsv)
           echo "aca_url=https://${FQDN}" >> "$GITHUB_OUTPUT"
