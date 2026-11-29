@@ -96,95 +96,87 @@ jobs:
             echo "traffic_args=" >> "$GITHUB_OUTPUT"
             echo "baseline_rev=" >> "$GITHUB_OUTPUT"
           else
-            # 1. Resolve currently active ready baseline revision name BEFORE deploying any new revision.
-            # CRITICAL: We query properties.latestReadyRevisionName strictly and NEVER fall back to
-            # properties.latestRevisionName, because latestRevisionName can point to an unready or failing revision.
+            # 1. Inspect activeRevisionsMode and ensure Multiple Revision Mode
+            REV_MODE=$(az containerapp show \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --query "properties.configuration.activeRevisionsMode" \
+              -o tsv || true)
+
+            echo "Current activeRevisionsMode: ${REV_MODE}"
+
+            if [ "$REV_MODE" = "Single" ]; then
+              echo "Container App is currently in Single revision mode. Transitioning to Multiple revision mode..."
+              az containerapp revision set-mode \
+                -n "$CONTAINER_APP_NAME" \
+                -g "$CONTAINER_APP_RESOURCE_GROUP" \
+                --mode multiple
+
+              # Verify transition succeeded
+              NEW_MODE=$(az containerapp show \
+                -n "$CONTAINER_APP_NAME" \
+                -g "$CONTAINER_APP_RESOURCE_GROUP" \
+                --query "properties.configuration.activeRevisionsMode" \
+                -o tsv)
+
+              if [ "$NEW_MODE" != "Multiple" ]; then
+                echo "::error::Failed to transition activeRevisionsMode to Multiple. Current mode: ${NEW_MODE}"
+                exit 1
+              fi
+              echo "Successfully transitioned activeRevisionsMode to Multiple."
+            fi
+
+            # 2. Resolve currently active ready baseline revision name strictly from latestReadyRevisionName
             BASELINE_READY_REV=$(az containerapp show \
               -n "$CONTAINER_APP_NAME" \
               -g "$CONTAINER_APP_RESOURCE_GROUP" \
               --query "properties.latestReadyRevisionName" \
               -o tsv || true)
 
-            if [ "$BASELINE_READY_REV" = "null" ]; then
-              BASELINE_READY_REV=""
-            fi
-
-            echo "Active latest ready baseline revision: ${BASELINE_READY_REV:-'(none/null)'}"
-
-            # 2. Capture complete traffic allocation array using official CLI command:
-            # az containerapp ingress traffic show
-            TRAFFIC_JSON=$(az containerapp ingress traffic show \
-              -n "$CONTAINER_APP_NAME" \
-              -g "$CONTAINER_APP_RESOURCE_GROUP" \
-              -o json || true)
-
-            if [ -z "$TRAFFIC_JSON" ] || [ "$TRAFFIC_JSON" = "null" ] || [ "$TRAFFIC_JSON" = "[]" ]; then
-              # Fallback to containerapp show if ingress traffic show is empty
-              TRAFFIC_JSON=$(az containerapp show \
-                -n "$CONTAINER_APP_NAME" \
-                -g "$CONTAINER_APP_RESOURCE_GROUP" \
-                --query "properties.configuration.ingress.traffic" \
-                -o json)
-            fi
-
-            echo "Current traffic configuration: ${TRAFFIC_JSON}"
-
-            # 3. Parse and construct exact CLI arguments for `az containerapp ingress traffic set`.
-            # CRITICAL RULES:
-            # - If baseline traffic contains latestRevision=true, resolve it EXCLUSIVELY using
-            #   properties.latestReadyRevisionName (${BASELINE_READY_REV}).
-            # - If latestReadyRevisionName is empty, null, or invalid, abort deployment immediately.
-            # - Never fall back to latestRevisionName.
-            # - If no traffic entry uses latestRevision=true, do not require latestReadyRevisionName.
-            TRAFFIC_ARGS=$(node -e '
-              const traffic = JSON.parse(process.argv[1]);
-              const readyRev = (process.argv[2] || "").trim();
-
-              if (!Array.isArray(traffic) || traffic.length === 0) {
-                console.error("Baseline traffic array is empty or invalid.");
-                process.exit(1);
-              }
-              const revWeights = [];
-              const lblWeights = [];
-              let total = 0;
-              for (const entry of traffic) {
-                const w = parseInt(entry.weight, 10);
-                if (isNaN(w)) {
-                  console.error("Invalid weight in entry: " + JSON.stringify(entry));
-                  process.exit(1);
-                }
-                total += w;
-                if (entry.label && String(entry.label).trim()) {
-                  lblWeights.push(String(entry.label).trim() + "=" + w);
-                } else if (entry.latestRevision === true) {
-                  // Must resolve strictly to latestReadyRevisionName
-                  if (!readyRev || readyRev === "null") {
-                    console.error("Baseline traffic entry has latestRevision=true, but properties.latestReadyRevisionName is empty or null. Aborting for safety.");
-                    process.exit(1);
-                  }
-                  revWeights.push(readyRev + "=" + w);
-                } else if (entry.revisionName && String(entry.revisionName).trim()) {
-                  revWeights.push(String(entry.revisionName).trim() + "=" + w);
-                } else {
-                  console.error("Unresolvable entry (no label, latestRevision, or revisionName): " + JSON.stringify(entry));
-                  process.exit(1);
-                }
-              }
-              if (total !== 100) {
-                console.error("Baseline traffic weights do not total 100%: total is " + total + "%");
-                process.exit(1);
-              }
-              const parts = [];
-              if (revWeights.length > 0) parts.push("--revision-weight", ...revWeights);
-              if (lblWeights.length > 0) parts.push("--label-weight", ...lblWeights);
-              console.log(parts.join(" "));
-            ' "$TRAFFIC_JSON" "$BASELINE_READY_REV")
-
-            if [ -z "$TRAFFIC_ARGS" ]; then
-              echo "::error::Could not construct baseline traffic arguments. Aborting deployment for safety."
+            if [ -z "$BASELINE_READY_REV" ] || [ "$BASELINE_READY_REV" = "null" ]; then
+              echo "::error::properties.latestReadyRevisionName is empty or null. Cannot determine healthy baseline revision."
               exit 1
             fi
 
+            echo "Active latest ready baseline revision: ${BASELINE_READY_REV}"
+
+            # 3. Explicitly pin 100% production traffic to the healthy baseline revision.
+            # This replaces any moving `latestRevision=true` pointer with an explicit revision weight,
+            # ensuring that the upcoming deployment receives 0% production traffic during testing.
+            echo "Pinning 100% production traffic explicitly to ${BASELINE_READY_REV}..."
+            az containerapp ingress traffic set \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --revision-weight "${BASELINE_READY_REV}=100"
+
+            # 4. Verify traffic is explicitly pinned 100% to BASELINE_READY_REV
+            VERIFY_JSON=$(az containerapp ingress traffic show \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              -o json)
+
+            PIN_CHECK=$(node -e '
+              const traffic = JSON.parse(process.argv[1]);
+              const targetRev = process.argv[2];
+              if (!Array.isArray(traffic) || traffic.length !== 1) {
+                console.error("Traffic array length is not 1: " + JSON.stringify(traffic));
+                process.exit(1);
+              }
+              const entry = traffic[0];
+              if (entry.revisionName !== targetRev || parseInt(entry.weight, 10) !== 100 || entry.latestRevision === true) {
+                console.error("Traffic is not explicitly pinned 100% to target revision: " + JSON.stringify(entry));
+                process.exit(1);
+              }
+              console.log("PINNED_OK");
+            ' "$VERIFY_JSON" "$BASELINE_READY_REV" || true)
+
+            if [ "$PIN_CHECK" != "PINNED_OK" ]; then
+              echo "::error::Traffic verification failed: 100% traffic is not pinned to ${BASELINE_READY_REV}."
+              exit 1
+            fi
+            echo "Verified: 100% production traffic is explicitly pinned to ${BASELINE_READY_REV}."
+
+            TRAFFIC_ARGS="--revision-weight ${BASELINE_READY_REV}=100"
             echo "Baseline traffic arguments for rollback: ${TRAFFIC_ARGS}"
             echo "has_baseline=true" >> "$GITHUB_OUTPUT"
             echo "traffic_args=${TRAFFIC_ARGS}" >> "$GITHUB_OUTPUT"
