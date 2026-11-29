@@ -140,13 +140,25 @@ jobs:
                 process.exit(1);
               }
               const entry = traffic[0];
+              if (!entry || typeof entry !== "object") {
+                console.error("Traffic entry is invalid or not an object: " + JSON.stringify(entry));
+                process.exit(1);
+              }
               if (entry.label && String(entry.label).trim()) {
                 console.error("Unexpected traffic label detected: " + entry.label + ". Cannot automatically override without operator review.");
                 process.exit(1);
               }
-              const w = parseInt(entry.weight, 10);
-              if (w !== 100) {
-                console.error("Baseline traffic weight is not 100%: " + w + "%.");
+              // Validate weight strictly as numeric 100 without permissive parsing
+              const w = entry.weight;
+              if (typeof w !== "number" || !Number.isInteger(w) || w !== 100) {
+                console.error("Baseline traffic weight is not strictly numeric integer 100: " + JSON.stringify(w));
+                process.exit(1);
+              }
+              // Validate target identity explicitly: accept latestRevision === true OR non-empty revisionName string
+              const hasLatest = entry.latestRevision === true;
+              const hasRevisionName = typeof entry.revisionName === "string" && entry.revisionName.trim().length > 0;
+              if (!hasLatest && !hasRevisionName) {
+                console.error("Traffic entry lacks explicit target identity (must have latestRevision === true or valid non-empty revisionName): " + JSON.stringify(entry));
                 process.exit(1);
               }
               console.log("TRAFFIC_STRUCTURE_VALID");
