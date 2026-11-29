@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Determine If Frontend Deployment Is Required
         id: check-frontend
@@ -46,11 +46,22 @@ jobs:
               echo "frontend_needed=false" >> "$GITHUB_OUTPUT"
             fi
           else
-            if git diff --name-only HEAD~1 HEAD | grep -q "^client/"; then
-              echo "Client code modifications detected in commit. Frontend deployment will run."
+            BEFORE_SHA="${{ github.event.before }}"
+            # Handle brand new branch / first push (all zeros) by comparing against Git's canonical empty tree
+            if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+              EMPTY_TREE=$(git hash-object -t tree /dev/null 2>/dev/null || echo "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+              BASE_REF="$EMPTY_TREE"
+              echo "Initial branch push detected. Comparing against Git empty tree: ${BASE_REF}"
+            else
+              BASE_REF="$BEFORE_SHA"
+              echo "Push event detected. Comparing ${BASE_REF}...HEAD across all commits in push..."
+            fi
+
+            if git diff --name-only "$BASE_REF" HEAD | grep -q "^client/"; then
+              echo "Client code modifications detected in push. Frontend deployment will run."
               echo "frontend_needed=true" >> "$GITHUB_OUTPUT"
             else
-              echo "No client/ code changes detected. Frontend deployment skipped."
+              echo "No client/ code changes detected in push. Frontend deployment skipped."
               echo "frontend_needed=false" >> "$GITHUB_OUTPUT"
             fi
           fi
