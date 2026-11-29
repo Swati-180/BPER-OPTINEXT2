@@ -85,22 +85,20 @@ jobs:
             echo "traffic_args=" >> "$GITHUB_OUTPUT"
             echo "baseline_rev=" >> "$GITHUB_OUTPUT"
           else
-            # 1. Resolve currently active concrete baseline revision name BEFORE deploying any new revision
-            BASELINE_REV=$(az containerapp show \
+            # 1. Resolve currently active ready baseline revision name BEFORE deploying any new revision.
+            # CRITICAL: We query properties.latestReadyRevisionName strictly and NEVER fall back to
+            # properties.latestRevisionName, because latestRevisionName can point to an unready or failing revision.
+            BASELINE_READY_REV=$(az containerapp show \
               -n "$CONTAINER_APP_NAME" \
               -g "$CONTAINER_APP_RESOURCE_GROUP" \
               --query "properties.latestReadyRevisionName" \
               -o tsv || true)
 
-            if [ -z "$BASELINE_REV" ] || [ "$BASELINE_REV" = "null" ]; then
-              BASELINE_REV=$(az containerapp show \
-                -n "$CONTAINER_APP_NAME" \
-                -g "$CONTAINER_APP_RESOURCE_GROUP" \
-                --query "properties.latestRevisionName" \
-                -o tsv)
+            if [ "$BASELINE_READY_REV" = "null" ]; then
+              BASELINE_READY_REV=""
             fi
 
-            echo "Active concrete baseline revision: ${BASELINE_REV}"
+            echo "Active latest ready baseline revision: ${BASELINE_READY_REV:-'(none/null)'}"
 
             # 2. Capture complete traffic allocation array using official CLI command:
             # az containerapp ingress traffic show
@@ -121,12 +119,15 @@ jobs:
             echo "Current traffic configuration: ${TRAFFIC_JSON}"
 
             # 3. Parse and construct exact CLI arguments for `az containerapp ingress traffic set`.
-            # CRITICAL: If an entry has `latestRevision: true`, resolve it immediately to the
-            # concrete baseline revision name (${BASELINE_REV}). Never store moving `latest=weight`
-            # because after a new revision is created, `latest` points to the new/failed deployment!
+            # CRITICAL RULES:
+            # - If baseline traffic contains latestRevision=true, resolve it EXCLUSIVELY using
+            #   properties.latestReadyRevisionName (${BASELINE_READY_REV}).
+            # - If latestReadyRevisionName is empty, null, or invalid, abort deployment immediately.
+            # - Never fall back to latestRevisionName.
+            # - If no traffic entry uses latestRevision=true, do not require latestReadyRevisionName.
             TRAFFIC_ARGS=$(node -e '
               const traffic = JSON.parse(process.argv[1]);
-              const baselineRev = (process.argv[2] || "").trim();
+              const readyRev = (process.argv[2] || "").trim();
 
               if (!Array.isArray(traffic) || traffic.length === 0) {
                 console.error("Baseline traffic array is empty or invalid.");
@@ -145,12 +146,12 @@ jobs:
                 if (entry.label && String(entry.label).trim()) {
                   lblWeights.push(String(entry.label).trim() + "=" + w);
                 } else if (entry.latestRevision === true) {
-                  // Resolve moving latest pointer to concrete baseline revision name
-                  if (!baselineRev) {
-                    console.error("latestRevision is true, but baseline concrete revision name could not be resolved.");
+                  // Must resolve strictly to latestReadyRevisionName
+                  if (!readyRev || readyRev === "null") {
+                    console.error("Baseline traffic entry has latestRevision=true, but properties.latestReadyRevisionName is empty or null. Aborting for safety.");
                     process.exit(1);
                   }
-                  revWeights.push(baselineRev + "=" + w);
+                  revWeights.push(readyRev + "=" + w);
                 } else if (entry.revisionName && String(entry.revisionName).trim()) {
                   revWeights.push(String(entry.revisionName).trim() + "=" + w);
                 } else {
@@ -166,7 +167,7 @@ jobs:
               if (revWeights.length > 0) parts.push("--revision-weight", ...revWeights);
               if (lblWeights.length > 0) parts.push("--label-weight", ...lblWeights);
               console.log(parts.join(" "));
-            ' "$TRAFFIC_JSON" "$BASELINE_REV")
+            ' "$TRAFFIC_JSON" "$BASELINE_READY_REV")
 
             if [ -z "$TRAFFIC_ARGS" ]; then
               echo "::error::Could not construct baseline traffic arguments. Aborting deployment for safety."
@@ -176,7 +177,7 @@ jobs:
             echo "Baseline traffic arguments for rollback: ${TRAFFIC_ARGS}"
             echo "has_baseline=true" >> "$GITHUB_OUTPUT"
             echo "traffic_args=${TRAFFIC_ARGS}" >> "$GITHUB_OUTPUT"
-            echo "baseline_rev=${BASELINE_REV}" >> "$GITHUB_OUTPUT"
+            echo "baseline_rev=${BASELINE_READY_REV}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Configure Bootstrap Secret Reference
