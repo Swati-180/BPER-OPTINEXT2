@@ -82,26 +82,74 @@ jobs:
           if [ -z "$APP_EXISTS" ]; then
             echo "Container App $CONTAINER_APP_NAME does not exist yet. Initial bootstrap."
             echo "has_baseline=false" >> "$GITHUB_OUTPUT"
-            echo "traffic_entries=" >> "$GITHUB_OUTPUT"
+            echo "traffic_args=" >> "$GITHUB_OUTPUT"
           else
-            # Capture complete traffic allocation array (every revision and its percentage)
-            TRAFFIC_JSON=$(az containerapp show \
+            # Capture complete traffic allocation array using official CLI command:
+            # az containerapp ingress traffic show
+            TRAFFIC_JSON=$(az containerapp ingress traffic show \
               -n "$CONTAINER_APP_NAME" \
               -g "$CONTAINER_APP_RESOURCE_GROUP" \
-              --query "properties.configuration.ingress.traffic" \
-              -o json)
+              -o json || true)
 
-            # Format as CLI arguments: rev1=weight1 rev2=weight2
-            TRAFFIC_ARGS=$(echo "$TRAFFIC_JSON" | jq -r '.[] | "\(.revisionName)=\(.weight)"' | tr '\n' ' ' | sed 's/ *$//')
-
-            if [ -z "$TRAFFIC_ARGS" ]; then
-              LATEST_ACTIVE=$(az containerapp show -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --query "properties.latestRevisionName" -o tsv)
-              TRAFFIC_ARGS="${LATEST_ACTIVE}=100"
+            if [ -z "$TRAFFIC_JSON" ] || [ "$TRAFFIC_JSON" = "null" ] || [ "$TRAFFIC_JSON" = "[]" ]; then
+              # Fallback to containerapp show if ingress traffic show is empty
+              TRAFFIC_JSON=$(az containerapp show \
+                -n "$CONTAINER_APP_NAME" \
+                -g "$CONTAINER_APP_RESOURCE_GROUP" \
+                --query "properties.configuration.ingress.traffic" \
+                -o json)
             fi
 
-            echo "Baseline traffic allocation: ${TRAFFIC_ARGS}"
+            echo "Current traffic configuration: ${TRAFFIC_JSON}"
+
+            # Parse and construct exact CLI arguments for `az containerapp ingress traffic set`
+            # Handles revision-weight (specific revisions or latest) and label-weight (revision labels).
+            # If traffic data cannot be cleanly parsed or sum != 100, fails safely before any changes.
+            TRAFFIC_ARGS=$(node -e '
+              const traffic = JSON.parse(process.argv[1]);
+              if (!Array.isArray(traffic) || traffic.length === 0) {
+                console.error("Baseline traffic array is empty or invalid.");
+                process.exit(1);
+              }
+              const revWeights = [];
+              const lblWeights = [];
+              let total = 0;
+              for (const entry of traffic) {
+                const w = parseInt(entry.weight, 10);
+                if (isNaN(w)) {
+                  console.error("Invalid weight in entry: " + JSON.stringify(entry));
+                  process.exit(1);
+                }
+                total += w;
+                if (entry.label && String(entry.label).trim()) {
+                  lblWeights.push(String(entry.label).trim() + "=" + w);
+                } else if (entry.latestRevision === true) {
+                  revWeights.push("latest=" + w);
+                } else if (entry.revisionName && String(entry.revisionName).trim()) {
+                  revWeights.push(String(entry.revisionName).trim() + "=" + w);
+                } else {
+                  console.error("Unresolvable entry (no label, latestRevision, or revisionName): " + JSON.stringify(entry));
+                  process.exit(1);
+                }
+              }
+              if (total !== 100) {
+                console.error("Baseline traffic weights do not total 100%: total is " + total + "%");
+                process.exit(1);
+              }
+              const parts = [];
+              if (revWeights.length > 0) parts.push("--revision-weight", ...revWeights);
+              if (lblWeights.length > 0) parts.push("--label-weight", ...lblWeights);
+              console.log(parts.join(" "));
+            ' "$TRAFFIC_JSON")
+
+            if [ -z "$TRAFFIC_ARGS" ]; then
+              echo "::error::Could not construct baseline traffic arguments. Aborting deployment for safety."
+              exit 1
+            fi
+
+            echo "Baseline traffic arguments for rollback: ${TRAFFIC_ARGS}"
             echo "has_baseline=true" >> "$GITHUB_OUTPUT"
-            echo "traffic_entries=${TRAFFIC_ARGS}" >> "$GITHUB_OUTPUT"
+            echo "traffic_args=${TRAFFIC_ARGS}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Configure Bootstrap Secret Reference
@@ -284,21 +332,23 @@ jobs:
         run: |
           set -euo pipefail
           NEW_REV="${{ steps.deploy-revision.outputs.new_rev }}"
-          echo "Pre-traffic verification successful. Shifting 100% traffic to ${NEW_REV}..."
+          echo "Pre-traffic verification successful. Shifting 100% traffic to ${NEW_REV} via az containerapp ingress traffic set..."
 
-          az containerapp update \
+          # Official Azure CLI command for traffic management in Azure Container Apps:
+          # az containerapp ingress traffic set --revision-weight <revision>=100
+          az containerapp ingress traffic set \
             -n "$CONTAINER_APP_NAME" \
             -g "$CONTAINER_APP_RESOURCE_GROUP" \
-            --traffic-weight "${NEW_REV}=100"
+            --revision-weight "${NEW_REV}=100"
 
-          echo "Traffic shift command completed."
+          echo "Traffic shift command completed successfully."
 
       - name: Post-Switch Production Route Smoke Test & Automated Rollback Guard
         run: |
           set -euo pipefail
           PROD_FQDN=$(az containerapp show -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
           PROD_URL="https://${PROD_FQDN}"
-          BASELINE_TRAFFIC="${{ steps.record-baseline.outputs.traffic_entries }}"
+          BASELINE_TRAFFIC="${{ steps.record-baseline.outputs.traffic_args }}"
 
           echo "Running post-switch smoke test on production FQDN: ${PROD_URL}..."
 
@@ -319,12 +369,13 @@ jobs:
           done
 
           if [ "$POST_SWITCH_OK" != "true" ]; then
-            echo "::error::Post-switch verification failed! Restoring exact baseline traffic distribution: ${BASELINE_TRAFFIC}..."
+            echo "::error::Post-switch verification failed! Restoring exact baseline traffic distribution..."
             if [ -n "$BASELINE_TRAFFIC" ]; then
-              az containerapp update \
+              echo "Executing rollback: az containerapp ingress traffic set -n $CONTAINER_APP_NAME -g $CONTAINER_APP_RESOURCE_GROUP ${BASELINE_TRAFFIC}"
+              az containerapp ingress traffic set \
                 -n "$CONTAINER_APP_NAME" \
                 -g "$CONTAINER_APP_RESOURCE_GROUP" \
-                --traffic-weight ${BASELINE_TRAFFIC}
+                ${BASELINE_TRAFFIC}
               echo "Exact rollback traffic distribution successfully restored."
             fi
             exit 1
