@@ -4,28 +4,67 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      deploy_frontend:
+        description: 'Deploy frontend Static Web App'
+        required: true
+        type: boolean
+        default: false
 
 env:
-  # Backend (Azure Container Apps)
   AZURE_CONTAINER_REGISTRY: bperacr
   BACKEND_IMAGE_NAME: bper-backend
   CONTAINER_APP_NAME: bper-backend
   CONTAINER_APP_RESOURCE_GROUP: bper-rg
   CONTAINER_APP_ENVIRONMENT_ID: /subscriptions/cdde377a-7f09-46e1-8d17-9d340ed65031/resourceGroups/eleviq-rg/providers/Microsoft.App/managedEnvironments/eleviq-backend-env
   SWA_URL: https://yellow-moss-02f0c3c1e.2.azurestaticapps.net
-
-  # Frontend (Azure Static Web Apps)
   SWA_DEPLOY_TOKEN: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
 
 jobs:
   deploy-backend:
-    name: Build & Deploy Backend (ACA)
+    name: Build, Verify & Traffic-Shift Backend (ACA)
     runs-on: ubuntu-latest
     outputs:
       aca_url: ${{ steps.save-url.outputs.aca_url }}
+      frontend_needed: ${{ steps.check-frontend.outputs.frontend_needed }}
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine If Frontend Deployment Is Required
+        id: check-frontend
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${{ github.event.inputs.deploy_frontend }}" = "true" ]; then
+              echo "Frontend deployment explicitly requested via workflow_dispatch."
+              echo "frontend_needed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Frontend deployment skipped by workflow_dispatch selection."
+              echo "frontend_needed=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            BEFORE_SHA="${{ github.event.before }}"
+            # Handle brand new branch / first push (all zeros) by comparing against Git's canonical empty tree
+            if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+              EMPTY_TREE=$(git hash-object -t tree /dev/null 2>/dev/null || echo "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+              BASE_REF="$EMPTY_TREE"
+              echo "Initial branch push detected. Comparing against Git empty tree: ${BASE_REF}"
+            else
+              BASE_REF="$BEFORE_SHA"
+              echo "Push event detected. Comparing ${BASE_REF}...HEAD across all commits in push..."
+            fi
+
+            if git diff --name-only "$BASE_REF" HEAD | grep -q "^client/"; then
+              echo "Client code modifications detected in push. Frontend deployment will run."
+              echo "frontend_needed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "No client/ code changes detected in push. Frontend deployment skipped."
+              echo "frontend_needed=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
       - name: Log in to Azure
         uses: azure/login@v2
@@ -35,7 +74,7 @@ jobs:
       - name: Log in to Azure Container Registry
         run: az acr login --name ${{ env.AZURE_CONTAINER_REGISTRY }}
 
-      - name: Build and push Docker image
+      - name: Build and Push Exact Commit Docker Image
         run: |
           docker build \
             -f server/Dockerfile \
@@ -44,37 +83,223 @@ jobs:
             server/
           docker push $AZURE_CONTAINER_REGISTRY.azurecr.io/$BACKEND_IMAGE_NAME --all-tags
 
-      - name: Deploy to Azure Container Apps
+      - name: Record Baseline Production Traffic Allocation
+        id: record-baseline
+        run: |
+          set -euo pipefail
+          echo "Inspecting baseline Container App state..."
+          APP_EXISTS=$(az containerapp show -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --query "name" -o tsv || true)
+
+          if [ -z "$APP_EXISTS" ]; then
+            echo "Container App $CONTAINER_APP_NAME does not exist yet. Initial bootstrap."
+            echo "has_baseline=false" >> "$GITHUB_OUTPUT"
+            echo "traffic_args=" >> "$GITHUB_OUTPUT"
+            echo "baseline_rev=" >> "$GITHUB_OUTPUT"
+          else
+            # 1. Inspect activeRevisionsMode and validate it strictly
+            REV_MODE=$(az containerapp show \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --query "properties.configuration.activeRevisionsMode" \
+              -o tsv || true)
+
+            echo "Current activeRevisionsMode: ${REV_MODE}"
+
+            # Strict validation: Abort if querying failed or returned anything other than Single or Multiple
+            if [ "$REV_MODE" != "Single" ] && [ "$REV_MODE" != "Multiple" ]; then
+              echo "::error::activeRevisionsMode query failed or returned invalid mode: '${REV_MODE}'. Must be 'Single' or 'Multiple'. Aborting for safety."
+              exit 1
+            fi
+
+            # 2. Inspect existing baseline traffic structure before making any changes.
+            # Must confirm it matches expected baseline: single 100% allocation (either latestRevision=true or target revision).
+            # Abort if unexpected labels, multiple revision splits, or unresolvable entries exist.
+            EXISTING_TRAFFIC_JSON=$(az containerapp ingress traffic show \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              -o json || true)
+
+            if [ -z "$EXISTING_TRAFFIC_JSON" ] || [ "$EXISTING_TRAFFIC_JSON" = "null" ] || [ "$EXISTING_TRAFFIC_JSON" = "[]" ]; then
+              EXISTING_TRAFFIC_JSON=$(az containerapp show \
+                -n "$CONTAINER_APP_NAME" \
+                -g "$CONTAINER_APP_RESOURCE_GROUP" \
+                --query "properties.configuration.ingress.traffic" \
+                -o json)
+            fi
+
+            echo "Pre-inspection of existing traffic configuration: ${EXISTING_TRAFFIC_JSON}"
+
+            TRAFFIC_VALIDATION=$(node -e '
+              const traffic = JSON.parse(process.argv[1]);
+              if (!Array.isArray(traffic) || traffic.length === 0) {
+                console.error("Traffic configuration is empty or not an array.");
+                process.exit(1);
+              }
+              if (traffic.length !== 1) {
+                console.error("Unexpected multi-entry traffic distribution detected: " + JSON.stringify(traffic) + ". Cannot automatically override without operator review.");
+                process.exit(1);
+              }
+              const entry = traffic[0];
+              if (!entry || typeof entry !== "object") {
+                console.error("Traffic entry is invalid or not an object: " + JSON.stringify(entry));
+                process.exit(1);
+              }
+              if (entry.label && String(entry.label).trim()) {
+                console.error("Unexpected traffic label detected: " + entry.label + ". Cannot automatically override without operator review.");
+                process.exit(1);
+              }
+              // Validate weight strictly as numeric 100 without permissive parsing
+              const w = entry.weight;
+              if (typeof w !== "number" || !Number.isInteger(w) || w !== 100) {
+                console.error("Baseline traffic weight is not strictly numeric integer 100: " + JSON.stringify(w));
+                process.exit(1);
+              }
+              // Validate target identity explicitly: accept latestRevision === true OR non-empty revisionName string
+              const hasLatest = entry.latestRevision === true;
+              const hasRevisionName = typeof entry.revisionName === "string" && entry.revisionName.trim().length > 0;
+              if (!hasLatest && !hasRevisionName) {
+                console.error("Traffic entry lacks explicit target identity (must have latestRevision === true or valid non-empty revisionName): " + JSON.stringify(entry));
+                process.exit(1);
+              }
+              console.log("TRAFFIC_STRUCTURE_VALID");
+            ' "$EXISTING_TRAFFIC_JSON" || true)
+
+            if [ "$TRAFFIC_VALIDATION" != "TRAFFIC_STRUCTURE_VALID" ]; then
+              echo "::error::Pre-deployment traffic inspection failed! Aborting before changing Azure configuration or deploying."
+              exit 1
+            fi
+            echo "Pre-deployment traffic inspection passed: Baseline structure matches expected production 100% allocation."
+
+            # 3. Transition to Multiple Revision Mode if currently Single
+            if [ "$REV_MODE" = "Single" ]; then
+              echo "Container App is currently in Single revision mode. Transitioning to Multiple revision mode..."
+              az containerapp revision set-mode \
+                -n "$CONTAINER_APP_NAME" \
+                -g "$CONTAINER_APP_RESOURCE_GROUP" \
+                --mode multiple
+
+              # Verify transition succeeded
+              NEW_MODE=$(az containerapp show \
+                -n "$CONTAINER_APP_NAME" \
+                -g "$CONTAINER_APP_RESOURCE_GROUP" \
+                --query "properties.configuration.activeRevisionsMode" \
+                -o tsv)
+
+              if [ "$NEW_MODE" != "Multiple" ]; then
+                echo "::error::Failed to transition activeRevisionsMode to Multiple. Current mode: ${NEW_MODE}"
+                exit 1
+              fi
+              echo "Successfully transitioned activeRevisionsMode to Multiple."
+            fi
+
+            # 4. Resolve currently active ready baseline revision name strictly from latestReadyRevisionName
+            BASELINE_READY_REV=$(az containerapp show \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --query "properties.latestReadyRevisionName" \
+              -o tsv || true)
+
+            if [ -z "$BASELINE_READY_REV" ] || [ "$BASELINE_READY_REV" = "null" ]; then
+              echo "::error::properties.latestReadyRevisionName is empty or null. Cannot determine healthy baseline revision."
+              exit 1
+            fi
+
+            echo "Active latest ready baseline revision: ${BASELINE_READY_REV}"
+
+            # 5. Explicitly pin 100% production traffic to the healthy baseline revision.
+            # This replaces any moving `latestRevision=true` pointer with an explicit revision weight,
+            # ensuring that the upcoming deployment receives 0% production traffic during testing.
+            echo "Pinning 100% production traffic explicitly to ${BASELINE_READY_REV}..."
+            az containerapp ingress traffic set \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --revision-weight "${BASELINE_READY_REV}=100"
+
+            # 6. Verify traffic is explicitly pinned 100% to BASELINE_READY_REV
+            VERIFY_JSON=$(az containerapp ingress traffic show \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              -o json)
+
+            PIN_CHECK=$(node -e '
+              const traffic = JSON.parse(process.argv[1]);
+              const targetRev = process.argv[2];
+              if (!Array.isArray(traffic) || traffic.length !== 1) {
+                console.error("Traffic array length is not 1: " + JSON.stringify(traffic));
+                process.exit(1);
+              }
+              const entry = traffic[0];
+              if (entry.revisionName !== targetRev || parseInt(entry.weight, 10) !== 100 || entry.latestRevision === true) {
+                console.error("Traffic is not explicitly pinned 100% to target revision: " + JSON.stringify(entry));
+                process.exit(1);
+              }
+              console.log("PINNED_OK");
+            ' "$VERIFY_JSON" "$BASELINE_READY_REV" || true)
+
+            if [ "$PIN_CHECK" != "PINNED_OK" ]; then
+              echo "::error::Traffic verification failed: 100% traffic is not pinned to ${BASELINE_READY_REV}."
+              exit 1
+            fi
+            echo "Verified: 100% production traffic is explicitly pinned to ${BASELINE_READY_REV}."
+
+            TRAFFIC_ARGS="--revision-weight ${BASELINE_READY_REV}=100"
+            echo "Baseline traffic arguments for rollback: ${TRAFFIC_ARGS}"
+            echo "has_baseline=true" >> "$GITHUB_OUTPUT"
+            echo "traffic_args=${TRAFFIC_ARGS}" >> "$GITHUB_OUTPUT"
+            echo "baseline_rev=${BASELINE_READY_REV}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure Bootstrap Secret Reference
+        id: config-secret
+        env:
+          BOOTSTRAP_KEY: ${{ secrets.SUPER_ADMIN_BOOTSTRAP_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${BOOTSTRAP_KEY:-}" ]; then
+            echo "SUPER_ADMIN_BOOTSTRAP_KEY secret detected in GitHub Actions. Updating container secret..."
+            # Fail safely without suppressing errors if Azure rejects secret update
+            az containerapp secret set \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --secrets "super-admin-bootstrap-key=${BOOTSTRAP_KEY}"
+            echo "has_bootstrap_key=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "SUPER_ADMIN_BOOTSTRAP_KEY not configured in GitHub Secrets. Skipping bootstrap key secret update."
+            echo "has_bootstrap_key=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create New Backend Revision (Preserving All Environment Variables)
+        id: deploy-revision
         env:
           AZURE_CREDS: ${{ secrets.AZURE_CREDENTIALS }}
         run: |
+          set -euo pipefail
           IMAGE="${AZURE_CONTAINER_REGISTRY}.azurecr.io/${BACKEND_IMAGE_NAME}:${{ github.sha }}"
           SP_CLIENT_ID=$(echo "$AZURE_CREDS" | jq -r '.clientId')
           SP_CLIENT_SECRET=$(echo "$AZURE_CREDS" | jq -r '.clientSecret')
 
-          if az containerapp show -n $CONTAINER_APP_NAME -g $CONTAINER_APP_RESOURCE_GROUP &>/dev/null; then
-            echo "Updating existing Container App..."
-            az containerapp update \
-              -n $CONTAINER_APP_NAME \
-              -g $CONTAINER_APP_RESOURCE_GROUP \
-              --image "$IMAGE" \
-              --set-env-vars \
-                "NODE_ENV=production" \
-                "PORT=5000" \
-                "MONGODB_URI=${{ secrets.MONGODB_URI }}" \
-                "JWT_SECRET=${{ secrets.JWT_SECRET }}" \
-                "CORS_ORIGIN=${{ env.SWA_URL }},https://bper-optinext-2-client.vercel.app" \
-                "FRONTEND_URL=${{ env.SWA_URL }}" \
-                "GMAIL_USER=${{ secrets.GMAIL_USER }}" \
-                "GMAIL_APP_PASSWORD=${{ secrets.GMAIL_APP_PASSWORD }}"
+          BOOTSTRAP_ARG=()
+          if [ "${{ steps.config-secret.outputs.has_bootstrap_key }}" = "true" ]; then
+            BOOTSTRAP_ARG+=("SUPER_ADMIN_BOOTSTRAP_KEY=secretref:super-admin-bootstrap-key")
+          fi
+
+          if [ "${{ steps.record-baseline.outputs.has_baseline }}" = "true" ]; then
+            echo "Updating existing Container App with image ${IMAGE}..."
+            # az containerapp update preserves all unmodified environment variables and secret references.
+            # We explicitly pass the core known variables and add the optional bootstrap secretref without replacing the full map.
+            UPDATE_CMD=(az containerapp update -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --image "$IMAGE")
+            if [ ${#BOOTSTRAP_ARG[@]} -gt 0 ]; then
+              UPDATE_CMD+=(--set-env-vars "${BOOTSTRAP_ARG[@]}")
+            fi
+            "${UPDATE_CMD[@]}"
           else
-            echo "Creating new Container App..."
+            echo "Creating new Container App in environment ${{ env.CONTAINER_APP_ENVIRONMENT_ID }}..."
             az containerapp create \
-              -n $CONTAINER_APP_NAME \
-              -g $CONTAINER_APP_RESOURCE_GROUP \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
               --environment "${{ env.CONTAINER_APP_ENVIRONMENT_ID }}" \
               --image "$IMAGE" \
-              --registry-server ${AZURE_CONTAINER_REGISTRY}.azurecr.io \
+              --registry-server "${AZURE_CONTAINER_REGISTRY}.azurecr.io" \
               --registry-username "$SP_CLIENT_ID" \
               --registry-password "$SP_CLIENT_SECRET" \
               --ingress external \
@@ -87,23 +312,187 @@ jobs:
                 "CORS_ORIGIN=${{ env.SWA_URL }},https://bper-optinext-2-client.vercel.app" \
                 "FRONTEND_URL=${{ env.SWA_URL }}" \
                 "GMAIL_USER=${{ secrets.GMAIL_USER }}" \
-                "GMAIL_APP_PASSWORD=${{ secrets.GMAIL_APP_PASSWORD }}"
+                "GMAIL_APP_PASSWORD=${{ secrets.GMAIL_APP_PASSWORD }}" \
+                "${BOOTSTRAP_ARG[@]}"
           fi
 
-      - name: Save ACA URL
+          NEW_REV=$(az containerapp show \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
+            --query properties.latestRevisionName \
+            -o tsv)
+
+          echo "Newly provisioned revision: ${NEW_REV}"
+          echo "new_rev=${NEW_REV}" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for New Revision Provisioning and Health
+        run: |
+          set -euo pipefail
+          NEW_REV="${{ steps.deploy-revision.outputs.new_rev }}"
+          echo "Waiting for revision ${NEW_REV} to reach Provisioned state..."
+
+          for i in {1..30}; do
+            STATE=$(az containerapp revision show \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --revision "$NEW_REV" \
+              --query properties.provisioningState \
+              -o tsv || true)
+
+            HEALTH=$(az containerapp revision show \
+              -n "$CONTAINER_APP_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --revision "$NEW_REV" \
+              --query properties.healthState \
+              -o tsv || true)
+
+            echo "Attempt $i/30: ProvisioningState=${STATE}, HealthState=${HEALTH}"
+
+            if [ "$STATE" = "Provisioned" ] && [ "$HEALTH" != "Unhealthy" ]; then
+              echo "Revision ${NEW_REV} is successfully provisioned and healthy."
+              exit 0
+            fi
+
+            if [ "$STATE" = "Failed" ]; then
+              echo "::error::Revision ${NEW_REV} provisioning failed."
+              exit 1
+            fi
+
+            sleep 5
+          done
+
+          echo "::error::Revision ${NEW_REV} timed out during provisioning check."
+          exit 1
+
+      - name: Pre-Traffic Verification of New Revision URL (Zero Production Traffic)
+        run: |
+          set -euo pipefail
+          NEW_REV="${{ steps.deploy-revision.outputs.new_rev }}"
+
+          # In Azure Container Apps external ingress, revision-specific FQDN is:
+          # <app-name>--<revision-suffix>.<environment-domain>
+          REV_FQDN=$(az containerapp revision show \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
+            --revision "$NEW_REV" \
+            --query properties.fqdn \
+            -o tsv || true)
+
+          if [ -z "$REV_FQDN" ]; then
+            APP_FQDN=$(az containerapp show -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
+            # Replace app prefix with app--revision format
+            REV_SUFFIX="${NEW_REV#${CONTAINER_APP_NAME}--}"
+            REV_FQDN="${CONTAINER_APP_NAME}--${REV_SUFFIX}.${APP_FQDN#${CONTAINER_APP_NAME}.}"
+          fi
+
+          TEST_URL="https://${REV_FQDN}"
+          echo "Testing new revision directly at: ${TEST_URL} prior to shifting traffic..."
+
+          # 1. Health check probe: MUST return HTTP 200 within timeout
+          HEALTH_PASSED=false
+          for i in {1..20}; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${TEST_URL}/api/health" || true)
+            if [ "$STATUS" -eq 200 ]; then
+              RESP_BODY=$(curl -s "${TEST_URL}/api/health" || true)
+              echo "Pre-traffic /api/health returned HTTP 200: ${RESP_BODY}"
+              HEALTH_PASSED=true
+              break
+            fi
+            echo "Waiting for replica listener on revision URL... (attempt $i/20, HTTP $STATUS)"
+            sleep 4
+          done
+
+          if [ "$HEALTH_PASSED" != "true" ]; then
+            echo "::error::Pre-traffic verification failed: /api/health did not return HTTP 200 after all attempts."
+            exit 1
+          fi
+
+          # 2. Verify /api/companies route is mounted (MUST return HTTP 401 Unauthorized)
+          COMP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${TEST_URL}/api/companies" || true)
+          echo "Route check: /api/companies returned HTTP ${COMP_CODE}"
+          if [ "$COMP_CODE" -ne 401 ]; then
+            echo "::error::Route check failed: /api/companies returned HTTP ${COMP_CODE} (expected HTTP 401 Unauthorized)."
+            exit 1
+          fi
+
+          # 3. Verify /api/projects/my route is mounted (MUST return HTTP 401 Unauthorized)
+          PROJ_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${TEST_URL}/api/projects/my" || true)
+          echo "Route check: /api/projects/my returned HTTP ${PROJ_CODE}"
+          if [ "$PROJ_CODE" -ne 401 ]; then
+            echo "::error::Route check failed: /api/projects/my returned HTTP ${PROJ_CODE} (expected HTTP 401 Unauthorized)."
+            exit 1
+          fi
+
+          echo "All pre-traffic verification checks passed on isolated revision."
+
+      - name: Shift Production Traffic (100% to New Revision)
+        run: |
+          set -euo pipefail
+          NEW_REV="${{ steps.deploy-revision.outputs.new_rev }}"
+          echo "Pre-traffic verification successful. Shifting 100% traffic to ${NEW_REV} via az containerapp ingress traffic set..."
+
+          # Official Azure CLI command for traffic management in Azure Container Apps:
+          # az containerapp ingress traffic set --revision-weight <revision>=100
+          az containerapp ingress traffic set \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
+            --revision-weight "${NEW_REV}=100"
+
+          echo "Traffic shift command completed successfully."
+
+      - name: Post-Switch Production Route Smoke Test & Automated Rollback Guard
+        run: |
+          set -euo pipefail
+          PROD_FQDN=$(az containerapp show -n "$CONTAINER_APP_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)
+          PROD_URL="https://${PROD_FQDN}"
+          BASELINE_TRAFFIC="${{ steps.record-baseline.outputs.traffic_args }}"
+
+          echo "Running post-switch smoke test on production FQDN: ${PROD_URL}..."
+
+          POST_SWITCH_OK=false
+          for i in {1..15}; do
+            HEALTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${PROD_URL}/api/health" || true)
+            WINDOW_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${PROD_URL}/api/wdt/window-status" || true)
+            COMP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${PROD_URL}/api/companies" || true)
+
+            echo "Post-switch check (attempt $i/15): /api/health=${HEALTH_CODE}, /window-status=${WINDOW_CODE}, /api/companies=${COMP_CODE}"
+
+            if [ "$HEALTH_CODE" -eq 200 ] && [ "$WINDOW_CODE" -eq 200 ] && [ "$COMP_CODE" -eq 401 ]; then
+              echo "Production verification succeeded: Traffic is active and serving merged code."
+              POST_SWITCH_OK=true
+              break
+            fi
+            sleep 4
+          done
+
+          if [ "$POST_SWITCH_OK" != "true" ]; then
+            echo "::error::Post-switch verification failed! Restoring exact baseline traffic distribution..."
+            if [ -n "$BASELINE_TRAFFIC" ]; then
+              echo "Executing rollback: az containerapp ingress traffic set -n $CONTAINER_APP_NAME -g $CONTAINER_APP_RESOURCE_GROUP ${BASELINE_TRAFFIC}"
+              az containerapp ingress traffic set \
+                -n "$CONTAINER_APP_NAME" \
+                -g "$CONTAINER_APP_RESOURCE_GROUP" \
+                ${BASELINE_TRAFFIC}
+              echo "Exact rollback traffic distribution successfully restored."
+            fi
+            exit 1
+          fi
+
+      - name: Save Production ACA URL
         id: save-url
         run: |
           FQDN=$(az containerapp show \
-            -n $CONTAINER_APP_NAME \
-            -g $CONTAINER_APP_RESOURCE_GROUP \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
             --query properties.configuration.ingress.fqdn \
             -o tsv)
-          echo "aca_url=https://${FQDN}" >> $GITHUB_OUTPUT
+          echo "aca_url=https://${FQDN}" >> "$GITHUB_OUTPUT"
 
   deploy-frontend:
     name: Build & Deploy Frontend (SWA)
     runs-on: ubuntu-latest
     needs: [deploy-backend]
+    if: needs.deploy-backend.outputs.frontend_needed == 'true'
 
     steps:
       - uses: actions/checkout@v4

@@ -73,6 +73,17 @@ app.use(compression({
 }));
 app.use(express.json());
 
+// Health check endpoint for container readiness and deployment verification
+app.get('/api/health', (req, res) => {
+  const isHealthy = mongoose.connection.readyState === 1;
+  return res.status(isHealthy ? 200 : 503).json({
+    status: isHealthy ? 'ok' : 'degraded',
+    database: isHealthy ? 'connected' : 'disconnected',
+    readyState: mongoose.connection.readyState,
+    timestamp: new Date().toISOString()
+  });
+});
+
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/analysis', analysisRoutes);
