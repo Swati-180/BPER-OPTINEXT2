@@ -1149,7 +1149,6 @@ jobs:
                   process.exit(1);
                 }
 
-                if (entry.weight !== 100) {
                 const rollbackWeight = Number(entry.weight);
                 if (!Number.isInteger(rollbackWeight) || rollbackWeight !== 100) {
                   console.error("ROLLBACK_VERIFY_FAILED: Restored weight mismatch. Expected 100 but found " + entry.weight);
