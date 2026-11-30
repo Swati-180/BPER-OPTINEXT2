@@ -792,18 +792,32 @@ jobs:
             if [ -n "$ASSIGNED_LABEL" ]; then
               echo "Executing cleanup for assigned label '${ASSIGNED_LABEL}' on revision ${NEW_REV}..."
               # Inspect current label binding to confirm it still maps to our targeted revision
+              CURRENT_REV_QUERY_EXIT=0
               CURRENT_REV_FOR_LABEL=$(az containerapp show \
                 -n "$CONTAINER_APP_NAME" \
                 -g "$CONTAINER_APP_RESOURCE_GROUP" \
                 --query "properties.configuration.ingress.traffic[?label=='${ASSIGNED_LABEL}'].revisionName | [0]" \
-                -o tsv || true)
+                -o tsv) || CURRENT_REV_QUERY_EXIT=$?
 
-              if [ "$CURRENT_REV_FOR_LABEL" = "$NEW_REV" ]; then
+              if [ "$CURRENT_REV_QUERY_EXIT" -ne 0 ]; then
+                echo "::error::Label cleanup verification failed! Unable to query Azure Container App traffic configuration (exit code: ${CURRENT_REV_QUERY_EXIT}). State is unverifiable."
+                if [ "$exit_code" -eq 0 ]; then
+                  exit_code=1
+                fi
+              elif [ "$CURRENT_REV_FOR_LABEL" = "$NEW_REV" ]; then
                 echo "Removing routing label '${ASSIGNED_LABEL}'..."
+                REMOVE_EXIT=0
                 az containerapp revision label remove \
                   -n "$CONTAINER_APP_NAME" \
                   -g "$CONTAINER_APP_RESOURCE_GROUP" \
-                  --label "$ASSIGNED_LABEL" || true
+                  --label "$ASSIGNED_LABEL" || REMOVE_EXIT=$?
+
+                if [ "$REMOVE_EXIT" -ne 0 ]; then
+                  echo "::error::az containerapp revision label remove failed with exit code: ${REMOVE_EXIT}."
+                  if [ "$exit_code" -eq 0 ]; then
+                    exit_code=1
+                  fi
+                fi
 
                 # Verify label is no longer assigned in Azure ingress configuration
                 REMAINING_LABEL_QUERY_EXIT=0
@@ -814,7 +828,7 @@ jobs:
                   -o tsv) || REMAINING_LABEL_QUERY_EXIT=$?
 
                 if [ "$REMAINING_LABEL_QUERY_EXIT" -ne 0 ]; then
-                  echo "::error::Label cleanup verification failed! Unable to query Azure Container App traffic configuration (exit code: ${REMAINING_LABEL_QUERY_EXIT}). State is unverifiable."
+                  echo "::error::Label cleanup verification failed! Unable to query Azure Container App traffic configuration after removal (exit code: ${REMAINING_LABEL_QUERY_EXIT}). State is unverifiable."
                   if [ "$exit_code" -eq 0 ]; then
                     exit_code=1
                   fi
@@ -826,8 +840,13 @@ jobs:
                 else
                   echo "Verified: Routing label '${ASSIGNED_LABEL}' successfully removed and no longer assigned."
                 fi
+              elif [ -n "$CURRENT_REV_FOR_LABEL" ] && [ "$CURRENT_REV_FOR_LABEL" != "null" ]; then
+                echo "::error::Label '${ASSIGNED_LABEL}' does not belong to ${NEW_REV} (current: '${CURRENT_REV_FOR_LABEL}'); skipping removal to avoid unbinding unrelated revisions."
+                if [ "$exit_code" -eq 0 ]; then
+                  exit_code=1
+                fi
               else
-                echo "Label '${ASSIGNED_LABEL}' does not belong to ${NEW_REV} (current: '${CURRENT_REV_FOR_LABEL}'); skipping removal to avoid unbinding unrelated revisions."
+                echo "Label '${ASSIGNED_LABEL}' was not found in Azure traffic rules; no removal required."
               fi
             fi
             exit "$exit_code"
@@ -929,11 +948,17 @@ jobs:
             --revision "$NEW_REV"
 
           # Confirm from Azure that label was actually bound to NEW_REV
+          CONFIRM_LABEL_EXIT=0
           CONFIRMED_REV=$(az containerapp show \
             -n "$CONTAINER_APP_NAME" \
             -g "$CONTAINER_APP_RESOURCE_GROUP" \
             --query "properties.configuration.ingress.traffic[?label=='${ASSIGNED_LABEL}'].revisionName | [0]" \
-            -o tsv || true)
+            -o tsv) || CONFIRM_LABEL_EXIT=$?
+
+          if [ "$CONFIRM_LABEL_EXIT" -ne 0 ]; then
+            echo "::error::Failed to query Azure Container App traffic configuration to confirm label assignment (exit code: ${CONFIRM_LABEL_EXIT})."
+            exit 1
+          fi
 
           if [ "$CONFIRMED_REV" != "$NEW_REV" ]; then
             echo "::error::Failed to confirm temporary label '${ASSIGNED_LABEL}' assignment to ${NEW_REV} (resolved: '${CONFIRMED_REV}')."
@@ -1124,6 +1149,7 @@ jobs:
                   process.exit(1);
                 }
 
+                if (entry.weight !== 100) {
                 const rollbackWeight = Number(entry.weight);
                 if (!Number.isInteger(rollbackWeight) || rollbackWeight !== 100) {
                   console.error("ROLLBACK_VERIFY_FAILED: Restored weight mismatch. Expected 100 but found " + entry.weight);
