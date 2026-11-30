@@ -11,6 +11,7 @@ import {
 } from "./bperSubmissionStorage";
 import { TablePageSkeleton } from '../../components/PortalSkeletons';
 import { apiFetch } from '../../lib/api';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 export default function FormStatus() {
   const navigate = useNavigate();
@@ -177,14 +178,29 @@ export default function FormStatus() {
             <h2 className="text-2xl font-bold text-slate-900">Submission Records</h2>
             <p className="text-sm text-slate-500">Track submitted forms, comments, and pending ownership.</p>
           </div>
-          <div className="relative w-full sm:w-80">
-            <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search records"
-              className="w-full rounded-full border border-slate-200 bg-slate-50 py-3 pl-11 pr-4 text-sm text-slate-700 placeholder:text-slate-400"
+          <div className="flex items-center gap-3 w-full sm:w-auto">
+            <div className="relative w-full sm:w-80">
+              <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search records"
+                className="w-full rounded-full border border-slate-200 bg-slate-50 py-3 pl-11 pr-4 text-sm text-slate-700 placeholder:text-slate-400"
+              />
+            </div>
+            <UniversalDownloadButton
+              isChart={false}
+              title="Employee Submissions Status Table"
+              filename="employee-submission-status-records"
+              getData={() => filteredRecords.map((r, idx) => ({
+                'Sr No': idx + 1,
+                'Form ID': r.referenceId,
+                'Submitted Date': formatDateISO(r.submittedAt),
+                'Form Status': r.status,
+                'Pending From': r.pendingFrom || '—',
+                'Comments': r.payload?.rows?.[0]?.comments || '—'
+              }))}
             />
           </div>
         </div>

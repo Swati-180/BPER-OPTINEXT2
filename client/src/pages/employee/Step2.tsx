@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, CircleHelp, Plus, Trash2, Sparkles, AlertCircle,
 import type { WdtActivityRow, WdtPayload, EmployeeSnapshot } from "./formTypes";
 import { apiFetch, getMyActivityRequests, type ActivityRequestItem } from "../../lib/api";
 import { RequestActivityModal } from "./MyActivityRequests";
+import UniversalDownloadButton from "../../components/common/UniversalDownloadButton";
 
 type EditorKind = "single" | "multi" | "number" | "select";
 
@@ -558,6 +559,20 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
           <p className="text-xs text-slate-500 mt-0.5">Enter monthly frequency, volume, time per transaction, and supporting comments.</p>
         </div>
         <div className="flex items-center gap-2">
+          <UniversalDownloadButton
+            title="WDT Form Activities (Step 2)"
+            tableData={rows.map(r => ({
+              "Major Process": r.majorProcess,
+              "Process": r.process,
+              "Sub Process": r.subProcess,
+              "Frequency": r.frequency,
+              "Volume": r.volume,
+              "Unit": r.unit,
+              "Transaction Time (Mins)": r.transactionTimeMinutes,
+              "Comments": r.comments
+            }))}
+            filename="employee_wdt_step2_activities"
+          />
           <button
             type="button"
             onClick={() => setIsFullScreen(!isFullScreen)}
@@ -1027,6 +1042,18 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              <UniversalDownloadButton
+                title="Additional Activities"
+                tableData={supportEntries.map(({ row }) => ({
+                  "Activity Description": row.subProcess || '',
+                  "Volume": row.volume,
+                  "Unit": row.unit,
+                  "Transaction Time (Mins)": row.transactionTimeMinutes,
+                  "Total Hours": row.monthlyHours,
+                  "Comments": row.comments
+                }))}
+                filename="employee_additional_activities"
+              />
               <button
                 type="button"
                 onClick={() => setIsAdditionalFullScreen(!isAdditionalFullScreen)}

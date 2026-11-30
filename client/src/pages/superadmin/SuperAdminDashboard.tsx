@@ -53,6 +53,7 @@ import { Label } from '@/components/ui/label';
 import { useNavigate } from 'react-router-dom';
 import { saveTenantContext } from '../../lib/authStorage';
 import { apiFetch } from '../../lib/api';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 interface Company {
   _id: string;
@@ -1347,9 +1348,23 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       <option value="inactive">Inactive Only</option>
                     </select>
                   </div>
-                  <span className="text-xs text-slate-500 font-medium">
-                    Total Companies: <strong className="text-slate-900 font-bold">{filteredCompanies.length}</strong>
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-slate-500 font-medium">
+                      Total Companies: <strong className="text-slate-900 font-bold">{filteredCompanies.length}</strong>
+                    </span>
+                    <UniversalDownloadButton
+                      isChart={false}
+                      title="Companies Registry"
+                      filename="companies-registry"
+                      getData={() => filteredCompanies.map(c => ({
+                        'Company Name': c.name,
+                        'Company Code': c.code,
+                        'Status': c.isActive ? 'Active' : 'Inactive',
+                        'Company ID': c._id,
+                        'Description': c.description || ''
+                      }))}
+                    />
+                  </div>
                 </div>
 
                 {paginatedCompanies.length === 0 ? (
@@ -1903,9 +1918,24 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         </select>
                       </div>
 
-                      <span className="text-xs text-slate-500 font-medium">
-                        Showing {filteredUsers.length} of {usersList.length} users
-                      </span>
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs text-slate-500 font-medium">
+                          Showing {filteredUsers.length} of {usersList.length} users
+                        </span>
+                        <UniversalDownloadButton
+                          isChart={false}
+                          title="Super Admin Users Directory"
+                          filename="superadmin-users-directory"
+                          getData={() => filteredUsers.map(u => ({
+                            'Name': u.name,
+                            'Email': u.email,
+                            'Role': u.role,
+                            'Status': u.isActive ? 'Active' : 'Inactive',
+                            'Assigned Company': u.company?.name || 'Unassigned',
+                            'Department': u.department || '—'
+                          }))}
+                        />
+                      </div>
                     </div>
 
                     {/* Table View */}
@@ -2253,6 +2283,20 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         <span className="text-xs text-slate-500 font-medium">
                           Showing {filteredInvites.length} of {platformInvites.length}
                         </span>
+                        <UniversalDownloadButton
+                          isChart={false}
+                          title="Platform Invitations Table"
+                          filename="platform-invitations"
+                          getData={() => filteredInvites.map(i => ({
+                            'Email': i.email,
+                            'Invited Role': i.role,
+                            'Company': i.company?.name || 'Unassigned',
+                            'Status': i.status,
+                            'Registration Status': i.registrationStatus,
+                            'Invited At': i.createdAt ? new Date(i.createdAt).toISOString() : '',
+                            'Expires At': i.expiresAt ? new Date(i.expiresAt).toISOString() : ''
+                          }))}
+                        />
                         <Button
                           size="sm"
                           variant="outline"

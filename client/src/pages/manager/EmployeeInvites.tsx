@@ -4,6 +4,7 @@ import {
   Users, Mail, Filter, Download, MailX
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 interface Invite {
   _id: string;
@@ -515,6 +516,25 @@ export default function EmployeeInvites() {
       {/* Status tab */}
       {tab === 'status' && (
         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm">
+          <div className="p-3 bg-slate-50/50 border-b border-slate-200 flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">
+              Showing {filteredInvites.length} of {invites.length} employee invites
+            </span>
+            <UniversalDownloadButton
+              isChart={false}
+              title="Employee Invitations Table"
+              filename="employee-invitations-list"
+              getData={() => filteredInvites.map(i => ({
+                'Employee ID': i.employeeId || '—',
+                'Name': i.name,
+                'Email': i.email,
+                'Delivery Status': i.deliveryStatus || 'pending',
+                'Registration Status': i.registrationStatus || 'not_registered',
+                'Invite Link': i.inviteLink,
+                'Date Created': i.createdAt ? new Date(i.createdAt).toISOString() : ''
+              }))}
+            />
+          </div>
           {loading ? (
             <div className="py-12 text-center text-slate-500 text-sm">Loading invites…</div>
           ) : filteredInvites.length === 0 ? (

@@ -10,6 +10,7 @@ import {
   exportToExcelClient,
 } from '@/src/lib/api';
 import { InlineLoadingBlock } from '../../components/PortalSkeletons';
+import UniversalDownloadButton from '../../components/common/UniversalDownloadButton';
 
 type TabType = 'fte' | 'consolidation' | 'fitment' | 'utilization' | 'hrBenchmark';
 type FteTabType = 'overview' | 'tower' | 'department' | 'activities';
@@ -867,14 +868,56 @@ export default function DeepAnalysis() {
                         ))}
                       </div>
 
-                      <div className="w-full md:w-[320px] lg:w-[360px]">
-                        <input
-                          type="search"
-                          value={activitySearchQuery}
-                          onChange={(event) => setActivitySearchQuery(event.target.value)}
-                          placeholder="Search by Sub process/Process Name"
-                          className="h-10 w-full rounded-xl border border-[#C8D7EC] bg-white px-4 text-sm font-medium text-[#0F2649] outline-none placeholder:text-[#8AA0BA] focus:border-[#6E97CB] focus:ring-2 focus:ring-[#D7E6F7]"
-                        />
+                      <div className="flex items-center gap-3">
+                        {fteTab === 'tower' && (
+                          <UniversalDownloadButton
+                            title="FTE by Tower"
+                            tableData={fteReport.tabs.byTower.map(r => ({
+                              "Tower": r.tower,
+                              "Hours": r.hours,
+                              "FTE": r.fte,
+                              "Utilization %": r.utilizationPct,
+                              "Activities": r.activityCount
+                            }))}
+                            filename="fte_by_tower"
+                          />
+                        )}
+                        {fteTab === 'department' && (
+                          <UniversalDownloadButton
+                            title="FTE by Department"
+                            tableData={fteReport.tabs.byDepartment.map(r => ({
+                              "Department": r.department,
+                              "Hours": r.hours,
+                              "FTE": r.fte,
+                              "Utilization %": r.utilizationPct,
+                              "Activities": r.activityCount
+                            }))}
+                            filename="fte_by_department"
+                          />
+                        )}
+                        {fteTab === 'activities' && (
+                          <UniversalDownloadButton
+                            title="FTE All Activities"
+                            tableData={activitiesData.map(r => ({
+                              "Sub Process": r.subProcess || '—',
+                              "Process Name": r.process || r.name || '—',
+                              "Tower": r.tower || '—',
+                              "Department": r.department || '—',
+                              "Hours": r.monthlyHours,
+                              "FTE": r.fte
+                            }))}
+                            filename="fte_all_activities"
+                          />
+                        )}
+                        <div className="w-full md:w-[320px] lg:w-[360px]">
+                          <input
+                            type="search"
+                            value={activitySearchQuery}
+                            onChange={(event) => setActivitySearchQuery(event.target.value)}
+                            placeholder="Search by Sub process/Process Name"
+                            className="h-10 w-full rounded-xl border border-[#C8D7EC] bg-white px-4 text-sm font-medium text-[#0F2649] outline-none placeholder:text-[#8AA0BA] focus:border-[#6E97CB] focus:ring-2 focus:ring-[#D7E6F7]"
+                          />
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1847,30 +1890,49 @@ export default function DeepAnalysis() {
                     Reference model for 11 HR operational towers across Lift & Shift, Knowledge Transfer, and Retained scope
                   </p>
                 </div>
-                <button
-                  onClick={() =>
-                    handleExport(
-                      [
-                        { majorProcess: 'Talent Acquisition & Onboarding', totalFte: 112.5, consolidatableFte: 84.4, retainedFte: 28.1, consolidationRatePct: '75.0%' },
-                        { majorProcess: 'HR Operations & Employee Data Management', totalFte: 98.0, consolidatableFte: 78.4, retainedFte: 19.6, consolidationRatePct: '80.0%' },
-                        { majorProcess: 'Payroll & Benefits Administration', totalFte: 84.0, consolidatableFte: 58.8, retainedFte: 25.2, consolidationRatePct: '70.0%' },
-                        { majorProcess: 'Learning & Development Administration', totalFte: 54.0, consolidatableFte: 43.2, retainedFte: 10.8, consolidationRatePct: '80.0%' },
-                        { majorProcess: 'Compensation & Benefits Analytics', totalFte: 42.0, consolidatableFte: 29.4, retainedFte: 12.6, consolidationRatePct: '70.0%' },
-                        { majorProcess: 'Performance Management Operations', totalFte: 36.5, consolidatableFte: 25.6, retainedFte: 10.9, consolidationRatePct: '70.1%' },
-                        { majorProcess: 'HR IT Systems & Workforce Reporting', totalFte: 48.0, consolidatableFte: 38.4, retainedFte: 9.6, consolidationRatePct: '80.0%' },
-                        { majorProcess: 'Employee Relations & Advisory', totalFte: 45.0, consolidatableFte: 18.0, retainedFte: 27.0, consolidationRatePct: '40.0%' },
-                        { majorProcess: 'Global Mobility & Immigration', totalFte: 26.0, consolidatableFte: 18.2, retainedFte: 7.8, consolidationRatePct: '70.0%' },
-                        { majorProcess: 'Organizational Design & Workforce Planning', totalFte: 25.0, consolidatableFte: 12.5, retainedFte: 12.5, consolidationRatePct: '50.0%' },
-                        { majorProcess: 'Leadership Development & Succession', totalFte: 20.0, consolidatableFte: 12.7, retainedFte: 7.3, consolidationRatePct: '63.5%' },
-                      ],
-                      `hr-gcc-slide10-benchmark-${new Date().toISOString().split('T')[0]}`
-                    )
-                  }
-                  className="px-3.5 py-2 bg-[#165BAA] text-white rounded-lg text-xs font-semibold flex items-center gap-2 hover:bg-[#0F4A8A]"
-                >
-                  <Download className="w-4 h-4" />
-                  Export Slide 10 Data
-                </button>
+                <div className="flex items-center gap-3">
+                  <UniversalDownloadButton
+                    title="HR Major Process Feasibility Benchmark"
+                    tableData={[
+                      { "Major Process": 'Talent Acquisition & Onboarding', "Total FTE": 112.5, "Consolidatable FTE": 84.4, "Retained FTE": 28.1, "Consolidation %": '75.0%' },
+                      { "Major Process": 'HR Operations & Employee Data Management', "Total FTE": 98.0, "Consolidatable FTE": 78.4, "Retained FTE": 19.6, "Consolidation %": '80.0%' },
+                      { "Major Process": 'Payroll & Benefits Administration', "Total FTE": 84.0, "Consolidatable FTE": 58.8, "Retained FTE": 25.2, "Consolidation %": '70.0%' },
+                      { "Major Process": 'Learning & Development Administration', "Total FTE": 54.0, "Consolidatable FTE": 43.2, "Retained FTE": 10.8, "Consolidation %": '80.0%' },
+                      { "Major Process": 'Compensation & Benefits Analytics', "Total FTE": 42.0, "Consolidatable FTE": 29.4, "Retained FTE": 12.6, "Consolidation %": '70.0%' },
+                      { "Major Process": 'Performance Management Operations', "Total FTE": 36.5, "Consolidatable FTE": 25.6, "Retained FTE": 10.9, "Consolidation %": '70.1%' },
+                      { "Major Process": 'HR IT Systems & Workforce Reporting', "Total FTE": 48.0, "Consolidatable FTE": 38.4, "Retained FTE": 9.6, "Consolidation %": '80.0%' },
+                      { "Major Process": 'Employee Relations & Advisory', "Total FTE": 45.0, "Consolidatable FTE": 18.0, "Retained FTE": 27.0, "Consolidation %": '40.0%' },
+                      { "Major Process": 'Global Mobility & Immigration', "Total FTE": 26.0, "Consolidatable FTE": 18.2, "Retained FTE": 7.8, "Consolidation %": '70.0%' },
+                      { "Major Process": 'Organizational Design & Workforce Planning', "Total FTE": 25.0, "Consolidatable FTE": 12.5, "Retained FTE": 12.5, "Consolidation %": '50.0%' },
+                      { "Major Process": 'Leadership Development & Succession', "Total FTE": 20.0, "Consolidatable FTE": 12.7, "Retained FTE": 7.3, "Consolidation %": '63.5%' },
+                    ]}
+                    filename="hr_major_process_feasibility_benchmark"
+                  />
+                  <button
+                    onClick={() =>
+                      handleExport(
+                        [
+                          { majorProcess: 'Talent Acquisition & Onboarding', totalFte: 112.5, consolidatableFte: 84.4, retainedFte: 28.1, consolidationRatePct: '75.0%' },
+                          { majorProcess: 'HR Operations & Employee Data Management', totalFte: 98.0, consolidatableFte: 78.4, retainedFte: 19.6, consolidationRatePct: '80.0%' },
+                          { majorProcess: 'Payroll & Benefits Administration', totalFte: 84.0, consolidatableFte: 58.8, retainedFte: 25.2, consolidationRatePct: '70.0%' },
+                          { majorProcess: 'Learning & Development Administration', totalFte: 54.0, consolidatableFte: 43.2, retainedFte: 10.8, consolidationRatePct: '80.0%' },
+                          { majorProcess: 'Compensation & Benefits Analytics', totalFte: 42.0, consolidatableFte: 29.4, retainedFte: 12.6, consolidationRatePct: '70.0%' },
+                          { majorProcess: 'Performance Management Operations', totalFte: 36.5, consolidatableFte: 25.6, retainedFte: 10.9, consolidationRatePct: '70.1%' },
+                          { majorProcess: 'HR IT Systems & Workforce Reporting', totalFte: 48.0, consolidatableFte: 38.4, retainedFte: 9.6, consolidationRatePct: '80.0%' },
+                          { majorProcess: 'Employee Relations & Advisory', totalFte: 45.0, consolidatableFte: 18.0, retainedFte: 27.0, consolidationRatePct: '40.0%' },
+                          { majorProcess: 'Global Mobility & Immigration', totalFte: 26.0, consolidatableFte: 18.2, retainedFte: 7.8, consolidationRatePct: '70.0%' },
+                          { majorProcess: 'Organizational Design & Workforce Planning', totalFte: 25.0, consolidatableFte: 12.5, retainedFte: 12.5, consolidationRatePct: '50.0%' },
+                          { majorProcess: 'Leadership Development & Succession', totalFte: 20.0, consolidatableFte: 12.7, retainedFte: 7.3, consolidationRatePct: '63.5%' },
+                        ],
+                        `hr-gcc-slide10-benchmark-${new Date().toISOString().split('T')[0]}`
+                      )
+                    }
+                    className="hidden px-3.5 py-2 bg-[#165BAA] text-white rounded-lg text-xs font-semibold items-center gap-2 hover:bg-[#0F4A8A]"
+                  >
+                    <Download className="w-4 h-4" />
+                    Export Slide 10 Data
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-x-auto">

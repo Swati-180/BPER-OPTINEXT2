@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Shield, Clock, User, HardDrive, Info, Search } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { InlineLoadingBlock } from '../../components/PortalSkeletons';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 interface AuditLogEntry {
   _id: string;
@@ -21,6 +22,7 @@ interface AuditLogEntry {
 }
 
 export default function AuditLogs() {
+  const tableRef = useRef<HTMLDivElement>(null);
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -72,18 +74,35 @@ export default function AuditLogs() {
         </div>
       </header>
 
-      <div className="relative">
-        <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-        <input 
-            type="text" 
-            placeholder="Search logs by actor, action or description..." 
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-12 pr-4 py-3.5 rounded-2xl border border-slate-200 bg-white focus:outline-none focus:ring-4 focus:ring-blue-50 focus:border-blue-400 transition-all shadow-sm"
+      <div className="flex items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+          <input 
+              type="text" 
+              placeholder="Search logs by actor, action or description..." 
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-12 pr-4 py-3.5 rounded-2xl border border-slate-200 bg-white focus:outline-none focus:ring-4 focus:ring-blue-50 focus:border-blue-400 transition-all shadow-sm"
+          />
+        </div>
+        <UniversalDownloadButton
+          targetRef={tableRef}
+          isChart={false}
+          title="Security Audit Trail Table"
+          filename="security-audit-trail"
+          getData={() => filteredLogs.map(l => ({
+            'Timestamp': new Date(l.createdAt).toLocaleString(),
+            'Actor Name': l.actor?.name || 'System',
+            'Actor Email': l.actor?.email || '—',
+            'Action': l.action,
+            'Target Type': l.targetType,
+            'Description': l.description,
+            'IP Address': l.metadata?.ip || '—'
+          }))}
         />
       </div>
 
-      <div className="rounded-2xl border border-[#D9E4F2] bg-white shadow-xl shadow-blue-900/5 overflow-hidden">
+      <div ref={tableRef} className="rounded-2xl border border-[#D9E4F2] bg-white shadow-xl shadow-blue-900/5 overflow-hidden">
         {isLoading ? (
           <div className="p-8">
             <InlineLoadingBlock />

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Users, UserX, GitCompare, Download, Filter, RefreshCw } from 'lucide-react';
 import { getWorkforceCapacityReport, exportToExcelClient } from '../../lib/api';
 import { InlineLoadingBlock } from '../../components/PortalSkeletons';
+import UniversalDownloadButton from '../../components/common/UniversalDownloadButton';
 
 type ActiveView = 'actual' | 'vacancy' | 'gap';
 
@@ -191,13 +192,25 @@ export default function WorkforceCapacityPlanning() {
                       <h3 className="font-bold text-[#0F2649]">Staffed Workload by Standardized Grade Band</h3>
                       <p className="text-xs text-[#637F9F]">All six approved grade bands ({gradePerspective === 'historical' ? 'Submission-Time Grade' : 'Current Grade'})</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleExport(data.actualWorkforce?.byGradeBand, `Staffed_Workforce_GradeBands_${gradePerspective}`)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D6E2F0] bg-white text-xs font-semibold text-[#0F2649] hover:bg-[#F4F8FD]"
-                    >
-                      <Download className="h-3.5 w-3.5" /> Export Excel
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <UniversalDownloadButton
+                        title="Staffed Workload by Grade Band"
+                        tableData={(data.actualWorkforce?.byGradeBand || []).map((r: any) => ({
+                          "Standardized Grade Band": r.band,
+                          "Occupied Headcount": r.headcount,
+                          "Workload Hours": r.hours,
+                          "FTE Contribution": r.fte
+                        }))}
+                        filename={`staffed_workforce_gradebands_${gradePerspective}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleExport(data.actualWorkforce?.byGradeBand, `Staffed_Workforce_GradeBands_${gradePerspective}`)}
+                        className="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D6E2F0] bg-white text-xs font-semibold text-[#0F2649] hover:bg-[#F4F8FD]"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Export Excel
+                      </button>
+                    </div>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
@@ -261,13 +274,25 @@ export default function WorkforceCapacityPlanning() {
                       <h3 className="font-bold text-[#0F2649]">Vacancy Planned Capacity by Standardized Grade Band</h3>
                       <p className="text-xs text-[#637F9F]">Workforce capacity planned for vacant positions</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleExport(data.vacancyCapacityPlanning?.byGradeBand, 'Vacancy_Capacity_GradeBands')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D6E2F0] bg-white text-xs font-semibold text-[#0F2649] hover:bg-[#F4F8FD]"
-                    >
-                      <Download className="h-3.5 w-3.5" /> Export Excel
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <UniversalDownloadButton
+                        title="Vacancy Planned Capacity by Grade Band"
+                        tableData={(data.vacancyCapacityPlanning?.byGradeBand || []).map((r: any) => ({
+                          "Standardized Grade Band": r.band,
+                          "Vacant Positions": r.positions,
+                          "Planned Workload Hours": r.hours,
+                          "Planned FTE Capacity": r.fte
+                        }))}
+                        filename="vacancy_capacity_gradebands"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleExport(data.vacancyCapacityPlanning?.byGradeBand, 'Vacancy_Capacity_GradeBands')}
+                        className="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D6E2F0] bg-white text-xs font-semibold text-[#0F2649] hover:bg-[#F4F8FD]"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Export Excel
+                      </button>
+                    </div>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
@@ -338,13 +363,28 @@ export default function WorkforceCapacityPlanning() {
                       <h3 className="font-bold text-[#0F2649]">Capacity Gap Analysis by Standardized Grade Band</h3>
                       <p className="text-xs text-[#637F9F]">Compares current staffed headcount capacity against required workload and vacant requirements</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleExport(data.workforceGapAnalysis?.gradeBandGapMatrix, 'Workforce_Gap_GradeBands')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D6E2F0] bg-white text-xs font-semibold text-[#0F2649] hover:bg-[#F4F8FD]"
-                    >
-                      <Download className="h-3.5 w-3.5" /> Export Excel
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <UniversalDownloadButton
+                        title="Capacity Gap Analysis by Grade Band"
+                        tableData={(data.workforceGapAnalysis?.gradeBandGapMatrix || []).map((r: any) => ({
+                          "Grade Band": r.gradeBand,
+                          "Staffed Headcount": r.staffedHeadcount,
+                          "Staffed Workload": r.staffedWorkload,
+                          "Vacant Workload": r.vacantWorkload,
+                          "Total Required": r.totalRequiredWorkload,
+                          "Capacity Gap": r.capacityGapHours,
+                          "Planning Status": r.planningStatus
+                        }))}
+                        filename="workforce_gap_gradebands"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleExport(data.workforceGapAnalysis?.gradeBandGapMatrix, 'Workforce_Gap_GradeBands')}
+                        className="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D6E2F0] bg-white text-xs font-semibold text-[#0F2649] hover:bg-[#F4F8FD]"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Export Excel
+                      </button>
+                    </div>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">

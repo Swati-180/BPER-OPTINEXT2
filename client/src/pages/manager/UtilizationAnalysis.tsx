@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { getUtilizationAnalysisReport, exportToCSV } from '../../lib/api';
 import { DashboardSkeleton } from '../../components/PortalSkeletons';
+import UniversalDownloadButton from '../../components/common/UniversalDownloadButton';
 
 type TabType = 'overview' | 'waterfall' | 'byFrequency' | 'byProcess' | 'byEmployee' | 'byDepartment';
 
@@ -347,15 +348,27 @@ export default function UtilizationAnalysisPage() {
           <div className="space-y-3">
             <div className="flex justify-between items-center">
               <h3 className="font-semibold text-[#0F2649]">Utilization by Frequency</h3>
-              <button
-                type="button"
-                onClick={handleExportByFrequency}
-                disabled={isExporting}
-                className="flex items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
-              >
-                <Download className="h-4 w-4" />
-                {isExporting ? 'Exporting...' : 'Export CSV'}
-              </button>
+              <div className="flex items-center gap-2">
+                <UniversalDownloadButton
+                  title="Utilization by Frequency"
+                  tableData={byFrequency.map(r => ({
+                    "Frequency": r.frequency,
+                    "Hours": r.hours,
+                    "FTE": r.fte,
+                    "Activities": r.activityCount
+                  }))}
+                  filename="utilization_by_frequency"
+                />
+                <button
+                  type="button"
+                  onClick={handleExportByFrequency}
+                  disabled={isExporting}
+                  className="hidden items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4" />
+                  {isExporting ? 'Exporting...' : 'Export CSV'}
+                </button>
+              </div>
             </div>
             {byFrequency.length === 0 ? (
               <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">
@@ -392,15 +405,27 @@ export default function UtilizationAnalysisPage() {
           <div className="space-y-3">
             <div className="flex justify-between items-center">
               <h3 className="font-semibold text-[#0F2649]">Utilization by Process</h3>
-              <button
-                type="button"
-                onClick={handleExportByProcess}
-                disabled={isExporting}
-                className="flex items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
-              >
-                <Download className="h-4 w-4" />
-                {isExporting ? 'Exporting...' : 'Export CSV'}
-              </button>
+              <div className="flex items-center gap-2">
+                <UniversalDownloadButton
+                  title="Utilization by Process"
+                  tableData={byProcess.map(r => ({
+                    "Process": r.process,
+                    "Hours": r.hours,
+                    "FTE": r.fte,
+                    "Activities": r.activityCount
+                  }))}
+                  filename="utilization_by_process"
+                />
+                <button
+                  type="button"
+                  onClick={handleExportByProcess}
+                  disabled={isExporting}
+                  className="hidden items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4" />
+                  {isExporting ? 'Exporting...' : 'Export CSV'}
+                </button>
+              </div>
             </div>
             {byProcess.length === 0 ? (
               <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">
@@ -437,15 +462,29 @@ export default function UtilizationAnalysisPage() {
           <div className="space-y-3">
             <div className="flex justify-between items-center">
               <h3 className="font-semibold text-[#0F2649]">Utilization by Employee</h3>
-              <button
-                type="button"
-                onClick={handleExportByEmployee}
-                disabled={isExporting}
-                className="flex items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
-              >
-                <Download className="h-4 w-4" />
-                {isExporting ? 'Exporting...' : 'Export CSV'}
-              </button>
+              <div className="flex items-center gap-2">
+                <UniversalDownloadButton
+                  title="Utilization by Employee"
+                  tableData={byEmployee.map(r => ({
+                    "Employee ID": r.employeeId,
+                    "Name": r.employeeName,
+                    "Department": r.department,
+                    "Hours": r.hours,
+                    "FTE": r.fte,
+                    "Activities": r.activityCount
+                  }))}
+                  filename="utilization_by_employee"
+                />
+                <button
+                  type="button"
+                  onClick={handleExportByEmployee}
+                  disabled={isExporting}
+                  className="hidden items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4" />
+                  {isExporting ? 'Exporting...' : 'Export CSV'}
+                </button>
+              </div>
             </div>
             {byEmployee.length === 0 ? (
               <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">
@@ -486,15 +525,27 @@ export default function UtilizationAnalysisPage() {
           <div className="space-y-3">
             <div className="flex justify-between items-center">
               <h3 className="font-semibold text-[#0F2649]">Utilization by Department</h3>
-              <button
-                type="button"
-                onClick={handleExportByDepartment}
-                disabled={isExporting}
-                className="flex items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
-              >
-                <Download className="h-4 w-4" />
-                {isExporting ? 'Exporting...' : 'Export CSV'}
-              </button>
+              <div className="flex items-center gap-2">
+                <UniversalDownloadButton
+                  title="Utilization by Department"
+                  tableData={byDepartment.map(r => ({
+                    "Department": r.department,
+                    "Hours": r.hours,
+                    "FTE": r.fte,
+                    "Submissions": r.submissionCount
+                  }))}
+                  filename="utilization_by_department"
+                />
+                <button
+                  type="button"
+                  onClick={handleExportByDepartment}
+                  disabled={isExporting}
+                  className="hidden items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4" />
+                  {isExporting ? 'Exporting...' : 'Export CSV'}
+                </button>
+              </div>
             </div>
             {byDepartment.length === 0 ? (
               <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">
@@ -718,7 +769,7 @@ export function WorkforceCapacityWaterfall({
   if (stages.length === 0) return null;
 
   return (
-    <div className="rounded-2xl border border-[#D9E4F2] bg-white p-5 md:p-6 shadow-sm space-y-6">
+    <div id="waterfall-container" className="rounded-2xl border border-[#D9E4F2] bg-white p-5 md:p-6 shadow-sm space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EAF0F8] pb-4">
         <div>
           <h2 className="text-base font-bold text-[#0F2649] flex items-center gap-2">
@@ -752,6 +803,20 @@ export function WorkforceCapacityWaterfall({
             <span className="h-3 w-3 rounded-xs bg-[#0F2649]" />
             <span className="text-[#355173]">Total Enterprise Total</span>
           </div>
+          <UniversalDownloadButton
+            title="Workforce Capacity vs Demand Waterfall"
+            targetElementId="waterfall-container"
+            tableData={stages.map(s => ({
+              "Stage": s.stage,
+              "Component": s.label,
+              "Workload Hours": s.hours,
+              "FTE": (s.hours / baselineHours).toFixed(2),
+              "Running Total Hours": s.runningTotalHours,
+              "Running Total FTE": (s.runningTotalHours / baselineHours).toFixed(2),
+              "Description": s.description
+            }))}
+            filename="workforce_capacity_waterfall"
+          />
         </div>
       </div>
 

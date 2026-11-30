@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import UniversalDownloadButton from '../../components/common/UniversalDownloadButton';
 
 export default function OrganizationAssumptionsPage() {
   const user = loadAuthUser();
@@ -450,6 +451,17 @@ export default function OrganizationAssumptionsPage() {
               value={processSearchQuery}
               onChange={(e) => setProcessSearchQuery(e.target.value)}
               className="h-8 text-xs w-48 sm:w-64"
+            />
+            <UniversalDownloadButton
+              title="Major Process Classification"
+              tableData={processMappings
+                .filter(m => m.majorProcess.toLowerCase().includes(processSearchQuery.toLowerCase()))
+                .map(m => ({
+                  "Major Process": m.majorProcess,
+                  "Category": m.category,
+                  "Status": m.isCustom ? 'Custom' : 'Standard'
+                }))}
+              filename="major_process_classification"
             />
           </div>
         </div>

@@ -1,7 +1,8 @@
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { apiFetch, exportToExcelClient } from '../../lib/api';
 import { Download, ChevronLeft, ChevronRight, AlertCircle, RefreshCw } from 'lucide-react';
 import { SkeletonBlock } from '../../components/PortalSkeletons';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 type Department = 'Finance & Accounting' | 'HR' | 'Logistics' | 'SCM';
 type CriteriaValue = 'H' | 'M' | 'L' | '-';
@@ -110,6 +111,9 @@ const SCORE_BUCKETS = [
 ];
 
 export default function SixBySixAnalysisPage() {
+	const donutChartRef = useRef<HTMLElement>(null);
+	const taxonomyTableRef = useRef<HTMLDivElement>(null);
+	const matrixViewRef = useRef<HTMLDivElement>(null);
 	const [activeTab, setActiveTab] = useState<AnalysisTab>('overview');
 	const [departmentFilter, setDepartmentFilter] = useState<'All Departments' | Department>('All Departments');
 	const [towerFilter, setTowerFilter] = useState<string>('All');
@@ -578,8 +582,21 @@ export default function SixBySixAnalysisPage() {
 							</div>
 						</article>
 
-						<article className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.05)]">
-							<h3 className="text-lg font-bold text-[#102846]">Grand Total</h3>
+						<article ref={donutChartRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.05)]">
+							<div className="flex items-center justify-between">
+								<h3 className="text-lg font-bold text-[#102846]">Grand Total</h3>
+								<UniversalDownloadButton
+									targetRef={donutChartRef}
+									isChart={true}
+									title="Consolidation Donut Chart"
+									filename="consolidation-status-summary"
+									getData={() => [
+										{ Status: 'Consolidate', Count: consolidatedCount, Percentage: `${consolidatedPct}%` },
+										{ Status: 'Not Consolidate', Count: notConsolidatedCount, Percentage: `${notConsolidatedPct}%` },
+										{ Status: 'Pending Assessment', Count: pendingCount, Percentage: `${pendingPct}%` }
+									]}
+								/>
+							</div>
 							<div className="mt-4 flex flex-col items-center gap-2.5">
 								<div
 									className="relative h-48 w-48 rounded-full"
@@ -862,7 +879,25 @@ export default function SixBySixAnalysisPage() {
 						</div>
 					</div>
 
-					<div className="overflow-x-auto relative shadow-sm">
+					<div ref={taxonomyTableRef} className="overflow-x-auto relative shadow-sm">
+						<div className="flex justify-end p-2 bg-[#F8FAFC] border-b border-[#E3EAF4]">
+							<UniversalDownloadButton
+								targetRef={taxonomyTableRef}
+								isChart={false}
+								title="6x6 Process Taxonomy Table"
+								filename="six-by-six-process-taxonomy"
+								getData={() => filteredRows.map(r => ({
+									'Process / Activity': r.process,
+									'Sub Process': r.subProcessGroup || '',
+									'Department': r.department,
+									'Tower': r.tower || '',
+									'Type': r.type,
+									'Score': r.score,
+									'FTE': r.fte || 0,
+									'Consolidation Decision': r.consolidated === true ? 'Yes' : r.consolidated === false ? 'No' : 'Pending'
+								}))}
+							/>
+						</div>
 						<table className="w-full border-collapse text-left min-w-[1100px]">
 							<thead>
 								<tr className="bg-[#F5F8FD] text-xs font-bold text-[#617289] border-b border-[#E3EAF4]">

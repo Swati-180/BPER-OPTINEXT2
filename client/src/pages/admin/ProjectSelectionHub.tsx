@@ -19,6 +19,7 @@ import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter }
 import { Input } from '@/components/ui/input';
 import { apiFetch } from '../../lib/api';
 import { saveTenantContext, loadTenantContext, type AppAuthUser } from '../../lib/authStorage';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 interface ProjectItem {
   _id: string;
@@ -229,13 +230,29 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
             </p>
           </div>
 
-          <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
-            <Input
-              placeholder="Search projects or companies..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              className="pl-9 h-10 bg-white border-slate-200 text-sm shadow-sm"
+          <div className="flex items-center gap-3 w-full sm:w-auto">
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+              <Input
+                placeholder="Search projects or companies..."
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                className="pl-9 h-10 bg-white border-slate-200 text-sm shadow-sm"
+              />
+            </div>
+            <UniversalDownloadButton
+              isChart={false}
+              title="Authorized Projects List"
+              filename="authorized-projects-list"
+              getData={() => filteredProjects.map(p => ({
+                'Project Name': p.name,
+                'Project Code': p.code,
+                'Department': p.department,
+                'Status': p.status,
+                'Company Name': p.companyId?.name,
+                'Company Code': p.companyId?.code,
+                'Created Date': p.createdAt ? new Date(p.createdAt).toISOString() : ''
+              }))}
             />
           </div>
         </div>

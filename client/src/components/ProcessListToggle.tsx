@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, List } from 'lucide-react';
+import UniversalDownloadButton from './common/UniversalDownloadButton';
 
 interface ProcessRow {
   subProcess?: string;
@@ -58,6 +59,21 @@ export function ProcessListToggle({
           </span>
         </div>
         <div className="flex items-center gap-3">
+          <UniversalDownloadButton
+            title={title}
+            tableData={rows.map(r => ({
+              "Sub Process / Activity": r.subProcess || r.process || '—',
+              "Major Process": r.majorProcess || '—',
+              "Category": r.activityCategory || '—',
+              "Hours/Month": Number(r.timeTakenHoursPerMonth || 0),
+              "FTE": (Number(r.timeTakenHoursPerMonth || 0) / 160).toFixed(2),
+              "Frequency": r.frequency || '—',
+              "Monthly Volume": r.volumesMonthly || '—',
+              "Applications Used": r.applicationsUsed || '—',
+              "Comments": r.comments || '—'
+            }))}
+            filename={`${title.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`}
+          />
           {onEdit && (
             <button
               type="button"

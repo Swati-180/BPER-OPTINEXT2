@@ -1,8 +1,9 @@
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, BookOpenCheck, CircleHelp, ClipboardCheck, FilePenLine } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { TableLoadingRow } from '../../components/PortalSkeletons';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 import {
   type BperSubmissionRecord,
   formatDateISO,
@@ -76,6 +77,8 @@ function activityStatusChipClass(status: 'Under Review' | 'Approved' | 'Changes 
 }
 
 export default function Dashboard() {
+  const recentActivityTableRef = useRef<HTMLDivElement>(null);
+  const statusCardRef = useRef<HTMLElement>(null);
   const [profile, setProfile] = useState<any>(null);
   const [submissions, setSubmissions] = useState<BperSubmissionRecord[]>([]);
   const [windowStatus, setWindowStatus] = useState<any>(null);
@@ -294,12 +297,28 @@ export default function Dashboard() {
             <h2 className="text-3xl font-bold text-[#0F1F3D]">Recent Activity</h2>
             <p className="text-sm text-[#5A7394]">Submission activity aligned with Form Status records</p>
           </div>
-          <Link to="/employee/status" className="text-[#1E5EAB] font-semibold hover:text-[#174D8F] transition-colors">
-            View Full Form Status
-          </Link>
+          <div className="flex items-center gap-3">
+            <UniversalDownloadButton
+              targetRef={recentActivityTableRef}
+              isChart={false}
+              title="Recent Activity Table"
+              filename="employee-recent-activity"
+              getData={() => filteredSubmissions.map((s, idx) => ({
+                'Sr No': idx + 1,
+                'Form ID': buildDashboardFormId(s.referenceId, s.employee.employeeId),
+                'Submitted Date': formatDateISO(s.submittedAt),
+                'Form Status': s.status,
+                'Pending From': s.pendingFrom,
+                'Comments': s.payload?.rows?.[0]?.comments || '—'
+              }))}
+            />
+            <Link to="/employee/status" className="text-[#1E5EAB] font-semibold hover:text-[#174D8F] transition-colors text-sm">
+              View Full Form Status
+            </Link>
+          </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        <div ref={recentActivityTableRef} className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full min-w-245 border-collapse text-left">
               <thead>

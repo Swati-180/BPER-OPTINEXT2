@@ -26,6 +26,7 @@ import { useNavigate } from 'react-router-dom';
 import { formatDateISO } from '../employee/bperSubmissionStorage';
 import { InlineUpdatingBadge, SkeletonBlock } from '../../components/PortalSkeletons';
 import { StandardWorkforceSummaryKpis, StandardFteReconciliationSection } from '../../components/dashboard/StandardDashboardSections';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 type Trend = 'up' | 'steady' | 'down';
 
@@ -271,6 +272,10 @@ export default function Dashboard() {
 
   const headerRef = useRef<HTMLDivElement>(null);
   const chartsRowRef = useRef<HTMLDivElement>(null);
+  const towerChartRef = useRef<HTMLElement>(null);
+  const statusDonutRef = useRef<HTMLElement>(null);
+  const activitiesTableRef = useRef<HTMLElement>(null);
+  const teamUtilizationRef = useRef<HTMLElement>(null);
   const activitiesUtilizationRef = useRef<HTMLDivElement>(null);
   const consolidationRef = useRef<HTMLDivElement>(null);
   const recentReviewsRef = useRef<HTMLDivElement>(null);
@@ -721,7 +726,7 @@ export default function Dashboard() {
       </section>
 
       <section ref={chartsRowRef} className="grid grid-cols-1 gap-3.5 xl:grid-cols-[2fr_1fr]">
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
+        <article ref={towerChartRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h3 className="text-xl font-bold text-[#102846]">FTE Distribution by Tower</h3>
@@ -729,15 +734,28 @@ export default function Dashboard() {
                 {towerDistribution.length > 0 ? `${towerDistribution.length} Towers` : '18 Towers'}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => navigate(`${basePath}/deep-analysis?tab=fte&subTab=tower`)}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E5EA9] hover:text-[#194F8D] hover:underline"
-              title="Open full tower analysis table in Deep Analysis"
-            >
-              View Full Table
-              <ArrowRight className="h-3 w-3" />
-            </button>
+            <div className="flex items-center gap-2">
+              <UniversalDownloadButton
+                targetRef={towerChartRef}
+                isChart={true}
+                title="FTE by Tower Chart"
+                filename="fte-distribution-by-tower"
+                getData={() => towerDistribution.map(t => ({
+                  'Tower Name': t.tower || t.name,
+                  'FTE': Number((t.fte || 0).toFixed(2)),
+                  'Workload Hours': Math.round(t.hours || 0)
+                }))}
+              />
+              <button
+                type="button"
+                onClick={() => navigate(`${basePath}/deep-analysis?tab=fte&subTab=tower`)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E5EA9] hover:text-[#194F8D] hover:underline"
+                title="Open full tower analysis table in Deep Analysis"
+              >
+                View Full Table
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
           </div>
           <p className="mt-1 text-xs text-[#617C9E]">
             Live FTE and workload hours across all {towerDistribution.length || 18} functional towers
@@ -803,8 +821,21 @@ export default function Dashboard() {
           </div>
         </article>
 
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
-          <h3 className="text-xl font-bold text-[#102846]">Employee Submission Status</h3>
+        <article ref={statusDonutRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xl font-bold text-[#102846]">Employee Submission Status</h3>
+            <UniversalDownloadButton
+              targetRef={statusDonutRef}
+              isChart={true}
+              title="Submission Status Donut"
+              filename="employee-submission-status"
+              getData={() => statusSegments.rows.map(r => ({
+                'Status Category': r.label,
+                'Submissions Count': r.count,
+                'Percentage': `${r.percent}%`
+              }))}
+            />
+          </div>
           <p className="mt-1 text-xs text-[#617C9E]">Review progress for 248 filled staff (78 vacancies tracked separately)</p>
 
           <div className="mt-4 flex flex-1 flex-col items-center justify-between gap-4">
@@ -846,19 +877,35 @@ export default function Dashboard() {
       </section>
 
       <section ref={activitiesUtilizationRef} className="grid grid-cols-1 gap-3.5 xl:grid-cols-[2fr_1.2fr]">
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_5px_14px_rgba(16,42,80,0.06)] overflow-hidden flex flex-col h-[320px]">
+        <article ref={activitiesTableRef} className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_5px_14px_rgba(16,42,80,0.06)] overflow-hidden flex flex-col h-[320px]">
           <div className="flex items-center justify-between border-b border-[#E4ECF7] px-4 py-3 shrink-0">
             <div>
               <h3 className="text-xl font-bold text-[#102846]">Activities by FTE</h3>
               <p className="text-[11px] text-[#6E86A3]">Highest effort activities ranked by workload FTE across selected scope</p>
             </div>
-            <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#8AA0BA]">
-              {topActivities.length > 0
-                ? (dashboard?.charts?.totalActivitiesCount && dashboard.charts.totalActivitiesCount > topActivities.length
-                    ? `Top ${topActivities.length} of ${dashboard.charts.totalActivitiesCount} Activities`
-                    : `${topActivities.length} Activities`)
-                : 'Live Aggregation'}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#8AA0BA]">
+                {topActivities.length > 0
+                  ? (dashboard?.charts?.totalActivitiesCount && dashboard.charts.totalActivitiesCount > topActivities.length
+                      ? `Top ${topActivities.length} of ${dashboard.charts.totalActivitiesCount} Activities`
+                      : `${topActivities.length} Activities`)
+                  : 'Live Aggregation'}
+              </span>
+              <UniversalDownloadButton
+                targetRef={activitiesTableRef}
+                isChart={false}
+                title="Activities by FTE Table"
+                filename="activities-by-fte"
+                getData={() => topActivities.map(a => ({
+                  'Activity Name': a.name,
+                  'Functional Tower': a.tower,
+                  'FTE': Number((a.fte || 0).toFixed(2)),
+                  'Monthly Hours': Math.round(a.monthlyHours || 0),
+                  'Trend': a.trend || 'steady',
+                  'Consolidation Candidate': a.consolidate ? 'Yes' : 'No'
+                }))}
+              />
+            </div>
           </div>
 
           <div className="overflow-x-auto overflow-y-auto flex-1 custom-scrollbar min-h-0">
@@ -938,10 +985,24 @@ export default function Dashboard() {
           </div>
         </article>
 
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] flex flex-col h-[320px]">
+        <article ref={teamUtilizationRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] flex flex-col h-[320px]">
           <div className="flex items-center justify-between">
             <h3 className="text-xl font-bold text-[#102846]">Team Utilization Overview</h3>
-            <span className="rounded-md bg-[#EEF4FB] px-2.5 py-1 text-xs font-semibold text-[#6E86A3]">Live</span>
+            <div className="flex items-center gap-2">
+              <span className="rounded-md bg-[#EEF4FB] px-2.5 py-1 text-xs font-semibold text-[#6E86A3]">Live</span>
+              <UniversalDownloadButton
+                targetRef={teamUtilizationRef}
+                isChart={true}
+                title="Team Utilization Overview"
+                filename="team-utilization-overview"
+                getData={() => [
+                  { Metric: 'Staffed Utilization', Value: `${summary.staffedUtilizationPct || 0}%` },
+                  { Metric: 'Workload vs Target', Value: `${summary.workloadVsTargetPct || 0}%` },
+                  { Metric: 'Total FTE', Value: summary.totalFTE || 0 },
+                  { Metric: 'Total Hours', Value: summary.totalHours || 0 }
+                ]}
+              />
+            </div>
           </div>
 
           <div className="mt-3.5 space-y-3">

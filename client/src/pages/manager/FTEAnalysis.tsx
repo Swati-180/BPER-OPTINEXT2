@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { getFteAnalysisReport, exportToCSV, downloadExcel } from '../../lib/api';
 import { DashboardSkeleton } from '../../components/PortalSkeletons';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 type TabType = 'overview' | 'byTower' | 'byDepartment' | 'allActivities';
 
@@ -249,7 +250,21 @@ export default function FTEAnalysisPage() {
           <div className="space-y-3">
             <div className="flex justify-between items-center">
               <h3 className="font-semibold text-[#0F2649]">FTE by Tower</h3>
-              <p className="text-[10px] text-[#8AA0BA]">Tip: Click a row to drill down into activities</p>
+              <div className="flex items-center gap-2">
+                <p className="text-[10px] text-[#8AA0BA]">Tip: Click a row to drill down into activities</p>
+                <UniversalDownloadButton
+                  isChart={false}
+                  title="FTE by Tower Table"
+                  filename="fte-by-tower"
+                  getData={() => byTower.map(r => ({
+                    'Tower': r.tower,
+                    'Hours': r.hours,
+                    'FTE': r.fte,
+                    'Utilization %': `${r.utilizationPct}%`,
+                    'Activities Count': r.activityCount
+                  }))}
+                />
+              </div>
             </div>
             {byTower.length === 0 ? (
               <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">
@@ -292,7 +307,21 @@ export default function FTEAnalysisPage() {
           <div className="space-y-3">
             <div className="flex justify-between items-center">
               <h3 className="font-semibold text-[#0F2649]">FTE by Department</h3>
-              <p className="text-[10px] text-[#8AA0BA]">Tip: Click a row to drill down into activities</p>
+              <div className="flex items-center gap-2">
+                <p className="text-[10px] text-[#8AA0BA]">Tip: Click a row to drill down into activities</p>
+                <UniversalDownloadButton
+                  isChart={false}
+                  title="FTE by Department Table"
+                  filename="fte-by-department"
+                  getData={() => byDepartment.map(r => ({
+                    'Department': r.department,
+                    'Hours': r.hours,
+                    'FTE': r.fte,
+                    'Utilization %': `${r.utilizationPct}%`,
+                    'Activities Count': r.activityCount
+                  }))}
+                />
+              </div>
             </div>
             {byDepartment.length === 0 ? (
               <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">
@@ -335,6 +364,18 @@ export default function FTEAnalysisPage() {
           <div className="space-y-3">
             <div className="flex justify-between items-center">
               <h3 className="font-semibold text-[#0F2649]">All Activities ({allActivities.length})</h3>
+              <UniversalDownloadButton
+                title="All Activities Detail"
+                tableData={allActivities.map(r => ({
+                  "Sub Process": r.subProcess || '—',
+                  "Process Name": r.process || r.name || '—',
+                  "Tower": r.tower || '—',
+                  "Department": r.department || '—',
+                  "Hours": r.monthlyHours,
+                  "FTE": r.fte
+                }))}
+                filename="fte_all_activities_detail"
+              />
             </div>
             {allActivities.length === 0 ? (
               <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">

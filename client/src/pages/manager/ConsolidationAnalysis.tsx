@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { getConsolidationAnalysisReport, exportToCSV } from '../../lib/api';
 import { DashboardSkeleton } from '../../components/PortalSkeletons';
+import UniversalDownloadButton from '../../components/common/UniversalDownloadButton';
 
 type TabType = 'overview' | 'majorProcess' | 'liftVsKt' | 'byDepartment' | 'candidates';
 
@@ -386,6 +387,18 @@ export default function ConsolidationAnalysisPage() {
                 <h3 className="text-lg font-bold text-[#102846]">Overall Consolidation Potential: Major Process View</h3>
                 <p className="text-xs text-[#6E86A3]">Slide 10 Specification: Consolidatable vs. Retained FTE across major functional towers</p>
               </div>
+              <UniversalDownloadButton
+                title="Consolidation Potential by Major Process"
+                tableData={(report?.majorProcessConsolidation || []).map(r => ({
+                  "Major Process": r.majorProcess,
+                  "Consolidatable FTE": r.consolidatableFte,
+                  "Retained FTE": r.retainedFte,
+                  "Pending Assessment FTE": r.pendingAssessmentFte ?? 0,
+                  "Total FTE": r.totalFte,
+                  "Consolidation %": r.consolidationPct
+                }))}
+                filename="consolidation_major_process_view"
+              />
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
@@ -525,15 +538,29 @@ export default function ConsolidationAnalysisPage() {
           <div className="space-y-3">
             <div className="flex justify-between items-center">
               <h3 className="font-semibold text-[#0F2649]">Consolidation by Department</h3>
-              <button
-                type="button"
-                onClick={handleExportByDepartment}
-                disabled={isExporting}
-                className="flex items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
-              >
-                <Download className="h-4 w-4" />
-                {isExporting ? 'Exporting...' : 'Export CSV'}
-              </button>
+              <div className="flex items-center gap-2">
+                <UniversalDownloadButton
+                  title="Consolidation by Department"
+                  tableData={byDepartment.map(r => ({
+                    "Department": r.department,
+                    "Total Activities": r.totalActivities,
+                    "Consolidate Activities": r.consolidateActivities,
+                    "Rate %": r.consolidationRatePct,
+                    "Saved FTE": r.savedFte,
+                    "Est. Savings (Cr)": r.estimatedSavingsCr
+                  }))}
+                  filename="consolidation_by_department"
+                />
+                <button
+                  type="button"
+                  onClick={handleExportByDepartment}
+                  disabled={isExporting}
+                  className="hidden items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4" />
+                  {isExporting ? 'Exporting...' : 'Export CSV'}
+                </button>
+              </div>
             </div>
             {byDepartment.length === 0 ? (
               <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">
@@ -574,15 +601,31 @@ export default function ConsolidationAnalysisPage() {
           <div className="space-y-3">
             <div className="flex justify-between items-center">
               <h3 className="font-semibold text-[#0F2649]">Consolidation Candidates ({allCandidates.length})</h3>
-              <button
-                type="button"
-                onClick={handleExportCandidates}
-                disabled={isExporting}
-                className="flex items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
-              >
-                <Download className="h-4 w-4" />
-                {isExporting ? 'Exporting...' : 'Export CSV'}
-              </button>
+              <div className="flex items-center gap-2">
+                <UniversalDownloadButton
+                  title="Consolidation Candidate Activities"
+                  tableData={allCandidates.map(r => ({
+                    "Activity Name": r.activityName,
+                    "Tower": r.tower,
+                    "Department": r.department,
+                    "Process": r.process,
+                    "Hours": r.monthlyHours,
+                    "Saved FTE": r.savedFte,
+                    "Est. Savings (Cr)": r.estimatedSavingsCr,
+                    "Signal": r.consolidationSignal
+                  }))}
+                  filename="consolidation_candidates"
+                />
+                <button
+                  type="button"
+                  onClick={handleExportCandidates}
+                  disabled={isExporting}
+                  className="hidden items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4" />
+                  {isExporting ? 'Exporting...' : 'Export CSV'}
+                </button>
+              </div>
             </div>
             {allCandidates.length === 0 ? (
               <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">

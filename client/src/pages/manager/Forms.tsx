@@ -3,6 +3,7 @@ import { Check, Download, Flag, Printer, X, FileSpreadsheet } from 'lucide-react
 import { apiFetch, exportToCSV, exportToExcelClient } from '../../lib/api';
 import { loadAuthUser } from '../../lib/authStorage';
 import { TableLoadingRow, TablePageSkeleton } from '../../components/PortalSkeletons';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 import {
 	applyManagerReviewToSubmission,
 	loadBperSubmissions,
@@ -464,7 +465,7 @@ export default function FormsPage() {
 										<h2 className="text-2xl font-bold text-[#1C5FA8]">WDT Detailed Analysis</h2>
 										<p className="mt-1 text-sm text-[#5D789A]">Employee: {selectedRecord.employee.name}</p>
 									</div>
-									<div className="flex gap-2">
+									<div className="flex items-center gap-2">
 										<button
 											type="button"
 											onClick={handlePrintSelectedRecord}
@@ -472,21 +473,21 @@ export default function FormsPage() {
 										>
 											<Printer className="h-4 w-4" />
 										</button>
-										<button
-											type="button"
-											onClick={handleExportExcelSelectedRecord}
-											title="Export WDT activities to Excel (.xlsx)"
-											className="h-9 w-9 rounded-lg border border-[#D2DEED] bg-white text-[#107C41] flex items-center justify-center hover:bg-[#F0FDF4] transition-colors shadow-2xs"
-										>
-											<FileSpreadsheet className="h-4 w-4" />
-										</button>
-										<button
-											type="button"
-											onClick={handleExportSelectedRecord}
-											className="h-9 w-9 rounded-lg border border-[#D2DEED] bg-white text-[#6D85A5] flex items-center justify-center hover:bg-[#F7FAFF]"
-										>
-											<Download className="h-4 w-4" />
-										</button>
+										<UniversalDownloadButton
+											isChart={false}
+											title={`WDT Activities (${selectedRecord.referenceId})`}
+											filename={`wdt-${selectedRecord.referenceId}`}
+											getData={() => selectedRows.map((r, i) => ({
+												'Sr No': i + 1,
+												'Process': r.process || r.majorProcess,
+												'Sub Process': r.subProcess || r.process,
+												'Monthly Hours': Number(r.timeTakenHoursPerMonth || 0).toFixed(1),
+												'Daily Volume': r.dailyVolume || 0,
+												'Frequency': r.frequency || 'Daily',
+												'Automation Potential': r.automationPotential || 'Medium',
+												'Comments': r.comments || ''
+											}))}
+										/>
 									</div>
 								</div>
 

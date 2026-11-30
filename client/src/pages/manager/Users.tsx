@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Link2, MailPlus, Search, Users, X, Pencil, Trash2, FileUp, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -6,6 +6,7 @@ import { apiFetch } from '../../lib/api';
 import { getInviteSignupLink, loadAuthUser } from '../../lib/authStorage';
 import { TableLoadingRow } from '../../components/PortalSkeletons';
 import { useNavigate } from 'react-router-dom';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 type UserRole = 'employee' | 'manager' | 'admin' | 'position' | 'archived_demo';
 type UserStatus = 'Active' | 'Inactive';
@@ -79,6 +80,7 @@ const initialCreateUserForm: CreateUserFormState = {
 };
 
 export default function UsersPage() {
+	const usersTableRef = useRef<HTMLDivElement>(null);
 	const navigate = useNavigate();
 	const [userRows, setUserRows] = useState<UserRow[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
@@ -631,9 +633,33 @@ export default function UsersPage() {
 					</label>
 				</div>
 
-				<div className="mt-3 overflow-hidden rounded-xl border border-[#DCE6F3] bg-white shadow-2xs">
-					<div className="bper-table-container">
-						<table className="w-full min-w-[1080px] border-collapse text-left">
+				<div className="mt-3 flex items-center justify-between">
+					<div className="text-xs font-semibold text-[#577292]">
+						Showing {filteredUsers.length} workforce records
+					</div>
+					<UniversalDownloadButton
+						targetRef={usersTableRef}
+						isChart={false}
+						title="Workforce Users Table"
+						filename="workforce-users-directory"
+						getData={() => filteredUsers.map(u => ({
+							'Employee ID': u.employeeId,
+							'Full Name': u.name,
+							'Email': u.email || '',
+							'Department': u.department,
+							'Band': u.band,
+							'Designation': u.designation,
+							'Role': u.role,
+							'Status': u.status,
+							'Category': u.recordCategory,
+							'Max Monthly Hours': u.maxMonthlyHours
+						}))}
+					/>
+				</div>
+
+				<div ref={usersTableRef} className="mt-3 overflow-hidden rounded-xl border border-[#DCE6F3] bg-white shadow-2xs">
+					<div className="overflow-x-auto w-full custom-scrollbar">
+						<table className="w-full min-w-[1140px] border-collapse text-left">
 							<thead>
 								<tr className="bg-[#F5F8FD] text-[11px] font-bold uppercase tracking-[0.08em] text-[#557193] border-b border-[#E3EAF4]">
 									<th className="px-4 py-3.5 whitespace-nowrap min-w-[120px]">Employee ID</th>
@@ -642,7 +668,7 @@ export default function UsersPage() {
 									<th className="px-4 py-3.5 whitespace-nowrap min-w-[200px]">Contact Email</th>
 									<th className="px-4 py-3.5 whitespace-nowrap min-w-[150px]">Department</th>
 									<th className="px-4 py-3.5 whitespace-nowrap min-w-[80px]">Band</th>
-									<th className="px-4 py-3.5 whitespace-nowrap min-w-[100px]">Max Hrs</th>
+									<th className="px-4 py-3.5 whitespace-nowrap min-w-[120px]" title="Maximum Monthly Allowable Workload Hours">Max Monthly Hours</th>
 									<th className="px-4 py-3.5 whitespace-nowrap min-w-[100px]">Status</th>
 									<th className="px-4 py-3.5 text-right whitespace-nowrap min-w-[140px] sticky right-0 bg-[#F5F8FD] shadow-[-6px_0_10px_rgba(0,0,0,0.02)]">Actions</th>
 								</tr>

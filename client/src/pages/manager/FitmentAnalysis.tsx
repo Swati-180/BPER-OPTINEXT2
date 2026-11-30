@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { getFitmentAnalysisReport, exportToCSV } from '../../lib/api';
 import { DashboardSkeleton } from '../../components/PortalSkeletons';
+import UniversalDownloadButton from '../../components/common/UniversalDownloadButton';
 
 type TabType = 'overview' | 'byLabel' | 'allProfiles';
 
@@ -282,15 +283,29 @@ export default function FitmentAnalysisPage() {
                   <h3 className="font-semibold text-[#0F2649]">
                     {labelGroup.label} ({labelGroup.profiles?.length || 0})
                   </h3>
-                  <button
-                    type="button"
-                    onClick={() => handleExportByLabel(labelGroup.label)}
-                    disabled={isExporting}
-                    className="flex items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
-                  >
-                    <Download className="h-4 w-4" />
-                    Export CSV
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <UniversalDownloadButton
+                      title={`Fitment Profiles - ${labelGroup.label}`}
+                      tableData={(labelGroup.profiles || []).map(p => ({
+                        "Employee ID": p.employeeId,
+                        "Name": p.name,
+                        "Designation": p.designation,
+                        "Band": p.band,
+                        "Department": p.department,
+                        "Score": p.weightedScore
+                      }))}
+                      filename={`fitment_${labelGroup.label.toLowerCase().replace(/\s+/g, '_')}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleExportByLabel(labelGroup.label)}
+                      disabled={isExporting}
+                      className="hidden items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
+                    >
+                      <Download className="h-4 w-4" />
+                      Export CSV
+                    </button>
+                  </div>
                 </div>
                 {(labelGroup.profiles?.length || 0) === 0 ? (
                   <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">
@@ -336,15 +351,30 @@ export default function FitmentAnalysisPage() {
                 <h3 className="font-semibold text-[#0F2649]">Pilot Sandbox Assessments ({allProfiles.length})</h3>
                 <p className="text-xs text-[#6A85A4]">Baseline pilot records conducted on sandbox login accounts. Kept segregated from operational workforce.</p>
               </div>
-              <button
-                type="button"
-                onClick={handleExportAllProfiles}
-                disabled={isExporting}
-                className="flex items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
-              >
-                <Download className="h-4 w-4" />
-                {isExporting ? 'Exporting...' : 'Export CSV'}
-              </button>
+              <div className="flex items-center gap-2">
+                <UniversalDownloadButton
+                  title="Fitment Pilot Sandbox Assessments"
+                  tableData={allProfiles.map(p => ({
+                    "Employee ID": p.employeeId,
+                    "Name": p.name,
+                    "Designation": p.designation,
+                    "Band": p.band,
+                    "Department": p.department,
+                    "Score": p.weightedScore,
+                    "Label": p.fitmentLabel
+                  }))}
+                  filename="fitment_pilot_sandbox_assessments"
+                />
+                <button
+                  type="button"
+                  onClick={handleExportAllProfiles}
+                  disabled={isExporting}
+                  className="hidden items-center gap-2 rounded-lg border border-[#D2DEED] bg-[#F7FAFF] px-3 py-1.5 text-xs font-semibold text-[#1E5EAB] hover:bg-[#EAF2FF] disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4" />
+                  {isExporting ? 'Exporting...' : 'Export CSV'}
+                </button>
+              </div>
             </div>
             {allProfiles.length === 0 ? (
               <div className="rounded-lg border border-[#E3EAF4] bg-[#F8FBFF] p-4 text-center text-sm text-[#8AA0BA]">

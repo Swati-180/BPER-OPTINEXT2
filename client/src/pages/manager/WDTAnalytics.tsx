@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, BarChart3, BriefcaseBusiness, Clock3, Download, Filter, Layers3, TrendingUp, UserRound } from 'lucide-react';
 import { downloadExcel, getUtilizationReport } from '../../lib/api';
 import { formatDateISO } from '../employee/bperSubmissionStorage';
 import { DashboardSkeleton } from '../../components/PortalSkeletons';
 import { FTEBandChart } from '../../components/charts/FTECharts';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 type DepartmentFilter = 'All Departments' | string;
 
@@ -67,6 +68,9 @@ function getStatusClass(status: 'Under Review' | 'Approved' | 'Changes Requested
 }
 
 export default function WDTAnalyticsPage() {
+  const categoryChartRef = useRef<HTMLElement>(null);
+  const frequencyChartRef = useRef<HTMLElement>(null);
+  const submissionsTableRef = useRef<HTMLElement>(null);
   const [departmentFilter, setDepartmentFilter] = useState<DepartmentFilter>('All Departments');
   const [report, setReport] = useState<UtilizationReport | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -375,8 +379,20 @@ export default function WDTAnalyticsPage() {
       </section>
 
       <section className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_6px_16px_rgba(16,42,80,0.06)]">
-          <h3 className="text-lg font-bold text-[#102846]">Hours by Category</h3>
+        <article ref={categoryChartRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_6px_16px_rgba(16,42,80,0.06)]">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-bold text-[#102846]">Hours by Category</h3>
+            <UniversalDownloadButton
+              targetRef={categoryChartRef}
+              isChart={true}
+              title="Hours by Category Chart"
+              filename="hours-by-category"
+              getData={() => [
+                { Category: 'Core Activities', Hours: safeNumber(coreSupport.coreHours), Percentage: `${corePercent}%` },
+                { Category: 'Support Activities', Hours: safeNumber(coreSupport.supportHours), Percentage: `${supportPercent}%` }
+              ]}
+            />
+          </div>
           <p className="mt-1 text-xs text-[#6E86A3]">Core and support distribution from submissions</p>
 
           <div className="mt-4 grid grid-cols-[112px_1fr] items-center gap-4">
@@ -398,8 +414,20 @@ export default function WDTAnalyticsPage() {
           </div>
         </article>
 
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_6px_16px_rgba(16,42,80,0.06)]">
-          <h3 className="text-lg font-bold text-[#102846]">Hours by Frequency</h3>
+        <article ref={frequencyChartRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_6px_16px_rgba(16,42,80,0.06)]">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-bold text-[#102846]">Hours by Frequency</h3>
+            <UniversalDownloadButton
+              targetRef={frequencyChartRef}
+              isChart={true}
+              title="Hours by Frequency Chart"
+              filename="hours-by-frequency"
+              getData={() => byFrequency.map(f => ({
+                'Frequency': f.label,
+                'Hours': Number((f.hours || 0).toFixed(2))
+              }))}
+            />
+          </div>
           <p className="mt-1 text-xs text-[#6E86A3]">Workload concentration across reporting frequencies</p>
 
           <div className="mt-4 space-y-3">
@@ -480,13 +508,28 @@ export default function WDTAnalyticsPage() {
         </article>
       </section>
 
-      <section className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_6px_16px_rgba(16,42,80,0.06)] overflow-hidden">
+      <section ref={submissionsTableRef} className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_6px_16px_rgba(16,42,80,0.06)] overflow-hidden">
         <div className="flex items-center justify-between border-b border-[#E3EBF6] px-5 py-3.5">
           <h3 className="text-lg font-bold text-[#102846]">Recent Submissions</h3>
           <div className="flex items-center gap-2">
             <StatusPill label="Under Review" value={safeNumber(statusCounts.underReview)} tone="blue" />
             <StatusPill label="Approved" value={safeNumber(statusCounts.approved)} tone="green" />
             <StatusPill label="Changes Requested" value={safeNumber(statusCounts.changesRequested)} tone="amber" />
+            <UniversalDownloadButton
+              targetRef={submissionsTableRef}
+              isChart={false}
+              title="Recent Submissions Table"
+              filename="recent-wdt-submissions"
+              getData={() => recentRecords.map(r => ({
+                'Form ID': r.referenceId,
+                'Employee Name': r.employeeName,
+                'Employee ID': r.employeeId,
+                'Department': r.department,
+                'Total Hours': safeNumber(r.totalHours).toFixed(1),
+                'Status': r.status,
+                'Submission Date': r.submittedAt ? formatDateISO(r.submittedAt) : '—'
+              }))}
+            />
           </div>
         </div>
 

@@ -18,6 +18,7 @@ import { getFitmentSummaryReport, getEmployeeFitment, updateEmployeeFitment } fr
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { formatDateISO } from '../employee/bperSubmissionStorage';
 import { InlineLoadingBlock } from '../../components/PortalSkeletons';
+import UniversalDownloadButton from '../../components/common/UniversalDownloadButton';
 
 type AnalysisTab = 'summary' | 'scoring';
 type DepartmentFilter = 'All Departments' | string;
@@ -432,9 +433,22 @@ export default function FitmentAnalytics() {
               </div>
 
               <article className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_4px_12px_rgba(16,42,80,0.05)] overflow-hidden">
-                <div className="border-b border-[#E3EAF4] px-4.5 py-3.5">
-                  <h3 className="text-lg font-bold text-[#102846]">Training Potential Candidates</h3>
-                  <p className="text-xs text-[#647D9D] mt-0.5">Employees categorized as Train to Fit or Unfit</p>
+                <div className="border-b border-[#E3EAF4] px-4.5 py-3.5 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-lg font-bold text-[#102846]">Training Potential Candidates</h3>
+                    <p className="text-xs text-[#647D9D] mt-0.5">Employees categorized as Train to Fit or Unfit</p>
+                  </div>
+                  <UniversalDownloadButton
+                    title="Training Potential Candidates"
+                    tableData={lowEmployees.map(e => ({
+                      "Employee ID": e.employeeId,
+                      "Name": e.name,
+                      "Designation": e.designation,
+                      "Score": e.weightedScore,
+                      "Status": e.fitmentLabel
+                    }))}
+                    filename="fitment_training_candidates"
+                  />
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse min-w-max">
