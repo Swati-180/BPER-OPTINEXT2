@@ -344,7 +344,10 @@ const listMyAuthorizedProjects = async (req, res) => {
       const projects = await Project.find({ status: { $ne: 'archived' } })
         .populate('companyId', 'name code isActive')
         .sort({ createdAt: -1 });
-      return res.json({ projects });
+      return res.json({
+        success: true,
+        projects
+      });
     }
 
     const CompanyMembership = require('../models/CompanyMembership');
@@ -378,10 +381,23 @@ const listMyAuthorizedProjects = async (req, res) => {
     // Filter out projects belonging to inactive companies
     const validProjects = projects.filter(p => p.companyId && p.companyId.isActive);
 
-    return res.json({ projects: validProjects });
+    return res.json({
+      success: true,
+      projects: validProjects
+    });
   } catch (error) {
-    console.error('listMyAuthorizedProjects error:', error);
-    return res.status(500).json({ message: 'Failed to list authorized projects.', error: error.message });
+    const crypto = require('crypto');
+    const requestId = req?.id || crypto.randomUUID();
+    console.error(`[API Error] [${requestId}] listMyAuthorizedProjects error:`, error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to list authorized projects.',
+      error: {
+        code: 'PROJECTS_FETCH_FAILED',
+        message: 'Unable to load your authorized projects.',
+        requestId
+      }
+    });
   }
 };
 

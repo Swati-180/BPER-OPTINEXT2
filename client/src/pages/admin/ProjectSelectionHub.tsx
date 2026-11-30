@@ -41,7 +41,15 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [errorDetails, setErrorDetails] = useState<{
+    message: string;
+    code?: string;
+    status?: number;
+    requestId?: string;
+    isRetryable?: boolean;
+  } | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+  const MAX_RETRIES = 3;
   const currentTenant = loadTenantContext();
   const isSuperAdmin = user?.role === 'superadmin' || user?.role === 'super_admin';
 
@@ -52,19 +60,79 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
   const fetchMyProjects = async () => {
     try {
       setLoading(true);
-      setErrorMsg('');
+      setErrorDetails(null);
       const res = await apiFetch('/projects/my');
+      
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+      const d = isJson ? await res.json().catch(() => ({})) : {};
+
       if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        throw new Error(d.message || 'Failed to fetch authorized projects.');
+        let userMessage = 'Unable to load your authorized projects.';
+        let isRetryable = false;
+
+        switch (res.status) {
+          case 401:
+            userMessage = 'Your session has expired or you are not logged in. Please log in again.';
+            isRetryable = false;
+            break;
+          case 403:
+            userMessage = 'Access restricted: You do not have permission to view operational projects.';
+            isRetryable = false;
+            break;
+          case 404:
+            userMessage = 'The project service endpoint is currently unavailable (404 Not Found).';
+            isRetryable = false;
+            break;
+          case 500:
+          case 502:
+          case 503:
+          case 504:
+            userMessage = 'The project service encountered a temporary server error. Please retry.';
+            isRetryable = true;
+            break;
+          default:
+            userMessage = d.error?.message || d.message || `Request failed with status ${res.status}.`;
+            isRetryable = res.status >= 500;
+        }
+
+        setErrorDetails({
+          message: userMessage,
+          code: d.error?.code || `HTTP_${res.status}`,
+          status: res.status,
+          requestId: d.error?.requestId || res.headers.get('x-request-id') || undefined,
+          isRetryable
+        });
+        return;
       }
-      const data = await res.json();
-      setProjects(data.projects || []);
+
+      setProjects(d.projects || []);
+      setRetryCount(0);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Error loading projects');
+      const isAuthError = err.message === 'Unauthorized';
+      const isNetworkError = !err.status && (err.name === 'TypeError' || err.message?.includes('fetch') || err.message?.includes('NetworkError'));
+
+      let message = 'Unable to connect to the project service. Please check your network connection.';
+      if (isAuthError) {
+        message = 'Your session has expired. Please log in again.';
+      } else if (!isNetworkError && err.message) {
+        message = err.message;
+      }
+
+      setErrorDetails({
+        message,
+        code: isAuthError ? 'AUTH_REQUIRED' : isNetworkError ? 'NETWORK_ERROR' : 'CLIENT_EXCEPTION',
+        isRetryable: !isAuthError
+      });
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleRetry = () => {
+    if (retryCount >= MAX_RETRIES) return;
+    setRetryCount(prev => prev + 1);
+    fetchMyProjects();
   };
 
   const handleSelectProject = (project: ProjectItem) => {
@@ -172,9 +240,48 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
           </div>
         </div>
 
-        {errorMsg && (
-          <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
-            {errorMsg}
+        {errorDetails && (
+          <div className="p-5 rounded-2xl bg-red-50/90 border border-red-200 text-red-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-sm text-red-900">Project Service Notice</span>
+                {errorDetails.code && (
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-red-200/60 text-red-800 font-semibold">
+                    {errorDetails.code}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-red-700 leading-relaxed">{errorDetails.message}</p>
+              {errorDetails.requestId && (
+                <p className="text-[10px] font-mono text-red-500">
+                  Correlation ID: <span className="select-all font-semibold">{errorDetails.requestId}</span>
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {errorDetails.isRetryable && retryCount < MAX_RETRIES && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleRetry}
+                  disabled={loading}
+                  className="bg-white hover:bg-red-100/50 border-red-300 text-red-700 text-xs font-semibold h-8 px-3 gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  Retry ({retryCount + 1}/{MAX_RETRIES})
+                </Button>
+              )}
+              {errorDetails.status === 401 && (
+                <Button
+                  size="sm"
+                  onClick={onLogout}
+                  className="bg-red-600 hover:bg-red-700 text-white text-xs font-semibold h-8 px-3"
+                >
+                  Log In Again
+                </Button>
+              )}
+            </div>
           </div>
         )}
 
@@ -182,7 +289,7 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
           <div className="py-20 text-center text-sm text-slate-400 bg-white rounded-2xl border border-slate-200 shadow-sm">
             Loading your authorized projects...
           </div>
-        ) : filteredProjects.length === 0 ? (
+        ) : errorDetails ? null : filteredProjects.length === 0 ? (
           <div className="py-16 text-center bg-white rounded-2xl border border-dashed border-slate-300 p-8 shadow-sm max-w-md mx-auto">
             <FolderKanban className="w-12 h-12 text-slate-300 mx-auto mb-3" />
             <h3 className="text-base font-bold text-slate-800">No Projects Found</h3>

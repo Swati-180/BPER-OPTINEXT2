@@ -48,6 +48,10 @@ const DEFAULT_PORT = Number.parseInt(process.env.PORT || '5000', 10);
 const MAX_PORT_RETRIES = 10;
 
 // Middleware
+const { correlationIdMiddleware, errorHandler, notFoundHandler } = require('./middleware/apiErrorHandler');
+
+app.use(correlationIdMiddleware);
+
 const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:3001',
@@ -99,6 +103,10 @@ app.use('/api/admin-whitelist', adminWhitelistRoutes);
 app.use('/api/config', configRoutes);
 app.use('/api/companies', companyRoutes);
 app.use('/api/projects', projectRoutes);
+
+// Centralized error handling and 404 handler
+app.use('/api/*', notFoundHandler);
+app.use(errorHandler);
 
 async function startServer() {
   const fs = require('fs');
