@@ -52,6 +52,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useNavigate } from 'react-router-dom';
 import { saveTenantContext } from '../../lib/authStorage';
+import { apiFetch } from '../../lib/api';
 
 interface Company {
   _id: string;
@@ -269,20 +270,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     localStorage.getItem('token') || 
     localStorage.getItem('bper_token');
 
-  const apiFetch = async (endpoint: string, options: RequestInit = {}) => {
-    const currentToken = 
-      localStorage.getItem('bper.auth.token') || 
-      localStorage.getItem('token') || 
-      localStorage.getItem('bper_token');
-    return fetch(`http://localhost:5000/api${endpoint}`, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(currentToken ? { Authorization: `Bearer ${currentToken}` } : {}),
-        ...options.headers,
-      },
-    });
-  };
+
 
   useEffect(() => {
     fetchInitialData();
