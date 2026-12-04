@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const verifyToken = require('../middleware/verifyToken');
 const { resolveTenantScope } = require('../middleware/tenantContext');
-const requireRoles = require('../middleware/roleAccess');
+const { requireRolesOrProjectRole } = require('../middleware/tenantAuth');
 const {
   createRequest,
   getMyRequests,
@@ -16,8 +16,8 @@ router.post('/', verifyToken, resolveTenantScope({ required: false }), createReq
 router.get('/my', verifyToken, resolveTenantScope({ required: false }), getMyRequests);
 
 // Admin / Reviewer routes
-router.get('/admin', verifyToken, requireRoles(['admin', 'manager', 'company_admin', 'super_admin']), resolveTenantScope({ required: true }), getAdminRequests);
-router.patch('/:id/approve', verifyToken, requireRoles(['admin', 'manager', 'company_admin', 'super_admin']), resolveTenantScope({ required: true }), approveRequest);
-router.patch('/:id/reject', verifyToken, requireRoles(['admin', 'manager', 'company_admin', 'super_admin']), resolveTenantScope({ required: true }), rejectRequest);
+router.get('/admin', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['admin', 'manager', 'company_admin', 'super_admin'], ['project_admin']), getAdminRequests);
+router.patch('/:id/approve', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['admin', 'manager', 'company_admin', 'super_admin'], ['project_admin']), approveRequest);
+router.patch('/:id/reject', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['admin', 'manager', 'company_admin', 'super_admin'], ['project_admin']), rejectRequest);
 
 module.exports = router;

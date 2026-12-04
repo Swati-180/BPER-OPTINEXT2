@@ -106,13 +106,21 @@ async function exportWDTSubmissionsExcel(req, res) {
   try {
     const manager = await resolveManager(req);
     const userRole = String(req.user?.role || '').toLowerCase();
-    const isAuthorized = manager && (['manager', 'admin', 'company_admin', 'super_admin'].includes(manager.role) || ['super_admin'].includes(userRole));
+    const projectRole = String(req.userProjectRole || '').toLowerCase();
+    const isAuthorized =
+      userRole === 'super_admin' ||
+      req.isCompanyAdmin === true ||
+      projectRole === 'project_admin' ||
+      projectRole === 'manager' ||
+      (!projectRole && manager && ['manager', 'admin', 'company_admin', 'super_admin'].includes(manager.role));
     if (!isAuthorized) {
       return res.status(403).json({ message: 'Manager or administrator access required.' });
     }
 
     // Parallelize independent data fetches across all 4 sheets
     let pamQuery = {};
+    if (req.tenantScope?.companyId) pamQuery.companyId = req.tenantScope.companyId;
+    if (req.tenantScope?.projectId) pamQuery.projectId = req.tenantScope.projectId;
     if (req.query.department && req.query.department !== 'All Departments') {
       pamQuery.department = req.query.department;
     }
@@ -482,7 +490,13 @@ async function exportFTEReportExcel(req, res) {
   try {
     const manager = await resolveManager(req);
     const userRole = String(req.user?.role || '').toLowerCase();
-    const isAuthorized = manager && (['manager', 'admin', 'company_admin', 'super_admin'].includes(manager.role) || ['super_admin'].includes(userRole));
+    const projectRole = String(req.userProjectRole || '').toLowerCase();
+    const isAuthorized =
+      userRole === 'super_admin' ||
+      req.isCompanyAdmin === true ||
+      projectRole === 'project_admin' ||
+      projectRole === 'manager' ||
+      (!projectRole && manager && ['manager', 'admin', 'company_admin', 'super_admin'].includes(manager.role));
     if (!isAuthorized) {
       return res.status(403).json({ message: 'Manager or administrator access required.' });
     }

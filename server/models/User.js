@@ -38,6 +38,7 @@ const userSchema = new mongoose.Schema({
   isArchivedDemo: { type: Boolean, default: false },
   archivedAt: { type: Date, default: null },
   lastLoginAt: { type: Date, default: null },
+  mustChangePassword: { type: Boolean, default: false },
   maxMonthlyHours: { type: Number, default: 160, min: 1, max: 744 },
   hasCustomMaxHours: { type: Boolean, default: false },
   // When false, employee is visible in 'Pending User Approvals' and cannot submit forms

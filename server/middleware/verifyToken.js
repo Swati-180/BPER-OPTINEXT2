@@ -19,6 +19,29 @@ module.exports = (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    if (decoded && decoded.mustChangePassword === true) {
+      const reqPath = String(req.originalUrl || req.url || req.path || '').split('?')[0];
+      const allowedPaths = [
+        '/api/auth/me',
+        '/api/auth/me/change-password',
+        '/api/auth/change-password',
+        '/me',
+        '/me/change-password',
+        '/change-password'
+      ];
+      if (!allowedPaths.includes(reqPath)) {
+        return res.status(403).json({
+          success: false,
+          code: 'PASSWORD_CHANGE_REQUIRED',
+          message: 'You must change your temporary password before accessing the platform.',
+          error: {
+            code: 'PASSWORD_CHANGE_REQUIRED',
+            message: 'You must change your temporary password before accessing the platform.',
+            requestId
+          }
+        });
+      }
+    }
     req.user = decoded;
     next();
   } catch (err) {

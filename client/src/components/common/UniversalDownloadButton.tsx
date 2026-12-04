@@ -57,11 +57,18 @@ export const UniversalDownloadButton: React.FC<UniversalDownloadButtonProps> = (
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
     if (isOpen) {
       document.addEventListener('mousedown', handleOutsideClick);
+      document.addEventListener('keydown', handleKeyDown);
     }
     return () => {
       document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
 
@@ -180,50 +187,57 @@ export const UniversalDownloadButton: React.FC<UniversalDownloadButtonProps> = (
       {isOpen && (
         <div
           data-download-ignore="true"
-          className={`absolute top-full mt-1.5 z-50 min-w-[170px] rounded-xl border border-[#D9E4F2] bg-white p-1.5 shadow-[0_10px_25px_rgba(16,42,80,0.12)] transition-all ${
+          role="menu"
+          aria-label={title ? `Export ${title}` : 'Download options'}
+          className={`absolute top-full mt-2 z-50 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg ring-1 ring-black/5 transition-all ${
             align === 'right' ? 'right-0' : 'left-0'
           }`}
           onClick={(e) => e.stopPropagation()}
         >
           {title && (
-            <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#7E95B1] border-b border-[#F1F5F9] mb-1">
+            <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 mb-1 truncate">
               Export {title}
             </div>
           )}
 
-          {isChart && targetRef && (
-            <button
-              type="button"
-              onClick={handleDownloadPng}
-              disabled={isCapturing}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#1E293B] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] transition-colors"
-            >
-              <ImageIcon className="h-3.5 w-3.5 text-[#3B82F6]" />
-              <span>Download PNG Image</span>
-            </button>
-          )}
-
-          {getData && (
-            <>
+          <div className="space-y-0.5">
+            {isChart && targetRef && (
               <button
                 type="button"
-                onClick={handleDownloadExcel}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#1E293B] hover:bg-[#ECFDF5] hover:text-[#047857] transition-colors"
+                role="menuitem"
+                onClick={handleDownloadPng}
+                disabled={isCapturing}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-blue-50 hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#165BAA] transition-colors whitespace-nowrap"
               >
-                <FileSpreadsheet className="h-3.5 w-3.5 text-[#10B981]" />
-                <span>Export as Excel (.xlsx)</span>
+                <ImageIcon className="h-4 w-4 shrink-0 text-blue-600" />
+                <span>Download PNG Image</span>
               </button>
+            )}
 
-              <button
-                type="button"
-                onClick={handleDownloadCsv}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#1E293B] hover:bg-[#F8FAFC] hover:text-[#475569] transition-colors"
-              >
-                <FileText className="h-3.5 w-3.5 text-[#64748B]" />
-                <span>Export as CSV</span>
-              </button>
-            </>
-          )}
+            {getData && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleDownloadExcel}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 transition-colors whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-600" />
+                  <span>Export as Excel (.xlsx)</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleDownloadCsv}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 transition-colors whitespace-nowrap"
+                >
+                  <FileText className="h-4 w-4 shrink-0 text-slate-500" />
+                  <span>Export as CSV</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

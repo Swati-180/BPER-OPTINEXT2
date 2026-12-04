@@ -28,6 +28,7 @@ interface ProjectItem {
   department: string;
   description?: string;
   status: 'active' | 'archived';
+  myProjectRole?: 'company_admin' | 'project_admin' | 'manager' | 'employee';
   companyId: {
     _id: string;
     name: string;
@@ -53,6 +54,8 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
   const MAX_RETRIES = 3;
   const currentTenant = loadTenantContext();
   const isSuperAdmin = user?.role === 'superadmin' || user?.role === 'super_admin';
+  const hasCompanyAdminRole = projects.some(p => p.myProjectRole === 'company_admin');
+  const isProjectAdminOnly = !isSuperAdmin && !hasCompanyAdminRole && (Boolean(user?.isProjectAdmin) || projects.some(p => p.myProjectRole === 'project_admin'));
 
   useEffect(() => {
     fetchMyProjects();
@@ -148,7 +151,11 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
     navigate('/admin/dashboard');
   };
 
-  const filteredProjects = projects.filter(p => 
+  const adminVisibleProjects = isSuperAdmin
+    ? projects
+    : projects.filter(p => !p.myProjectRole || p.myProjectRole === 'company_admin' || p.myProjectRole === 'project_admin');
+
+  const filteredProjects = adminVisibleProjects.filter(p => 
     p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     p.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
     p.companyId?.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -169,9 +176,11 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
               <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider border ${
                 isSuperAdmin 
                   ? 'bg-blue-500/20 text-blue-300 border-blue-400/40' 
-                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
+                  : isProjectAdminOnly
+                    ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
               }`}>
-                {isSuperAdmin ? 'Super Admin' : 'Company Admin'}
+                {isSuperAdmin ? 'Super Admin' : isProjectAdminOnly ? 'Project Admin' : 'Company Admin'}
               </span>
             </h1>
             <p className="text-[11px] font-semibold text-blue-400/90 tracking-wide">Workforce Operational Workspaces</p>

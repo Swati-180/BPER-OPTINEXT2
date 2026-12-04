@@ -73,14 +73,18 @@ const createEnterpriseInvite = async (req, res) => {
       : (projectId ? [projectId] : []);
 
     if (isSuperAdmin) {
-      // Super Admin can invite Company Admin, Project Admin, Manager, Employee for any company
-      if (cleanRole === 'company_admin') {
-        if (!companyId) return res.status(400).json({ message: 'Company is required for Company Admin invitation.' });
-        targetCompanyId = companyId;
-      } else {
-        if (!companyId) return res.status(400).json({ message: 'Company is required.' });
-        targetCompanyId = companyId;
-        if (targetProjectIds.length > 0) targetProjectId = targetProjectIds[0];
+      // Super Admin manages governance roles ONLY (Company Admin & Project Admin), never Manager/Employee invitations
+      if (!['company_admin', 'project_admin'].includes(cleanRole)) {
+        return res.status(403).json({
+          message: 'Forbidden: Super Admin can only invite Company Admins or Project Admins. Company/Project Admins manage employee and manager invitations.'
+        });
+      }
+      if (!companyId) {
+        return res.status(400).json({ message: 'Company is required for invitation.' });
+      }
+      targetCompanyId = companyId;
+      if (cleanRole !== 'company_admin' && targetProjectIds.length > 0) {
+        targetProjectId = targetProjectIds[0];
       }
     } else {
       // Non-SuperAdmin permissions
@@ -103,30 +107,77 @@ const createEnterpriseInvite = async (req, res) => {
         }
         if (targetProjectIds.length > 0) targetProjectId = targetProjectIds[0];
       } else {
-        // 2. Project Admin / Manager
-        const projMembership = await UserProjectMembership.findOne({
+        // 2. Project Admin / Manager (may hold multiple project memberships across a company)
+        const allProjMemberships = await UserProjectMembership.find({
           userId: actorId,
           isActive: true
         });
 
-        if (!projMembership) {
+        if (!allProjMemberships || allProjMemberships.length === 0) {
           return res.status(403).json({ message: 'You do not have permission to invite users.' });
         }
 
-        if (projMembership.role === 'project_admin') {
-          if (!['manager', 'employee'].includes(cleanRole)) {
-            return res.status(403).json({ message: 'Project Admins can only invite Managers or Employees.' });
+        // Exclude project_admin memberships whose company-level project_admin membership is explicitly deactivated
+        const compMems = await CompanyMembership.find({ userId: actorId }).select('companyId role isActive');
+        const activeCompSet = new Set(compMems.filter(cm => cm.isActive).map(cm => String(cm.companyId)));
+        const deactivatedPaCompSet = new Set(
+          compMems.filter(cm => !cm.isActive && cm.role === 'project_admin').map(cm => String(cm.companyId))
+        );
+
+        const validProjMemberships = allProjMemberships.filter(pm => {
+          if (pm.role === 'project_admin' && pm.companyId && deactivatedPaCompSet.has(String(pm.companyId)) && !activeCompSet.has(String(pm.companyId))) {
+            return false;
           }
-          targetCompanyId = projMembership.companyId.toString();
-          targetProjectId = projMembership.projectId.toString();
-        } else if (projMembership.role === 'manager') {
-          if (cleanRole !== 'employee') {
-            return res.status(403).json({ message: 'Managers can only invite Employees.' });
+          return true;
+        });
+
+        if (validProjMemberships.length === 0) {
+          return res.status(403).json({ message: 'You do not have permission to invite users.' });
+        }
+
+        const headerProjectId = req.headers?.['x-project-id'] ? String(req.headers['x-project-id']).trim() : null;
+        const requestedProjectIds = targetProjectIds.length > 0
+          ? targetProjectIds.map(id => String(id))
+          : (headerProjectId ? [headerProjectId] : []);
+
+        let activeMembership = null;
+        if (requestedProjectIds.length > 0) {
+          // Every requested project must match a valid project_admin/manager membership
+          for (const reqPid of requestedProjectIds) {
+            const matched = validProjMemberships.find(pm => String(pm.projectId) === reqPid);
+            if (!matched) {
+              return res.status(403).json({ message: 'Forbidden: You do not have invitation permissions for the selected project.' });
+            }
+            if (matched.role === 'project_admin' && !['manager', 'employee'].includes(cleanRole)) {
+              return res.status(403).json({ message: 'Project Admins can only invite Managers or Employees.' });
+            }
+            if (matched.role === 'manager' && cleanRole !== 'employee') {
+              return res.status(403).json({ message: 'Managers can only invite Employees.' });
+            }
+            if (matched.role === 'employee') {
+              return res.status(403).json({ message: 'Employees cannot invite users.' });
+            }
+            activeMembership = matched;
           }
-          targetCompanyId = projMembership.companyId.toString();
-          targetProjectId = projMembership.projectId.toString();
+          targetCompanyId = activeMembership.companyId.toString();
+          targetProjectId = requestedProjectIds[0];
+        } else if (validProjMemberships.length === 1) {
+          activeMembership = validProjMemberships[0];
+          if (activeMembership.role === 'project_admin') {
+            if (!['manager', 'employee'].includes(cleanRole)) {
+              return res.status(403).json({ message: 'Project Admins can only invite Managers or Employees.' });
+            }
+          } else if (activeMembership.role === 'manager') {
+            if (cleanRole !== 'employee') {
+              return res.status(403).json({ message: 'Managers can only invite Employees.' });
+            }
+          } else {
+            return res.status(403).json({ message: 'Employees cannot invite users.' });
+          }
+          targetCompanyId = activeMembership.companyId.toString();
+          targetProjectId = activeMembership.projectId.toString();
         } else {
-          return res.status(403).json({ message: 'Employees cannot invite users.' });
+          return res.status(400).json({ message: 'Please select an authorized project before creating an invitation.' });
         }
       }
     }
@@ -138,12 +189,17 @@ const createEnterpriseInvite = async (req, res) => {
     }
 
     // Verify projects belong to company
+    const resolvedProjectDocs = [];
+    if (cleanRole === 'project_admin' && targetProjectIds.length === 0) {
+      return res.status(400).json({ message: 'Please select at least one project for a Project Admin invitation.' });
+    }
     for (const pid of targetProjectIds) {
       const p = await Project.findById(pid);
       if (!p) return res.status(404).json({ message: `Project ${pid} not found.` });
       if (targetCompanyId && p.companyId.toString() !== targetCompanyId.toString()) {
         return res.status(400).json({ message: `Project ${p.name} does not belong to company ${targetCompanyId}.` });
       }
+      resolvedProjectDocs.push(p);
     }
 
     // Check for existing pending invitation for same email
@@ -180,6 +236,7 @@ const createEnterpriseInvite = async (req, res) => {
             name: String(name).trim(),
             inviteLink,
             companyName: compDoc?.name,
+            projectNames: resolvedProjectDocs.map(p => `${p.name} (${p.code})`),
             role: cleanRole
           });
           if (emailRes.sent) {
@@ -193,8 +250,8 @@ const createEnterpriseInvite = async (req, res) => {
           errorMessage = mailErr.message;
         }
       } else {
-        deliveryStatus = 'delivery_failed';
-        errorMessage = 'Email service is not configured on this server. Manual invite link generated.';
+        deliveryStatus = 'link_copied';
+        errorMessage = '';
       }
     } else {
       deliveryStatus = 'link_copied';
@@ -246,15 +303,15 @@ const createEnterpriseInvite = async (req, res) => {
     });
 
     // Determine clear response status message based on actual delivery outcome
-    let responseMessage = 'Invitation created successfully.';
+    let responseMessage = 'Activation link generated successfully.';
     if (deliveryMethod === 'email') {
       if (deliveryStatus === 'email_sent') {
         responseMessage = `Invitation created and email successfully dispatched to ${cleanEmail}.`;
       } else {
-        responseMessage = `Invitation created, but email delivery failed (${errorMessage || 'delivery error'}). Manual link generated below.`;
+        responseMessage = '72-hour single-use activation link generated. Copy and share it with the user.';
       }
     } else {
-      responseMessage = 'Manual invitation link generated successfully.';
+      responseMessage = '72-hour single-use activation link generated. Copy and share it with the user.';
     }
 
     return res.status(201).json({
@@ -299,37 +356,80 @@ const listPlatformInvites = async (req, res) => {
     const { search, status, companyId, projectId, page, limit } = req.query;
 
     let filter = {};
+    const andConditions = [];
+    const headerProjectId = req.headers?.['x-project-id'] ? String(req.headers['x-project-id']).trim() : null;
+    const effectiveProjectFilter = (projectId && projectId !== 'all') ? String(projectId) : headerProjectId;
 
     if (!isSuperAdmin) {
-      // Find company memberships
-      const compMembership = await CompanyMembership.findOne({ userId: actorId, isActive: true, role: 'company_admin' });
-      if (compMembership) {
-        filter.companyId = compMembership.companyId;
+      // Find company_admin memberships
+      const compMemberships = await CompanyMembership.find({ userId: actorId });
+      const adminCompanyIds = compMemberships
+        .filter(cm => cm.isActive && cm.role === 'company_admin')
+        .map(cm => cm.companyId);
+
+      if (adminCompanyIds.length > 0) {
+        if (companyId && companyId !== 'all' && !adminCompanyIds.some(cid => String(cid) === String(companyId))) {
+          return res.status(403).json({ message: 'Access denied for this company.' });
+        }
+        filter.companyId = companyId && companyId !== 'all' ? companyId : { $in: adminCompanyIds };
+        if (effectiveProjectFilter) {
+          andConditions.push({ $or: [{ projectId: effectiveProjectFilter }, { projectIds: effectiveProjectFilter }] });
+        }
       } else {
-        const projMembership = await UserProjectMembership.findOne({ userId: actorId, isActive: true });
-        if (projMembership) {
-          filter.companyId = projMembership.companyId;
-          filter.projectId = projMembership.projectId;
-        } else {
+        const activeCompSet = new Set(compMemberships.filter(cm => cm.isActive).map(cm => String(cm.companyId)));
+        const deactivatedPaCompSet = new Set(
+          compMemberships.filter(cm => !cm.isActive && cm.role === 'project_admin').map(cm => String(cm.companyId))
+        );
+
+        const projMemberships = await UserProjectMembership.find({
+          userId: actorId,
+          isActive: true,
+          role: { $in: ['project_admin', 'manager'] }
+        });
+
+        const authorizedProjectIds = projMemberships
+          .filter(pm => !(pm.role === 'project_admin' && pm.companyId && deactivatedPaCompSet.has(String(pm.companyId)) && !activeCompSet.has(String(pm.companyId))))
+          .map(pm => String(pm.projectId));
+
+        if (authorizedProjectIds.length === 0) {
           return res.status(403).json({ message: 'Access denied.' });
         }
-      }
-    } else if (companyId && companyId !== 'all') {
-      filter.companyId = companyId;
-    }
 
-    if (projectId && projectId !== 'all') {
-      filter.projectId = projectId;
+        if (effectiveProjectFilter) {
+          if (!authorizedProjectIds.includes(effectiveProjectFilter)) {
+            return res.status(403).json({ message: 'Forbidden: You do not have permission to view invitations for this project.' });
+          }
+          andConditions.push({ $or: [{ projectId: effectiveProjectFilter }, { projectIds: effectiveProjectFilter }] });
+        } else {
+          andConditions.push({
+            $or: [
+              { projectId: { $in: authorizedProjectIds } },
+              { projectIds: { $in: authorizedProjectIds } }
+            ]
+          });
+        }
+      }
+    } else {
+      // Super Admin tracks administrative/governance invitations only (Company Admin & Project Admin)
+      filter.role = { $in: ['company_admin', 'project_admin'] };
+      if (companyId && companyId !== 'all') {
+        filter.companyId = companyId;
+      }
+      if (effectiveProjectFilter) {
+        andConditions.push({ $or: [{ projectId: effectiveProjectFilter }, { projectIds: effectiveProjectFilter }] });
+      }
     }
 
     if (search && search.trim()) {
       const q = search.trim();
       const regex = new RegExp(q, 'i');
-      filter.$or = [
-        { name: regex },
-        { email: regex },
-        { department: regex }
-      ];
+      andConditions.push({
+        $or: [
+          { name: regex },
+          { email: regex },
+          { department: regex }
+        ]
+      });
     }
 
     const now = new Date();
@@ -338,7 +438,7 @@ const listPlatformInvites = async (req, res) => {
       if (s === 'accepted' || s === 'registered') {
         filter.registrationStatus = 'registered';
       } else if (s === 'revoked') {
-        filter.$or = [{ status: 'revoked' }, { registrationStatus: 'revoked' }];
+        andConditions.push({ $or: [{ status: 'revoked' }, { registrationStatus: 'revoked' }] });
       } else if (s === 'expired') {
         filter.registrationStatus = { $ne: 'registered' };
         filter.status = { $ne: 'revoked' };
@@ -350,6 +450,10 @@ const listPlatformInvites = async (req, res) => {
       } else if (s === 'failed') {
         filter.deliveryStatus = 'delivery_failed';
       }
+    }
+
+    if (andConditions.length > 0) {
+      filter.$and = andConditions;
     }
 
     const total = await EmployeeInvite.countDocuments(filter);
@@ -401,6 +505,57 @@ const listPlatformInvites = async (req, res) => {
 };
 
 /**
+ * Helper: Verify actor has tenant authority over an existing invitation.
+ */
+async function canActorManageInvite(actor, invite) {
+  const actorRole = String(actor?.role || '').toLowerCase();
+  if (actorRole === 'super_admin' || actorRole === 'superadmin') return true;
+  const actorId = actor?.userId || actor?.id || actor?._id;
+  if (!actorId) return false;
+
+  if (invite.companyId) {
+    const isCompAdmin = await CompanyMembership.exists({
+      companyId: invite.companyId,
+      userId: actorId,
+      role: 'company_admin',
+      isActive: true
+    });
+    if (isCompAdmin) return true;
+  }
+
+  const invitePids = [
+    ...(invite.projectId ? [invite.projectId] : []),
+    ...(Array.isArray(invite.projectIds) ? invite.projectIds : [])
+  ];
+  if (invitePids.length > 0) {
+    const projMem = await UserProjectMembership.findOne({
+      userId: actorId,
+      projectId: { $in: invitePids },
+      role: { $in: ['project_admin', 'manager'] },
+      isActive: true
+    });
+    if (projMem) {
+      if (projMem.role === 'project_admin' && invite.companyId) {
+        const deactivatedPa = await CompanyMembership.exists({
+          companyId: invite.companyId,
+          userId: actorId,
+          role: 'project_admin',
+          isActive: false
+        });
+        const activeComp = await CompanyMembership.exists({
+          companyId: invite.companyId,
+          userId: actorId,
+          isActive: true
+        });
+        if (deactivatedPa && !activeComp) return false;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * POST /api/invite/:id/revoke
  * Revokes a pending invitation
  */
@@ -412,6 +567,14 @@ const revokeInvite = async (req, res) => {
 
     const invite = await EmployeeInvite.findById(id);
     if (!invite) return res.status(404).json({ message: 'Invitation not found.' });
+
+    if (!(await canActorManageInvite(actor, invite))) {
+      return res.status(403).json({ message: 'Forbidden: You do not have permission to resend this invitation.' });
+    }
+
+    if (!(await canActorManageInvite(actor, invite))) {
+      return res.status(403).json({ message: 'Forbidden: You do not have permission to revoke this invitation.' });
+    }
 
     if (invite.registrationStatus === 'registered') {
       return res.status(400).json({ message: 'Accepted invitations cannot be revoked.' });
@@ -465,6 +628,10 @@ const resendEnterpriseInvite = async (req, res) => {
     const invite = await EmployeeInvite.findById(id);
     if (!invite) return res.status(404).json({ message: 'Invitation not found.' });
 
+    if (!(await canActorManageInvite(actor, invite))) {
+      return res.status(403).json({ message: 'Forbidden: You do not have permission to resend this invitation.' });
+    }
+
     if (invite.registrationStatus === 'registered') {
       return res.status(400).json({ message: 'Cannot resend: user has already activated their account.' });
     }
@@ -500,11 +667,16 @@ const resendEnterpriseInvite = async (req, res) => {
       if (isEmailConfigured()) {
         try {
           const compDoc = invite.companyId ? await Company.findById(invite.companyId) : null;
+          const pIds = (invite.projectIds && invite.projectIds.length > 0)
+            ? invite.projectIds
+            : (invite.projectId ? [invite.projectId] : []);
+          const pDocs = pIds.length > 0 ? await Project.find({ _id: { $in: pIds } }).select('name code') : [];
           const emailRes = await sendInviteEmail({
             email: invite.email,
             name: invite.name,
             inviteLink: freshLink,
             companyName: compDoc?.name,
+            projectNames: pDocs.map(p => `${p.name} (${p.code})`),
             role: invite.role
           });
           if (emailRes.sent) {
@@ -519,8 +691,8 @@ const resendEnterpriseInvite = async (req, res) => {
           errorMessage = mailErr.message;
         }
       } else {
-        deliveryStatus = 'delivery_failed';
-        errorMessage = 'Email service not configured. Manual link generated.';
+        deliveryStatus = 'link_copied';
+        errorMessage = '';
       }
     } else {
       deliveryStatus = 'link_copied';
@@ -551,15 +723,15 @@ const resendEnterpriseInvite = async (req, res) => {
       description: `Resent invitation for ${invite.email} (${deliveryMethod}).`
     });
 
-    let resendMessage = 'Invitation resent successfully.';
+    let resendMessage = 'Activation link regenerated successfully.';
     if (deliveryMethod === 'email') {
       if (deliveryStatus === 'email_sent') {
         resendMessage = `Invitation resent and email successfully dispatched to ${invite.email}.`;
       } else {
-        resendMessage = `Invitation renewed, but email delivery failed (${errorMessage || 'delivery error'}). Manual link generated below.`;
+        resendMessage = 'New 72-hour single-use activation link generated. Copy and share it with the user.';
       }
     } else {
-      resendMessage = 'Manual invitation link regenerated successfully.';
+      resendMessage = 'New 72-hour single-use activation link generated. Copy and share it with the user.';
     }
 
     return res.json({
@@ -595,7 +767,10 @@ const getInviteByToken = async (req, res) => {
     const hashed = hashToken(token);
     let invite = await EmployeeInvite.findOne({
       tokenHash: hashed
-    }).populate('companyId', 'name code').populate('projectId', 'name code department');
+    })
+      .populate('companyId', 'name code')
+      .populate('projectId', 'name code department')
+      .populate('projectIds', 'name code department');
 
     if (!invite) {
       // Check if this was a superseded token archived in lifecycleHistory
@@ -624,6 +799,10 @@ const getInviteByToken = async (req, res) => {
     const existingUser = await User.findOne({ email: invite.email });
     const isExistingAccount = Boolean(existingUser && !existingUser.isRosterOnly && existingUser.password);
 
+    const assignedProjectsList = (Array.isArray(invite.projectIds) && invite.projectIds.length > 0)
+      ? invite.projectIds.filter(Boolean)
+      : (invite.projectId ? [invite.projectId] : []);
+
     // Note: To avoid leaking whether an email address already has a BPER account through public endpoints,
     // we require the user to submit whatever password applies (their existing password or new password).
     return res.json({
@@ -632,7 +811,8 @@ const getInviteByToken = async (req, res) => {
       role: invite.role || 'employee',
       department: invite.department || invite.projectId?.department || '',
       company: invite.companyId,
-      project: invite.projectId,
+      project: invite.projectId || assignedProjectsList[0] || null,
+      projects: assignedProjectsList,
       expiresAt: invite.expiresAt,
       isExistingAccount,
       isEmailVerified: Boolean(invite.isEmailVerified),
@@ -780,6 +960,10 @@ const registerViaInvite = async (req, res) => {
     const { token } = req.params;
     const { password, existingUserPassword } = req.body;
 
+    if (!token) {
+      return res.status(400).json({ message: 'Activation token is required.' });
+    }
+
     const hashed = hashToken(token);
     let invite = await EmployeeInvite.findOne({
       tokenHash: hashed
@@ -794,6 +978,20 @@ const registerViaInvite = async (req, res) => {
         return res.status(410).json({ message: 'This invitation link has already been used, revoked, or replaced. Please request a new invitation.' });
       }
       return res.status(404).json({ message: 'Invalid or expired invite link.' });
+    }
+
+    if (invite.registrationStatus === 'registered') {
+      return res.status(410).json({ message: 'This invitation link has already been used. Please log in.' });
+    }
+
+    if (invite.registrationStatus === 'revoked' || invite.status === 'revoked') {
+      return res.status(410).json({ message: 'This invitation has been revoked by an administrator.' });
+    }
+
+    if (invite.expiresAt && new Date() > invite.expiresAt) {
+      invite.status = 'expired';
+      await invite.save().catch(() => {});
+      return res.status(410).json({ message: 'This invite link has expired. Please contact your administrator for a new invitation.' });
     }
 
     // ATOMIC LOCK & STALE LOCK RECOVERY:
@@ -898,6 +1096,7 @@ const registerViaInvite = async (req, res) => {
         // Upgrade pre-existing roster record in place
         targetUser.name = invite.name || targetUser.name;
         targetUser.password = password; // Will be hashed by User pre-save hook
+        targetUser.mustChangePassword = false;
         targetUser.isRosterOnly = false;
         targetUser.isActive = true;
         targetUser.role = assignedRole === 'company_admin' ? 'admin' : (assignedRole === 'project_admin' ? 'admin' : assignedRole);

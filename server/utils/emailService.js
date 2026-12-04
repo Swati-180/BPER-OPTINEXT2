@@ -22,15 +22,25 @@ const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3001';
 // ─── Transporter (created once, reused or refreshed if config changes) ─────────
 
 let _transporter = null;
+let _transporterSignature = null;
+
+function stripWrappingQuotes(value) {
+  const s = String(value || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
 
 function getEmailCredentials() {
   // Support generic SMTP standard variables first, with backwards compatibility for GMAIL_* vars
-  const host = process.env.EMAIL_HOST || (process.env.GMAIL_USER ? 'smtp.gmail.com' : null);
-  const port = parseInt(process.env.EMAIL_PORT || '587', 10);
-  const secure = process.env.EMAIL_SECURE === 'true' || port === 465;
-  const user = process.env.EMAIL_USER || process.env.GMAIL_USER;
-  const pass = (process.env.EMAIL_PASS || process.env.GMAIL_APP_PASSWORD || '')?.replace(/\s/g, '');
-  const from = process.env.EMAIL_FROM || (user ? `"BPER Platform" <${user}>` : '"BPER Platform" <no-reply@bper.local>');
+  const host = stripWrappingQuotes(process.env.EMAIL_HOST) || (process.env.GMAIL_USER ? 'smtp.gmail.com' : null);
+  const port = parseInt(stripWrappingQuotes(process.env.EMAIL_PORT) || '587', 10);
+  const secure = stripWrappingQuotes(process.env.EMAIL_SECURE) === 'true' || port === 465;
+  const user = stripWrappingQuotes(process.env.EMAIL_USER || process.env.GMAIL_USER);
+  const pass = stripWrappingQuotes(process.env.EMAIL_PASS || process.env.GMAIL_APP_PASSWORD || '').replace(/\s/g, '');
+  const rawFrom = stripWrappingQuotes(process.env.EMAIL_FROM);
+  const from = rawFrom || (user ? `"BPER Platform" <${user}>` : '"BPER Platform" <no-reply@bper.local>');
 
   return { host, port, secure, user, pass, from };
 }
@@ -43,15 +53,9 @@ function getTransporter() {
     return null;
   }
 
-  if (!_transporter) {
-    if (host && host.includes('gmail.com')) {
-      _transporter = nodemailer.createTransport({
-        host: 'smtp.gmail.com',
-        port: 587,
-        secure: false,
-        auth: { user, pass },
-      });
-    } else if (host) {
+  const signature = `${host}|${port}|${secure}|${user}|${pass.length}`;
+  if (!_transporter || _transporterSignature !== signature) {
+    if (host) {
       _transporter = nodemailer.createTransport({
         host,
         port,
@@ -64,6 +68,7 @@ function getTransporter() {
         auth: { user, pass },
       });
     }
+    _transporterSignature = signature;
   }
   return _transporter;
 }
@@ -213,8 +218,18 @@ async function sendResubmissionEmail(employee, referenceId) {
   });
 }
 
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 /**
- * Sent when a manager invites a new employee to register.
+ * Sent when an administrator invites or creates an onboarding/activation link for a user.
+ * Never includes any plain-text password — only a secure, expiring, single-use activation link.
  */
 async function sendInviteEmail(invite) {
   if (!invite?.email) return { sent: false, reason: 'Invite email is missing' };
@@ -225,21 +240,62 @@ async function sendInviteEmail(invite) {
     if (!transporter) return { sent: false, reason: 'SMTP Transporter unavailable' };
 
     const { from } = getEmailCredentials();
+    const isProjectAdminInvite = String(invite.role || '').toLowerCase() === 'project_admin';
+    const isCompanyAdminInvite = String(invite.role || '').toLowerCase() === 'company_admin';
+    const roleLabel = isProjectAdminInvite
+      ? 'Project Administrator'
+      : isCompanyAdminInvite
+        ? 'Company Administrator'
+        : String(invite.role || '').toLowerCase() === 'manager'
+          ? 'Operations Manager'
+          : 'Employee';
+
+    const companyName = invite.companyName ? escapeHtml(invite.companyName) : '';
+    const projectNames = Array.isArray(invite.projectNames)
+      ? invite.projectNames.map(n => escapeHtml(n)).filter(Boolean)
+      : [];
+
+    const scopeHtml = (companyName || projectNames.length > 0)
+      ? `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 18px;margin:18px 0;">
+          <p style="margin:0 0 6px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.1em;">Assigned Access Scope</p>
+          ${companyName ? `<p style="margin:0 0 4px;font-size:13px;color:#1e293b;"><strong>Company:</strong> ${companyName}</p>` : ''}
+          <p style="margin:0 0 4px;font-size:13px;color:#1e293b;"><strong>Role:</strong> ${roleLabel}</p>
+          ${projectNames.length > 0 ? `<p style="margin:4px 0 0;font-size:13px;color:#1e293b;"><strong>Assigned Project(s):</strong> ${projectNames.join(', ')}</p>` : ''}
+        </div>`
+      : '';
+
+    const subject = isProjectAdminInvite
+      ? `[BPER] Activate Your Project Admin Account${invite.companyName ? ` — ${invite.companyName}` : ''}`
+      : 'You are invited to join BPER Platform';
+
+    const eybrowText = isProjectAdminInvite
+      ? 'Project Admin Account Activation'
+      : 'User Onboarding';
+
+    const headlineText = isProjectAdminInvite
+      ? 'Activate Your BPER Account'
+      : 'Welcome to BPER Platform';
+
+    const ctaLabel = isProjectAdminInvite ? 'Set Password & Activate Account' : 'Complete Registration';
+
     const info = await transporter.sendMail({
       from,
       to: invite.email,
-      subject: 'You are invited to join BPER Platform',
+      subject,
       html: baseTemplate(`
-        <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Employee Onboarding</p>
-        <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#0d2445;">Welcome to BPER Platform</h2>
-        <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${invite.name || 'there'}</strong>,<br><br>
-          You've been invited to register on the BPER Platform by your administrator.</p>
+        <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">${eybrowText}</p>
+        <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#0d2445;">${headlineText}</h2>
+        <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${escapeHtml(invite.name || 'there')}</strong>,<br><br>
+          ${isProjectAdminInvite
+            ? 'Your BPER Project Administrator account has been provisioned by the Platform Super Admin.'
+            : "You've been invited to register on the BPER Platform by your administrator."}</p>
+        ${scopeHtml}
         <p style="font-size:14px;color:#4b5563;line-height:1.65;margin-bottom:24px;">
-          Click the button below to complete your registration. This link expires in <strong>72 hours</strong>.
+          Click the button below to set your own password and activate your account. This link is <strong>single-use</strong> and expires in <strong>72 hours</strong>.
         </p>
-        ${cta(invite.inviteLink, 'Complete Registration')}
+        ${cta(invite.inviteLink, ctaLabel)}
         <p style="font-size:12px;color:#94a3b8;margin-top:24px;">Or copy this link: <a href="${invite.inviteLink}" style="color:#1a56a4;">${invite.inviteLink}</a></p>
-        <p style="font-size:12px;color:#94a3b8;margin-top:12px;">If you did not expect this email, you can safely ignore it.</p>
+        <p style="font-size:12px;color:#94a3b8;margin-top:12px;">For security, no password is ever sent in this email. If you did not expect this invitation, please disregard it.</p>
       `),
     });
 

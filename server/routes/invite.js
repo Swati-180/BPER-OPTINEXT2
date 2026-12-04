@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const verifyToken = require('../middleware/verifyToken');
 const { resolveTenantScope } = require('../middleware/tenantContext');
-const requireRoles = require('../middleware/roleAccess');
+const { requireRolesOrProjectRole } = require('../middleware/tenantAuth');
 const {
   createEnterpriseInvite,
   listPlatformInvites,
@@ -74,12 +74,12 @@ router.post('/:id/revoke', verifyToken, revokeInvite);
 router.post('/:id/resend', verifyToken, resendLimiter, resendEnterpriseInvite);
 
 // ─── Existing Employee Roster Batch Invite Routes (Preserved 100%) ───────────
-router.post('/upload', verifyToken, requireRoles(['manager','admin','company_admin','super_admin']), resolveTenantScope({ required: true }), uploadInviteList);
-router.post('/confirm', verifyToken, requireRoles(['manager','admin','company_admin','super_admin']), resolveTenantScope({ required: true }), confirmInvites);
-router.post('/send', verifyToken, requireRoles(['manager','admin','company_admin','super_admin']), resolveTenantScope({ required: true }), sendInvites);
-router.post('/resend/:id', verifyToken, requireRoles(['manager','admin','company_admin','super_admin']), resolveTenantScope({ required: true }), resendInvite);
-router.post('/:id/mark-copied', verifyToken, requireRoles(['manager','admin','company_admin','super_admin']), resolveTenantScope({ required: true }), markInviteCopied);
-router.post('/:id/confirm-shared', verifyToken, requireRoles(['manager','admin','company_admin','super_admin']), resolveTenantScope({ required: true }), confirmInviteShared);
-router.get('/status', verifyToken, requireRoles(['manager','admin','company_admin','super_admin']), resolveTenantScope({ required: true }), getInviteStatus);
+router.post('/upload', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), uploadInviteList);
+router.post('/confirm', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), confirmInvites);
+router.post('/send', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), sendInvites);
+router.post('/resend/:id', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), resendInvite);
+router.post('/:id/mark-copied', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), markInviteCopied);
+router.post('/:id/confirm-shared', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), confirmInviteShared);
+router.get('/status', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), getInviteStatus);
 
 module.exports = router;

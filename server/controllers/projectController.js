@@ -4,6 +4,10 @@ const Company = require('../models/Company');
 const UserProjectMembership = require('../models/UserProjectMembership');
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
+const {
+  assignProjectAdminInternal,
+  resolveAndValidateProjectAdminTarget
+} = require('./companyController');
 
 /**
  * POST /api/projects
@@ -12,7 +16,7 @@ const AuditLog = require('../models/AuditLog');
  */
 const createProject = async (req, res) => {
   try {
-    const { companyId, name, code, department, description } = req.body;
+    const { companyId, name, code, department, description, projectAdmin } = req.body;
 
     if (!companyId || !name || !code || !department) {
       return res.status(400).json({
@@ -38,6 +42,30 @@ const createProject = async (req, res) => {
     }
 
     const actorId = req.user.userId || req.user.id || req.user._id;
+    const actorRole = String(req.user.role || '').toLowerCase();
+
+    // Validate optional Project Admin assignment BEFORE creating project so we never create orphan projects on validation error
+    if (projectAdmin && (projectAdmin.userId || projectAdmin.email)) {
+      if (actorRole !== 'super_admin') {
+        return res.status(403).json({
+          message: 'Forbidden: Only Super Admin can assign Project Admins during project creation.'
+        });
+      }
+      const method = String(projectAdmin.accountSetupMethod || 'invite').trim().toLowerCase();
+      if (!['invite', 'temp_password'].includes(method)) {
+        return res.status(400).json({
+          message: 'Invalid accountSetupMethod for Project Admin. Use "invite" or "temp_password".'
+        });
+      }
+      const preCheck = await resolveAndValidateProjectAdminTarget({
+        userId: projectAdmin.userId,
+        email: projectAdmin.email,
+        name: projectAdmin.name
+      });
+      if (!preCheck.ok) {
+        return res.status(preCheck.status).json({ message: preCheck.message });
+      }
+    }
 
     const project = await Project.create({
       companyId,
@@ -50,7 +78,6 @@ const createProject = async (req, res) => {
     });
 
     // Super Admin is a global platform identity and must never be assigned as an operational project member
-    const actorRole = String(req.user.role || '').toLowerCase();
     if (actorRole !== 'super_admin') {
       await UserProjectMembership.create({
         companyId,
@@ -79,9 +106,32 @@ const createProject = async (req, res) => {
       console.warn('[Audit Warning]:', auditErr.message);
     }
 
+    let projectAdminAssignment = null;
+    if (projectAdmin && (projectAdmin.userId || projectAdmin.email)) {
+      const assignRes = await assignProjectAdminInternal({
+        company,
+        projects: [project], // strictly ONLY this newly created project
+        userId: projectAdmin.userId,
+        email: projectAdmin.email,
+        name: projectAdmin.name,
+        canCreateProjects: Boolean(projectAdmin.canCreateProjects),
+        accountSetupMethod: projectAdmin.accountSetupMethod || 'invite',
+        actorId,
+        actorName: req.user.name || 'Super Admin',
+        actorEmail: req.user.email || 'superadmin@bper.test',
+        preserveExistingProjects: true
+      });
+      if (assignRes.ok) {
+        projectAdminAssignment = assignRes.data;
+      }
+    }
+
     return res.status(201).json({
-      message: 'Project created successfully.',
-      project
+      message: projectAdminAssignment
+        ? `Project "${project.name}" created. ${projectAdminAssignment.message}`
+        : 'Project created successfully.',
+      project,
+      projectAdminAssignment
     });
   } catch (error) {
     console.error('createProject error:', error);
@@ -351,35 +401,68 @@ const listMyAuthorizedProjects = async (req, res) => {
     }
 
     const CompanyMembership = require('../models/CompanyMembership');
-    // Check if user is company_admin in any companies
+    // Check company memberships (both active company_admin and any deactivated project_admin)
     const companyMemberships = await CompanyMembership.find({
-      userId: actorId,
-      role: 'company_admin',
-      isActive: true
-    }).select('companyId');
+      userId: actorId
+    }).select('companyId role isActive');
 
-    const adminCompanyIds = companyMemberships.map(m => m.companyId);
+    const adminCompanySet = new Set();
+    const activeCompMemSet = new Set();
+    const deactivatedProjectAdminCompSet = new Set();
+
+    for (const cm of companyMemberships) {
+      const cid = String(cm.companyId);
+      if (cm.isActive) {
+        activeCompMemSet.add(cid);
+        if (cm.role === 'company_admin') {
+          adminCompanySet.add(cid);
+        }
+      } else if (cm.role === 'project_admin') {
+        deactivatedProjectAdminCompSet.add(cid);
+      }
+    }
+
+    const adminCompanyIds = Array.from(adminCompanySet);
 
     // Also find explicit project memberships
     const projectMemberships = await UserProjectMembership.find({
       userId: actorId,
       isActive: true
-    }).select('projectId role');
+    }).select('projectId companyId role');
 
-    const explicitProjectIds = projectMemberships.map(m => m.projectId);
+    const projRoleMap = new Map();
+    const explicitProjectIds = [];
+    for (const pm of projectMemberships) {
+      const cid = pm.companyId ? String(pm.companyId) : null;
+      // If user is a project_admin whose company-level project_admin membership was explicitly deactivated, skip
+      if (pm.role === 'project_admin' && cid && deactivatedProjectAdminCompSet.has(cid) && !activeCompMemSet.has(cid)) {
+        continue;
+      }
+      explicitProjectIds.push(pm.projectId);
+      projRoleMap.set(String(pm.projectId), pm.role);
+    }
 
     // Query projects: either under administered companies OR explicitly assigned
     const projects = await Project.find({
       $or: [
-        { companyId: { $in: adminCompanyIds }, status: { $ne: 'archived' } },
-        { _id: { $in: explicitProjectIds }, status: { $ne: 'archived' } }
+        { companyId: { $in: adminCompanyIds }, status: { $ne: 'archived' }, isArchivedDemo: { $ne: true } },
+        { _id: { $in: explicitProjectIds }, status: { $ne: 'archived' }, isArchivedDemo: { $ne: true } }
       ]
     })
       .populate('companyId', 'name code isActive')
       .sort({ createdAt: -1 });
 
-    // Filter out projects belonging to inactive companies
-    const validProjects = projects.filter(p => p.companyId && p.companyId.isActive);
+    // Filter out projects belonging to inactive companies and annotate effective project role
+    const validProjects = projects
+      .filter(p => p.companyId && p.companyId.isActive)
+      .map(p => {
+        const plain = typeof p.toObject === 'function' ? p.toObject() : { ...p };
+        const cid = String(p.companyId._id || p.companyId);
+        plain.myProjectRole = adminCompanySet.has(cid)
+          ? 'company_admin'
+          : (projRoleMap.get(String(p._id)) || 'employee');
+        return plain;
+      });
 
     return res.json({
       success: true,

@@ -194,6 +194,7 @@ interface CachedItem<T> {
   data: T;
   timestamp: number;
   userEmail: string;
+  tenantKey: string;
 }
 
 const DASHBOARD_CACHE_TTL_MS = 60_000; // 60 seconds
@@ -215,11 +216,13 @@ export function invalidateDashboardCache() {
 if (typeof window !== 'undefined') {
   window.addEventListener('bper:data-updated', invalidateDashboardCache);
   window.addEventListener('bper:auth-cleared', invalidateDashboardCache);
+  window.addEventListener('bper:tenant-changed', invalidateDashboardCache);
 }
 
-function getValidCache<T>(cacheItem: CachedItem<T> | null, currentUserEmail: string): T | null {
+function getValidCache<T>(cacheItem: CachedItem<T> | null, currentUserEmail: string, currentTenantKey: string): T | null {
   if (!cacheItem) return null;
   if (cacheItem.userEmail !== currentUserEmail) return null;
+  if (cacheItem.tenantKey !== currentTenantKey) return null;
   if (Date.now() - cacheItem.timestamp > DASHBOARD_CACHE_TTL_MS) return null;
   if (cacheItem.timestamp <= _cacheInvalidatedAt) return null;
   return cacheItem.data;
@@ -230,6 +233,7 @@ export default function Dashboard() {
   const user = loadAuthUser();
   const activeTenant = loadTenantContext();
   const userEmail = (user?.email || 'anonymous').toLowerCase().trim();
+  const currentTenantKey = `${activeTenant?.companyId || 'global'}::${activeTenant?.projectId || 'global'}`;
   const isSuperAdmin = user?.role === 'super_admin';
   const isCompanyAdmin = user?.role === 'company_admin';
   const isAdmin = user?.role === 'admin' || isSuperAdmin || isCompanyAdmin;
@@ -242,10 +246,10 @@ export default function Dashboard() {
       : `${roleLabel} Dashboard`;
 
   // Read valid cache synchronously on mount
-  const cachedDashboard = useMemo(() => getValidCache(_dashboardCache, userEmail), [userEmail]);
-  const cachedFteSummary = useMemo(() => getValidCache(_fteSummaryCache, userEmail), [userEmail]);
-  const cachedFteConsolidation = useMemo(() => getValidCache(_fteConsolidationCache, userEmail), [userEmail]);
-  const cachedFitmentSummary = useMemo(() => getValidCache(_fitmentSummaryCache, userEmail), [userEmail]);
+  const cachedDashboard = useMemo(() => getValidCache(_dashboardCache, userEmail, currentTenantKey), [userEmail, currentTenantKey]);
+  const cachedFteSummary = useMemo(() => getValidCache(_fteSummaryCache, userEmail, currentTenantKey), [userEmail, currentTenantKey]);
+  const cachedFteConsolidation = useMemo(() => getValidCache(_fteConsolidationCache, userEmail, currentTenantKey), [userEmail, currentTenantKey]);
+  const cachedFitmentSummary = useMemo(() => getValidCache(_fitmentSummaryCache, userEmail, currentTenantKey), [userEmail, currentTenantKey]);
 
   // Section data states (initialized from cache if available)
   const [dashboard, setDashboard] = useState<DashboardReport | null>(cachedDashboard);
@@ -293,7 +297,7 @@ export default function Dashboard() {
       const data = await getDashboardReport();
       // Guard: do not cache if invalidated while request was in-flight
       if (reqStartedAt > _cacheInvalidatedAt && data && typeof data === 'object' && data.summary) {
-        _dashboardCache = { data, timestamp: Date.now(), userEmail };
+        _dashboardCache = { data, timestamp: Date.now(), userEmail, tenantKey: currentTenantKey };
       }
       setDashboard(data);
       setDashboardError(null);
@@ -306,7 +310,7 @@ export default function Dashboard() {
     } finally {
       if (!isSilent) setIsDashboardLoading(false);
     }
-  }, [userEmail]);
+  }, [userEmail, currentTenantKey]);
 
   const loadFteSummaryData = useCallback(async (isSilent = false) => {
     if (!isSilent) {
@@ -317,7 +321,7 @@ export default function Dashboard() {
     try {
       const data = await getFteSummaryReport();
       if (reqStartedAt > _cacheInvalidatedAt && data && typeof data === 'object') {
-        _fteSummaryCache = { data, timestamp: Date.now(), userEmail };
+        _fteSummaryCache = { data, timestamp: Date.now(), userEmail, tenantKey: currentTenantKey };
       }
       setFteSummary(data);
       setFteSummaryError(null);
@@ -328,7 +332,7 @@ export default function Dashboard() {
     } finally {
       if (!isSilent) setIsFteSummaryLoading(false);
     }
-  }, [userEmail]);
+  }, [userEmail, currentTenantKey]);
 
   const loadConsolidationData = useCallback(async (isSilent = false) => {
     if (!isSilent) {
@@ -339,7 +343,7 @@ export default function Dashboard() {
     try {
       const data = await getFteConsolidationSummaryReport();
       if (reqStartedAt > _cacheInvalidatedAt && data && typeof data === 'object') {
-        _fteConsolidationCache = { data, timestamp: Date.now(), userEmail };
+        _fteConsolidationCache = { data, timestamp: Date.now(), userEmail, tenantKey: currentTenantKey };
       }
       setFteConsolidation(data);
       setConsolidationError(null);
@@ -350,7 +354,7 @@ export default function Dashboard() {
     } finally {
       if (!isSilent) setIsConsolidationLoading(false);
     }
-  }, [userEmail]);
+  }, [userEmail, currentTenantKey]);
 
   const loadFitmentData = useCallback(async (isSilent = false) => {
     if (!isSilent) {
@@ -361,7 +365,7 @@ export default function Dashboard() {
     try {
       const data = await getFitmentSummaryReport();
       if (reqStartedAt > _cacheInvalidatedAt && data && typeof data === 'object') {
-        _fitmentSummaryCache = { data, timestamp: Date.now(), userEmail };
+        _fitmentSummaryCache = { data, timestamp: Date.now(), userEmail, tenantKey: currentTenantKey };
       }
       setFitmentSummary(data);
       setFitmentError(null);
@@ -372,7 +376,7 @@ export default function Dashboard() {
     } finally {
       if (!isSilent) setIsFitmentLoading(false);
     }
-  }, [userEmail]);
+  }, [userEmail, currentTenantKey]);
 
   // Fetch all independently without blocking one section on another
   const loadAllReports = useCallback(async (isSilent = false) => {
@@ -719,8 +723,28 @@ export default function Dashboard() {
         ) : (
           <>
           {/* Universal Standard Layout on Populated Project */}
-          <StandardWorkforceSummaryKpis summary={summary} roleLabel={roleLabel} isEmpty={false} />
-          <StandardFteReconciliationSection summary={summary} isEmpty={false} />
+          <StandardWorkforceSummaryKpis
+            summary={summary}
+            roleLabel={roleLabel}
+            isEmpty={false}
+            onDrillDown={(target) => {
+              const isSuper = user?.role === 'super_admin';
+              if (target === 'pending_review') navigate(`${basePath}/forms?status=${encodeURIComponent('Under Review')}`);
+              else if (target === 'vacant_positions') navigate(isSuper ? `${basePath}/workforce-capacity` : `${basePath}/users?category=vacancies`);
+              else if (target === 'filled_positions') navigate(isSuper ? `${basePath}/wdt-analytics` : `${basePath}/users?category=operational_staff`);
+              else navigate(isSuper ? `${basePath}/wdt-analytics` : `${basePath}/users?category=all`);
+            }}
+          />
+          <StandardFteReconciliationSection
+            summary={summary}
+            isEmpty={false}
+            onWorkloadDrillDown={(target) => {
+              const isSuper = user?.role === 'super_admin';
+              if (target === 'staffed') navigate(`${basePath}/wdt-analytics`);
+              else if (target === 'vacant') navigate(isSuper ? `${basePath}/workforce-capacity` : `${basePath}/users?category=vacancies`);
+              else navigate(`${basePath}/workforce-capacity`);
+            }}
+          />
           </>
         )}
       </section>

@@ -9,6 +9,6 @@ router.post('/submit', verifyToken, resolveTenantScope({ required: false }), sub
 router.get('/submissions', verifyToken, resolveTenantScope({ required: true }), getSubmissions);
 router.get('/window-status', getSubmissionWindowStatus);
 router.get('/submissions/:referenceId', verifyToken, getSubmissionByRefId);
-router.patch('/submissions/:referenceId', verifyToken, requireRoles(['manager', 'admin', 'company_admin', 'super_admin']), updateSubmissionStatus);
+router.patch('/submissions/:referenceId', verifyToken, updateSubmissionStatus);
 
 module.exports = router;

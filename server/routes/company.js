@@ -15,7 +15,13 @@ const {
   listCompanyAdmins,
   setCompanyAdminStatus,
   replaceCompanyAdmin,
-  getGovernanceStats
+  getGovernanceStats,
+  listCompanyProjectAdmins,
+  assignProjectAdminAccess,
+  updateProjectAdminProjects,
+  revokeProjectAdminAccess,
+  resendProjectAdminActivation,
+  getProjectInspectionSummary
 } = require('../controllers/companyController');
 const { listCompanyProjects } = require('../controllers/projectController');
 
@@ -51,5 +57,15 @@ router.post('/:companyId/administrators/:adminId/replace', verifyToken, requireC
 
 // List projects under a company
 router.get('/:companyId/projects', verifyToken, requireCompanyAdmin, listCompanyProjects);
+
+// Super Admin ONLY: Read-only project inspection summary (no employee PII)
+router.get('/:companyId/projects/:projectId/inspection', verifyToken, requireSuperAdmin, getProjectInspectionSummary);
+
+// Super Admin ONLY: Project-level access management for Project Admins
+router.get('/:companyId/project-admins', verifyToken, requireSuperAdmin, listCompanyProjectAdmins);
+router.post('/:companyId/project-admins', verifyToken, requireSuperAdmin, assignProjectAdminAccess);
+router.post('/:companyId/project-admins/:userId/resend-activation', verifyToken, requireSuperAdmin, resendProjectAdminActivation);
+router.put('/:companyId/project-admins/:userId/projects', verifyToken, requireSuperAdmin, updateProjectAdminProjects);
+router.delete('/:companyId/project-admins/:userId', verifyToken, requireSuperAdmin, revokeProjectAdminAccess);
 
 module.exports = router;

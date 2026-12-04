@@ -63,8 +63,22 @@ async function resolveRequestUser(req) {
   };
 }
 
-function ensureManager(role, res) {
+function ensureManager(role, res, req = null) {
   const normalized = String(role || '').toLowerCase();
+  const projectRole = req?.userProjectRole ? String(req.userProjectRole).toLowerCase() : null;
+
+  if (req?.isSuperAdmin === true || normalized === 'super_admin' || req?.isCompanyAdmin === true) {
+    return true;
+  }
+
+  if (projectRole) {
+    if (projectRole === 'project_admin' || projectRole === 'manager') {
+      return true;
+    }
+    res.status(403).json({ message: 'Manager or Project Admin access required for reports.' });
+    return false;
+  }
+
   if (normalized !== 'manager' && normalized !== 'admin' && normalized !== 'super_admin' && normalized !== 'company_admin') {
     res.status(403).json({ message: 'Manager access required for reports.' });
     return false;
@@ -297,7 +311,7 @@ async function getDashboardReport(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
     const standardMonthlyHours = await getEffectiveStandardMonthlyHours();
-    if (!ensureManager(requestUser.role, res)) return;
+    if (!ensureManager(requestUser.role, res, req)) return;
 
     const [submissions, totalEmployees, categoryMap] = await Promise.all([
       getScopedSubmissions(req),
@@ -574,7 +588,7 @@ async function getUtilizationReport(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
     const standardMonthlyHours = await getEffectiveStandardMonthlyHours();
-    if (!ensureManager(requestUser.role, res)) return;
+    if (!ensureManager(requestUser.role, res, req)) return;
 
     const [submissions, categoryMap] = await Promise.all([
       getScopedSubmissions(req),
@@ -871,7 +885,7 @@ async function getFteSummaryReport(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
     const standardMonthlyHours = await getEffectiveStandardMonthlyHours();
-    if (!ensureManager(requestUser.role, res)) return;
+    if (!ensureManager(requestUser.role, res, req)) return;
 
     const [submissions, categoryMap] = await Promise.all([
       getScopedSubmissions(req),
@@ -949,7 +963,7 @@ async function getFteSummaryReport(req, res) {
 async function getFteConsolidationSummaryReport(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
-    if (!ensureManager(requestUser.role, res)) return;
+    if (!ensureManager(requestUser.role, res, req)) return;
 
     // Retrieve saved organization-wide assumptions and resolve effective parameters
     const orgAssumptions = await getEffectiveAssumptions();
@@ -1085,7 +1099,7 @@ async function getFteConsolidationSummaryReport(req, res) {
 async function getFitmentSummaryReport(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
-    if (!ensureManager(requestUser.role, res)) return;
+    if (!ensureManager(requestUser.role, res, req)) return;
 
     const { department } = req.query;
     const normalizedDept = (department && department !== 'All Departments')
@@ -1289,7 +1303,7 @@ async function getFteAnalysisReport(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
     const standardMonthlyHours = await getEffectiveStandardMonthlyHours();
-    if (!ensureManager(requestUser.role, res)) return;
+    if (!ensureManager(requestUser.role, res, req)) return;
 
     const [submissions, categoryMap] = await Promise.all([
       getScopedSubmissions(req),
@@ -1430,7 +1444,7 @@ async function getFteAnalysisReport(req, res) {
 async function getConsolidationAnalysisReport(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
-    if (!ensureManager(requestUser.role, res)) return;
+    if (!ensureManager(requestUser.role, res, req)) return;
 
     // Retrieve saved organization-wide assumptions and resolve effective parameters
     const orgAssumptions = await getEffectiveAssumptions();
@@ -1809,7 +1823,7 @@ async function getConsolidationAnalysisReport(req, res) {
 async function getFitmentAnalysisReport(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
-    if (!ensureManager(requestUser.role, res)) return;
+    if (!ensureManager(requestUser.role, res, req)) return;
 
     const authoritativeRosterCount = await User.countDocuments({ role: 'employee', isActive: true, isRosterOnly: true, isArchivedDemo: { $ne: true } });
     let totalEmployees = 0;
@@ -1943,7 +1957,7 @@ async function getUtilizationAnalysisReport(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
     const standardMonthlyHours = await getEffectiveStandardMonthlyHours();
-    if (!ensureManager(requestUser.role, res)) return;
+    if (!ensureManager(requestUser.role, res, req)) return;
 
     const [submissions, categoryMap] = await Promise.all([
       getScopedSubmissions(req),
@@ -2151,12 +2165,24 @@ async function getUtilizationAnalysisReport(req, res) {
 async function getAuditLogs(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
-    if (!ensureManager(requestUser.role, res)) {
+    if (!ensureManager(requestUser.role, res, req)) {
       return;
     }
 
     const AuditLog = require('../models/AuditLog');
-    const logs = await AuditLog.find({}).sort({ createdAt: -1 }).limit(100).lean();
+    let filter = {};
+    if (String(requestUser.role || '').toLowerCase() !== 'super_admin' && req.tenantScope?.projectId) {
+      const pid = String(req.tenantScope.projectId);
+      filter = {
+        $or: [
+          { 'metadata.projectId': pid },
+          { 'metadata.newValue.projectId': pid },
+          { 'metadata.newValue.projectIds': pid },
+          { targetType: 'Project', targetId: pid }
+        ]
+      };
+    }
+    const logs = await AuditLog.find(filter).sort({ createdAt: -1 }).limit(100).lean();
     res.json(logs);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -2167,7 +2193,7 @@ async function getWorkforceCapacityReport(req, res) {
   try {
     const requestUser = await resolveRequestUser(req);
     const standardMonthlyHours = await getEffectiveStandardMonthlyHours();
-    if (!ensureManager(requestUser.role, res)) return;
+    if (!ensureManager(requestUser.role, res, req)) return;
 
     const { gradePerspective = 'historical' } = req.query; // 'historical' (default) or 'current'
     const [submissions, categoryMap] = await Promise.all([

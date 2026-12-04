@@ -30,6 +30,7 @@ export default function InviteRegistration() {
   const [department, setDepartment] = useState('');
   const [company, setCompany] = useState<{ _id: string; name: string; code: string } | null>(null);
   const [project, setProject] = useState<{ _id: string; name: string; code: string; department?: string } | null>(null);
+  const [projects, setProjects] = useState<Array<{ _id: string; name: string; code: string; department?: string }>>([]);
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [isExistingAccount, setIsExistingAccount] = useState(false);
   const [isEmailVerified, setIsEmailVerified] = useState(false);
@@ -68,6 +69,7 @@ export default function InviteRegistration() {
         setDepartment(data.department || '');
         setCompany(data.company || null);
         setProject(data.project || null);
+        setProjects(Array.isArray(data.projects) ? data.projects : (data.project ? [data.project] : []));
         setExpiresAt(data.expiresAt || null);
         setIsExistingAccount(Boolean(data.isExistingAccount));
         setIsEmailVerified(Boolean(data.isEmailVerified));
@@ -301,10 +303,21 @@ export default function InviteRegistration() {
                   )}
                 </div>
 
-                {project && (
-                  <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between text-xs">
-                    <span className="text-slate-500">Project Workspace:</span>
-                    <strong className="text-slate-800">{project.name} ({project.code})</strong>
+                {(projects.length > 0 || project) && (
+                  <div className="pt-2 border-t border-slate-200/60 space-y-1.5 text-xs">
+                    <span className="text-slate-500 block">
+                      {projects.length > 1 ? `Assigned Project Workspaces (${projects.length}):` : 'Project Workspace:'}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(projects.length > 0 ? projects : (project ? [project] : [])).map((p) => (
+                        <span
+                          key={p._id}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-white border border-slate-200 text-slate-800 font-semibold text-[11px]"
+                        >
+                          {p.name} <span className="font-mono text-[10px] text-slate-500">({p.code})</span>
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

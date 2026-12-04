@@ -44,6 +44,32 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
       throw new Error('Unauthorized');
     }
 
+    if (response.status === 403 && token && typeof window !== 'undefined') {
+      response
+        .clone()
+        .json()
+        .then((errData: any) => {
+          if (errData?.code === 'PASSWORD_CHANGE_REQUIRED') {
+            window.dispatchEvent(new CustomEvent('bper:password-change-required'));
+            return;
+          }
+          if (!tenant?.projectId) return;
+          const msg = String(errData?.message || '').toLowerCase();
+          if (
+            msg.includes('membership in this project') ||
+            msg.includes('project admin access in this company has been revoked') ||
+            msg.includes('project is archived')
+          ) {
+            window.dispatchEvent(
+              new CustomEvent('bper:project-access-revoked', {
+                detail: { projectId: tenant.projectId, message: errData?.message },
+              })
+            );
+          }
+        })
+        .catch(() => null);
+    }
+
     return response;
   } catch (error: any) {
     // Network errors (ECONNREFUSED, timeouts) should NOT clear auth.

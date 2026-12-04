@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import { apiFetch } from '../../lib/api';
 import { getInviteSignupLink, loadAuthUser } from '../../lib/authStorage';
 import { TableLoadingRow } from '../../components/PortalSkeletons';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 type UserRole = 'employee' | 'manager' | 'admin' | 'position' | 'archived_demo';
@@ -82,9 +82,13 @@ const initialCreateUserForm: CreateUserFormState = {
 export default function UsersPage() {
 	const usersTableRef = useRef<HTMLDivElement>(null);
 	const navigate = useNavigate();
+	const [searchParams] = useSearchParams();
 	const [userRows, setUserRows] = useState<UserRow[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
-	const [categoryFilter, setCategoryFilter] = useState<RecordCategory>('all');
+	const initialCat = (searchParams.get('category') as RecordCategory) || 'all';
+	const [categoryFilter, setCategoryFilter] = useState<RecordCategory>(
+		['all', 'operational_staff', 'login_accounts', 'vacancies', 'archived_demos'].includes(initialCat) ? initialCat : 'all'
+	);
 	const [workforceCounts, setWorkforceCounts] = useState<WorkforceCounts>({
 		total: 0,
 		operationalStaff: 0,
@@ -177,7 +181,19 @@ export default function UsersPage() {
 	};
 
 	useEffect(() => {
+		const cat = searchParams.get('category') as RecordCategory;
+		if (cat && ['all', 'operational_staff', 'login_accounts', 'vacancies', 'archived_demos'].includes(cat)) {
+			setCategoryFilter(cat);
+		}
+	}, [searchParams]);
+
+	useEffect(() => {
 		fetchUsers();
+		const onTenantChanged = () => {
+			fetchUsers();
+		};
+		window.addEventListener('bper:tenant-changed', onTenantChanged);
+		return () => window.removeEventListener('bper:tenant-changed', onTenantChanged);
 	}, []);
 
 	// Reset page to 1 whenever any filter or search query changes

@@ -7,6 +7,11 @@ const { invalidateSixBySixCache } = require('./analysisController');
 
 const submitWDT = async (req, res) => {
   try {
+    if (String(req.user?.role || '').toLowerCase() === 'super_admin') {
+      return res.status(403).json({
+        message: 'Forbidden: Super Admin does not have access to employee WDT submissions or employee portal workflows.'
+      });
+    }
     const { employee, month, year, payload } = req.body;
     
     // TEMP-DISABLED (window-date limit): Check Submission Window (20th to 31st)
@@ -179,6 +184,12 @@ const getSubmissions = async (req, res) => {
     const currentUser = await User.findById(req.user.userId || req.user.id);
     if (!currentUser) return res.status(404).json({ message: 'User not found' });
 
+    if (String(currentUser.role || '').toLowerCase() === 'super_admin') {
+      return res.status(403).json({
+        message: 'Forbidden: Super Admin does not have access to employee WDT submissions.'
+      });
+    }
+
     let query = {};
 
     // Apply tenant scoping if present in req.tenantScope
@@ -195,7 +206,15 @@ const getSubmissions = async (req, res) => {
     }
 
     // Role-based filtering
-    const isAdmin = currentUser.role === 'admin' || currentUser.role === 'super_admin' || currentUser.role === 'company_admin' || currentUser.email === 'admin@bper.com';
+    const isAdmin =
+      currentUser.role === 'super_admin' ||
+      req.isCompanyAdmin === true ||
+      req.userProjectRole === 'project_admin' ||
+      (!req.userProjectRole && (
+        currentUser.role === 'admin' ||
+        currentUser.role === 'company_admin' ||
+        currentUser.email === 'admin@bper.com'
+      ));
     
     if (!isAdmin) {
        if (currentUser.userType === 'manager' || currentUser.role === 'manager') {
@@ -265,8 +284,25 @@ const updateSubmissionStatus = async (req, res) => {
     if (!submission) return res.status(404).json({ message: 'Submission not found' });
 
     // Server-side Tenant Authorization: Verify reviewer has active authority in submission's company/project
-    const userRole = String(req.user?.role || '').toLowerCase();
     const actorId = req.user?.userId || req.user?.id;
+    let userRole = String(req.user?.role || '').toLowerCase();
+    if (!userRole && actorId) {
+      const actorDoc = await User.findById(actorId).select('role');
+      userRole = String(actorDoc?.role || '').toLowerCase();
+    }
+
+    if (userRole === 'super_admin') {
+      return res.status(403).json({
+        message: 'Forbidden: Super Admin cannot access or review employee WDT submissions.'
+      });
+    }
+
+    if (userRole !== 'super_admin' && req.tenantScope?.projectId && submission.projectId && String(req.tenantScope.projectId) !== String(submission.projectId)) {
+      return res.status(403).json({
+        message: 'Access denied: Submission does not belong to the active project scope.'
+      });
+    }
+
     if (userRole !== 'super_admin' && (submission.companyId || submission.projectId)) {
       const CompanyMembership = require('../models/CompanyMembership');
       const UserProjectMembership = require('../models/UserProjectMembership');
@@ -283,13 +319,25 @@ const updateSubmissionStatus = async (req, res) => {
       }
 
       if (!hasAuthority && submission.projectId) {
-        const isProjMember = await UserProjectMembership.exists({
+        const projMem = await UserProjectMembership.findOne({
           projectId: submission.projectId,
           userId: actorId,
           role: { $in: ['project_admin', 'manager'] },
           isActive: true
         });
-        if (isProjMember) hasAuthority = true;
+        if (projMem) {
+          if (projMem.role === 'project_admin' && submission.companyId) {
+            const revokedCompPa = await CompanyMembership.exists({
+              companyId: submission.companyId,
+              userId: actorId,
+              role: 'project_admin',
+              isActive: false
+            });
+            hasAuthority = !revokedCompPa;
+          } else {
+            hasAuthority = true;
+          }
+        }
       }
 
       if (!hasAuthority) {
@@ -297,6 +345,10 @@ const updateSubmissionStatus = async (req, res) => {
           message: 'Access denied: You do not have review permissions in this company or project.'
         });
       }
+    } else if (userRole !== 'super_admin' && !['manager', 'admin', 'company_admin'].includes(userRole)) {
+      return res.status(403).json({
+        message: 'Insufficient permissions to review submissions.'
+      });
     }
     
     // Support granting edit by putting it back to 'Changes Requested' so employee can edit
@@ -375,47 +427,75 @@ const getSubmissionByRefId = async (req, res) => {
     const submission = await WDTSubmission.findOne({ referenceId });
     if (!submission) return res.status(404).json({ message: 'Submission not found' });
 
-    // Server-side Tenant Authorization: Verify reviewer has active authority in submission's company/project
-    const userRole = String(req.user?.role || '').toLowerCase();
-    const actorId = req.user?.userId || req.user?.id;
-    if (userRole !== 'super_admin' && (submission.companyId || submission.projectId)) {
-      const CompanyMembership = require('../models/CompanyMembership');
-      const UserProjectMembership = require('../models/UserProjectMembership');
-
-      let hasAuthority = false;
-      if (submission.companyId) {
-        const isCompAdmin = await CompanyMembership.exists({
-          companyId: submission.companyId,
-          userId: actorId,
-          role: 'company_admin',
-          isActive: true
-        });
-        if (isCompAdmin) hasAuthority = true;
-      }
-
-      if (!hasAuthority && submission.projectId) {
-        const isProjMember = await UserProjectMembership.exists({
-          projectId: submission.projectId,
-          userId: actorId,
-          role: { $in: ['project_admin', 'manager'] },
-          isActive: true
-        });
-        if (isProjMember) hasAuthority = true;
-      }
-
-      if (!hasAuthority) {
-        return res.status(403).json({
-          message: 'Access denied: You do not have review permissions in this company or project.'
-        });
-      }
-    }
-
-    // Authorization check: Employees can only view their own submissions
     const currentUser = await User.findById(req.user.userId || req.user.id);
     if (!currentUser) return res.status(404).json({ message: 'User not found' });
 
-    const isAdmin = currentUser.role === 'admin' || currentUser.role === 'super_admin' || currentUser.role === 'company_admin' || currentUser.email === 'admin@bper.com';
-    const isManager = currentUser.userType === 'manager' || currentUser.role === 'manager';
+    const currentRole = String(currentUser.role || '').toLowerCase();
+    if (currentRole === 'super_admin') {
+      return res.status(403).json({
+        message: 'Forbidden: Super Admin does not have access to employee WDT submissions.'
+      });
+    }
+
+    if (currentRole !== 'super_admin' && req.tenantScope?.projectId && submission.projectId && String(req.tenantScope.projectId) !== String(submission.projectId)) {
+      return res.status(403).json({
+        message: 'Access denied: Submission does not belong to the active project scope.'
+      });
+    }
+
+    let isAdmin = currentRole === 'super_admin';
+    let isManager = false;
+
+    if (!isAdmin && (submission.companyId || submission.projectId)) {
+      const CompanyMembership = require('../models/CompanyMembership');
+      const UserProjectMembership = require('../models/UserProjectMembership');
+
+      const isCompAdmin = submission.companyId
+        ? await CompanyMembership.exists({
+            companyId: submission.companyId,
+            userId: currentUser._id,
+            role: 'company_admin',
+            isActive: true
+          })
+        : false;
+
+      if (isCompAdmin) {
+        isAdmin = true;
+      } else if (submission.projectId) {
+        const projMem = await UserProjectMembership.findOne({
+          projectId: submission.projectId,
+          userId: currentUser._id,
+          isActive: true
+        });
+        if (!projMem) {
+          return res.status(403).json({
+            message: 'Access denied: You do not have permissions in this company or project.'
+          });
+        }
+        if (projMem.role === 'project_admin') {
+          const revokedCompPa = submission.companyId
+            ? await CompanyMembership.exists({
+                companyId: submission.companyId,
+                userId: currentUser._id,
+                role: 'project_admin',
+                isActive: false
+              })
+            : false;
+          if (!revokedCompPa) {
+            isAdmin = true;
+          }
+        } else if (projMem.role === 'manager') {
+          isManager = true;
+        }
+      } else {
+        return res.status(403).json({
+          message: 'Access denied: You do not have permissions in this company or project.'
+        });
+      }
+    } else if (!isAdmin) {
+      isAdmin = ['admin', 'company_admin'].includes(currentRole) || currentUser.email === 'admin@bper.com';
+      isManager = currentUser.userType === 'manager' || currentRole === 'manager';
+    }
 
     if (!isAdmin && !isManager) {
       const isOwnByEmpId = currentUser.employeeId && submission.employee?.employeeId === currentUser.employeeId;

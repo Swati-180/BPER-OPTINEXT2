@@ -166,6 +166,23 @@ async function requireProjectAdmin(req, res, next) {
     });
 
     if (projMem) {
+      const deactivatedCompMem = await CompanyMembership.findOne({
+        companyId: project.companyId,
+        userId: actorId,
+        role: 'project_admin',
+        isActive: false
+      });
+      const activeCompMem = await CompanyMembership.findOne({
+        companyId: project.companyId,
+        userId: actorId,
+        isActive: true
+      });
+      if (deactivatedCompMem && !activeCompMem) {
+        return res.status(403).json({
+          message: 'Forbidden: Your Project Admin access in this company has been revoked.'
+        });
+      }
+
       req.project = project;
       req.projectMembership = projMem;
       req.isCompanyAdmin = false;
@@ -200,9 +217,50 @@ async function requireSuperAdmin(req, res, next) {
   next();
 }
 
+/**
+ * Authorizes access based on either global role (when Super Admin or Company Admin)
+ * or active project-level membership role (`req.userProjectRole`) resolved by `resolveTenantScope`.
+ * Prevents a user who holds `User.role === 'admin'` on one project from accessing
+ * admin/manager endpoints on another project where their membership is lower-privileged.
+ */
+function requireRolesOrProjectRole(allowedGlobalRoles = [], allowedProjectRoles = ['project_admin']) {
+  const normGlobal = allowedGlobalRoles.map(r => String(r).toLowerCase());
+  const normProject = allowedProjectRoles.map(r => String(r).toLowerCase());
+
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ message: 'No token, authorization denied' });
+    }
+
+    const globalRole = String(req.user.role || '').toLowerCase();
+    if (req.isSuperAdmin === true || globalRole === 'super_admin') {
+      return next();
+    }
+
+    if (req.isCompanyAdmin === true) {
+      return next();
+    }
+
+    const projectRole = req.userProjectRole ? String(req.userProjectRole).toLowerCase() : null;
+    if (projectRole) {
+      if (normProject.includes(projectRole) || (projectRole === 'manager' && normGlobal.includes('manager'))) {
+        return next();
+      }
+      return res.status(403).json({ message: 'Insufficient project-level permissions.' });
+    }
+
+    if (normGlobal.includes(globalRole)) {
+      return next();
+    }
+
+    return res.status(403).json({ message: 'Insufficient permissions' });
+  };
+}
+
 module.exports = {
   requireSuperAdmin,
   requireCompanyAdmin,
   requireProjectCreationPermission,
-  requireProjectAdmin
+  requireProjectAdmin,
+  requireRolesOrProjectRole
 };

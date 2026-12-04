@@ -1,16 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Building2, 
-  FolderKanban, 
-  Users, 
-  Plus, 
-  Search, 
-  CheckCircle2, 
-  XCircle, 
-  AlertCircle, 
+import {
+  Building2,
+  FolderKanban,
+  Users,
+  Plus,
+  Search,
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
   AlertTriangle,
-  ShieldCheck, 
-  LogOut, 
+  ShieldCheck,
+  LogOut,
   RefreshCw,
   ExternalLink,
   ChevronRight,
@@ -45,7 +45,8 @@ import {
   Lock,
   Trash2,
   Eye,
-  Edit2
+  Edit2,
+  Link2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -168,24 +169,74 @@ interface PlatformInviteItem {
   uploadedBy?: { name?: string; email?: string };
 }
 
+interface ProjectAdminSummary {
+  user: {
+    _id: string;
+    name: string;
+    email: string;
+    role: string;
+    designation?: string;
+    department?: string;
+    isActive?: boolean;
+  };
+  companyMembershipId: string | null;
+  canCreateProjects: boolean;
+  isActive: boolean;
+  accountStatus?: 'active' | 'pending_activation' | 'password_change_required';
+  mustChangePassword?: boolean;
+  pendingActivation?: {
+    inviteId: string | null;
+    deliveryStatus: string;
+    errorMessage?: string;
+    sentAt?: string | null;
+    expiresAt?: string | null;
+  } | null;
+  assignedProjects: Array<{
+    _id: string;
+    name: string;
+    code: string;
+    department?: string;
+    status?: string;
+  }>;
+  assignedProjectIds: string[];
+  createdAt?: string | null;
+}
+
+interface CandidateUser {
+  _id: string;
+  name: string;
+  email: string;
+  role: string;
+  designation?: string;
+  department?: string;
+  isActive?: boolean;
+}
+
 export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void }) {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'overview' | 'companies' | 'company-details' | 'projects' | 'access-invitations' | 'admins' | 'access' | 'invitations' | 'logs' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'companies' | 'company-details' | 'projects' | 'project-inspection' | 'access-invitations' | 'admins' | 'access' | 'invitations' | 'logs' | 'settings'>('overview');
   const [accessSubTab, setAccessSubTab] = useState<'users' | 'admins' | 'invitations'>('users');
-  
+  const [inspectedProjectData, setInspectedProjectData] = useState<any>(null);
+  const [loadingInspection, setLoadingInspection] = useState(false);
+  const [inspectionReturnTab, setInspectionReturnTab] = useState<'projects' | 'company-details'>('projects');
+
   // Dedicated Company Details View state
   const [detailedCompany, setDetailedCompany] = useState<Company | null>(null);
-  const [companyDetailsTab, setCompanyDetailsTab] = useState<'overview' | 'projects' | 'admins' | 'users' | 'invitations' | 'settings'>('overview');
+  const [companyDetailsTab, setCompanyDetailsTab] = useState<'overview' | 'projects' | 'admins' | 'project-admins' | 'users' | 'invitations' | 'settings'>('overview');
 
   const [companies, setCompanies] = useState<Company[]>([]);
   const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
   const [companyProjects, setCompanyProjects] = useState<Project[]>([]);
   const [companyAdmins, setCompanyAdmins] = useState<CompanyAdmin[]>([]);
+  const [companyProjectAdmins, setCompanyProjectAdmins] = useState<ProjectAdminSummary[]>([]);
+  const [projectAdminCandidates, setProjectAdminCandidates] = useState<CandidateUser[]>([]);
+  const [loadingProjectAdmins, setLoadingProjectAdmins] = useState(false);
   const [allCompanyAdmins, setAllCompanyAdmins] = useState<Array<{ company: Company; admins: CompanyAdmin[] }>>([]);
+  const [allCompanyProjects, setAllCompanyProjects] = useState<Array<{ company: Company; projects: Project[] }>>([]);
   const [stats, setStats] = useState<GovernanceStats | null>(null);
   const [activityLogs, setActivityLogs] = useState<ActivityLogItem[]>([]);
   const [platformInvites, setPlatformInvites] = useState<PlatformInviteItem[]>([]);
-  
+
   // Users state
   const [usersList, setUsersList] = useState<UserRecord[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
@@ -225,7 +276,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [modalTargetCompanyId, setModalTargetCompanyId] = useState<string>('');
   const [isGlobalModalAction, setIsGlobalModalAction] = useState<boolean>(false);
   const [returnToModalAfterAction, setReturnToModalAfterAction] = useState<boolean>(false);
-  
+  const [returnToModalAfterCompany, setReturnToModalAfterCompany] = useState<'create-project' | 'assign-admin' | 'assign-pa' | 'invite-modal' | null>(null);
+
   // Onboarding Wizard state
   const [showOnboardingModal, setShowOnboardingModal] = useState<boolean>(false);
   const [onboardingCompany, setOnboardingCompany] = useState<Company | null>(null);
@@ -234,7 +286,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [onboardingProject, setOnboardingProject] = useState({ name: '', code: '', department: 'Finance & Accounting', description: '' });
   const [onboardingAdminsCreated, setOnboardingAdminsCreated] = useState<string[]>([]);
   const [onboardingProjectsCreated, setOnboardingProjectsCreated] = useState<string[]>([]);
-  
+
   const [showProjectsViewModal, setShowProjectsViewModal] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [generatedInviteLink, setGeneratedInviteLink] = useState<string | null>(null);
@@ -250,6 +302,53 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [adminToReplace, setAdminToReplace] = useState<{ company: Company; admin: CompanyAdmin } | null>(null);
   const [replaceForm, setReplaceForm] = useState({ name: '', email: '', canCreateProjects: true });
 
+  // Project Admin Assignment / Edit Modal state
+  const [showProjectAdminModal, setShowProjectAdminModal] = useState(false);
+  const [projectAdminModalMode, setProjectAdminModalMode] = useState<'assign' | 'edit'>('assign');
+  const [paCompanyLocked, setPaCompanyLocked] = useState(false);
+  const [paAssignmentSource, setPaAssignmentSource] = useState<'existing' | 'new'>('existing');
+  const [paSetupMethod, setPaSetupMethod] = useState<'invite' | 'temp_password'>('invite');
+  const [paModalCompanyId, setPaModalCompanyId] = useState<string>('');
+  const [paModalProjects, setPaModalProjects] = useState<Project[]>([]);
+  const [paModalCandidates, setPaModalCandidates] = useState<CandidateUser[]>([]);
+  const [paModalExistingAdmins, setPaModalExistingAdmins] = useState<ProjectAdminSummary[]>([]);
+  const [loadingPaModalCompany, setLoadingPaModalCompany] = useState(false);
+  const [paSelectedUserId, setPaSelectedUserId] = useState('');
+  const [paEmail, setPaEmail] = useState('');
+  const [paName, setPaName] = useState('');
+  const [paSelectedProjectIds, setPaSelectedProjectIds] = useState<string[]>([]);
+  const [paCanCreateProjects, setPaCanCreateProjects] = useState(false);
+  const [editingProjectAdmin, setEditingProjectAdmin] = useState<ProjectAdminSummary | null>(null);
+  const [resendingActivationUserId, setResendingActivationUserId] = useState<string | null>(null);
+  const [paActivationResult, setPaActivationResult] = useState<{
+    userId: string;
+    name: string;
+    email: string;
+    emailSent: boolean;
+    message: string;
+    activationLink?: string | null;
+    expiresAt?: string | null;
+  } | null>(null);
+  const [paTempPasswordResult, setPaTempPasswordResult] = useState<{
+    userId: string;
+    name: string;
+    email: string;
+    temporaryPassword: string;
+    message: string;
+  } | null>(null);
+
+  // Create Project -> optional Project Admin assignment state
+  const [createProjAssignPa, setCreateProjAssignPa] = useState(false);
+  const [createProjPaSource, setCreateProjPaSource] = useState<'existing' | 'new'>('new');
+  const [createProjPaSetupMethod, setCreateProjPaSetupMethod] = useState<'invite' | 'temp_password'>('invite');
+  const [createProjPaUserId, setCreateProjPaUserId] = useState('');
+  const [createProjPaName, setCreateProjPaName] = useState('');
+  const [createProjPaEmail, setCreateProjPaEmail] = useState('');
+  const [createProjPaCandidates, setCreateProjPaCandidates] = useState<CandidateUser[]>([]);
+
+  // Invite modal company-scoped projects for Project Admin invitations
+  const [inviteCompanyProjects, setInviteCompanyProjects] = useState<Project[]>([]);
+
   // Forms state
   const [newCompany, setNewCompany] = useState({ name: '', code: '', description: '', domain: '' });
   const [newProject, setNewProject] = useState({ name: '', code: '', department: 'Finance & Accounting', description: '' });
@@ -260,15 +359,16 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     role: 'company_admin',
     companyId: '',
     projectId: '',
+    projectIds: [] as string[],
     department: '',
-    deliveryMethod: '' as 'email' | 'manual' | ''
+    deliveryMethod: 'manual' as 'email' | 'manual' | ''
   });
   const [submitting, setSubmitting] = useState(false);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
 
-  const token = 
-    localStorage.getItem('bper.auth.token') || 
-    localStorage.getItem('token') || 
+  const token =
+    localStorage.getItem('bper.auth.token') ||
+    localStorage.getItem('token') ||
     localStorage.getItem('bper_token');
 
 
@@ -283,10 +383,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     try {
       setLoading(true);
       setErrorMsg('');
-      const [compRes, statsRes, logsRes] = await Promise.all([
+      const [compRes, statsRes] = await Promise.all([
         apiFetch('/companies'),
-        apiFetch('/companies/stats/overview').catch(() => null),
-        apiFetch('/reports/audit-logs').catch(() => null)
+        apiFetch('/companies/stats/overview').catch(() => null)
       ]);
 
       if (!compRes.ok) throw new Error('Failed to load companies.');
@@ -299,29 +398,31 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         setStats(statsData);
       }
 
-      if (logsRes && logsRes.ok) {
-        const logsData = await logsRes.json();
-        if (Array.isArray(logsData)) {
-          setActivityLogs(logsData);
-        }
-      }
-
       setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
 
-      // Fetch company admins for all companies to support Company Admins table
+      // Fetch company admins & projects across companies for governance tabs
       const adminGroups: Array<{ company: Company; admins: CompanyAdmin[] }> = [];
+      const projectGroups: Array<{ company: Company; projects: Project[] }> = [];
       for (const comp of list) {
         try {
-          const aRes = await apiFetch(`/companies/${comp._id}/administrators?includeInactive=true`);
+          const [aRes, pRes] = await Promise.all([
+            apiFetch(`/companies/${comp._id}/administrators?includeInactive=true&role=company_admin`),
+            apiFetch(`/companies/${comp._id}/projects`)
+          ]);
           if (aRes.ok) {
             const aData = await aRes.json();
             adminGroups.push({ company: comp, admins: aData.administrators || [] });
+          }
+          if (pRes.ok) {
+            const pData = await pRes.json();
+            projectGroups.push({ company: comp, projects: pData.projects || [] });
           }
         } catch (e) {
           // continue
         }
       }
       setAllCompanyAdmins(adminGroups);
+      setAllCompanyProjects(projectGroups);
 
       if (list.length > 0) {
         const target = selectedCompany ? (list.find(c => c._id === selectedCompany._id) || list[0]) : list[0];
@@ -364,13 +465,34 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     }
   };
 
+  const fetchCompanyProjectAdmins = async (companyId: string) => {
+    setLoadingProjectAdmins(true);
+    try {
+      const res = await apiFetch(`/companies/${companyId}/project-admins`);
+      if (res.ok) {
+        const data = await res.json();
+        setCompanyProjectAdmins(data.projectAdmins || []);
+        setProjectAdminCandidates(data.candidateUsers || []);
+        if (Array.isArray(data.companyProjects)) {
+          setCompanyProjects(data.companyProjects);
+        }
+      }
+    } catch (err: any) {
+      console.error('Error loading project admins:', err);
+    } finally {
+      setLoadingProjectAdmins(false);
+    }
+  };
+
   const selectCompany = async (company: Company) => {
     setSelectedCompany(company);
     setLoadingProjects(true);
+    setLoadingProjectAdmins(true);
     try {
-      const [projRes, adminRes] = await Promise.all([
+      const [projRes, adminRes, projAdminRes] = await Promise.all([
         apiFetch(`/companies/${company._id}/projects`),
-        apiFetch(`/companies/${company._id}/administrators?includeInactive=true`)
+        apiFetch(`/companies/${company._id}/administrators?includeInactive=true&role=company_admin`),
+        apiFetch(`/companies/${company._id}/project-admins`)
       ]);
 
       if (projRes.ok) {
@@ -381,18 +503,49 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         const adminData = await adminRes.json();
         setCompanyAdmins(adminData.administrators || []);
       }
+      if (projAdminRes.ok) {
+        const paData = await projAdminRes.json();
+        setCompanyProjectAdmins(paData.projectAdmins || []);
+        setProjectAdminCandidates(paData.candidateUsers || []);
+      }
     } catch (err: any) {
       console.error('Error loading company details:', err);
     } finally {
       setLoadingProjects(false);
+      setLoadingProjectAdmins(false);
     }
   };
 
-  const openCompanyDetailsPage = (company: Company) => {
+  const openCompanyDetailsPage = (company: Company, initialTab: 'overview' | 'projects' | 'admins' | 'project-admins' | 'users' | 'invitations' | 'settings' = 'overview') => {
+    setPaActivationResult(null);
+    setPaTempPasswordResult(null);
     setDetailedCompany(company);
     selectCompany(company);
     setActiveTab('company-details');
-    setCompanyDetailsTab('overview');
+    setCompanyDetailsTab(initialTab);
+  };
+
+  const handleOpenProjectWorkspace = (project: Project, parentCompany?: Company) => {
+    const targetCompanyId = typeof project.companyId === 'string'
+      ? project.companyId
+      : (project.companyId as any)?._id || parentCompany?._id || detailedCompany?._id || selectedCompany?._id;
+    const targetCompany = companies.find(c => c._id === targetCompanyId) || parentCompany || detailedCompany || selectedCompany;
+
+    if (!targetCompany) {
+      setErrorMsg('Cannot resolve company context for this project.');
+      return;
+    }
+
+    saveTenantContext({
+      companyId: targetCompany._id,
+      companyName: targetCompany.name,
+      projectId: project._id,
+      projectName: project.name,
+      projectCode: project.code,
+      department: project.department
+    });
+
+    navigate(`/admin/dashboard?companyId=${targetCompany._id}&projectId=${project._id}`);
   };
 
   const handleToggleCompanyStatus = async (company: Company) => {
@@ -426,6 +579,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       return;
     }
     setSubmitting(true);
+    setErrorMsg('');
     try {
       const res = await apiFetch('/companies', {
         method: 'POST',
@@ -438,6 +592,30 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       setNewCompany({ name: '', code: '', description: '', domain: '' });
       await fetchInitialData();
       selectCompany(data.company);
+
+      if (returnToModalAfterCompany) {
+        const targetModal = returnToModalAfterCompany;
+        setReturnToModalAfterCompany(null);
+        if (targetModal === 'create-project') {
+          setIsGlobalModalAction(true);
+          setModalTargetCompanyId(data.company._id);
+          setShowCreateProjectModal(true);
+        } else if (targetModal === 'assign-admin') {
+          setIsGlobalModalAction(true);
+          setModalTargetCompanyId(data.company._id);
+          setShowAssignAdminModal(true);
+        } else if (targetModal === 'assign-pa') {
+          setPaCompanyLocked(false);
+          setPaModalCompanyId(data.company._id);
+          setPaSelectedProjectIds([]);
+          setShowProjectAdminModal(true);
+        } else if (targetModal === 'invite-modal') {
+          setNewInvite(prev => ({ ...prev, companyId: data.company._id, projectIds: [], projectId: '' }));
+          setShowInviteModal(true);
+        }
+        return;
+      }
+
       // Trigger Guided Onboarding Workflow
       setOnboardingCompany(data.company);
       setOnboardingStep(1);
@@ -453,6 +631,27 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     }
   };
 
+  useEffect(() => {
+    const cid = isGlobalModalAction ? modalTargetCompanyId : (selectedCompany?._id || modalTargetCompanyId);
+    if (!showCreateProjectModal || !cid || cid === '__create_new__') {
+      setCreateProjPaCandidates([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch(`/companies/${cid}/project-admins`);
+        if (res.ok && !cancelled) {
+          const d = await res.json();
+          setCreateProjPaCandidates(d.candidateUsers || []);
+        }
+      } catch {
+        if (!cancelled) setCreateProjPaCandidates([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [showCreateProjectModal, isGlobalModalAction, modalTargetCompanyId, selectedCompany]);
+
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     const effectiveCompanyId = isGlobalModalAction ? modalTargetCompanyId : (selectedCompany?._id || modalTargetCompanyId);
@@ -465,24 +664,85 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       setErrorMsg('Project Name, Code, and Department are required.');
       return;
     }
+    if (createProjAssignPa) {
+      if (createProjPaSource === 'existing' && !createProjPaUserId && !createProjPaEmail.trim()) {
+        setErrorMsg('Select an existing user or enter their email address for Project Admin assignment.');
+        return;
+      }
+      if (createProjPaSource === 'new' && (!createProjPaName.trim() || !createProjPaEmail.trim())) {
+        setErrorMsg('Full name and work email are required to create a new Project Admin.');
+        return;
+      }
+    }
+
     setSubmitting(true);
+    setErrorMsg('');
+    setSuccessMsg('');
     try {
+      const requestBody: any = {
+        ...newProject,
+        companyId: effectiveCompanyId
+      };
+      if (createProjAssignPa) {
+        requestBody.projectAdmin = createProjPaSource === 'existing'
+          ? {
+            ...(createProjPaUserId ? { userId: createProjPaUserId } : { email: createProjPaEmail.trim() }),
+            accountSetupMethod: 'invite'
+          }
+          : {
+            name: createProjPaName.trim(),
+            email: createProjPaEmail.trim(),
+            accountSetupMethod: createProjPaSetupMethod
+          };
+      }
+
       const res = await apiFetch('/projects', {
         method: 'POST',
-        body: JSON.stringify({
-          ...newProject,
-          companyId: effectiveCompanyId
-        })
+        body: JSON.stringify(requestBody)
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to create project');
-      setSuccessMsg(`Project "${data.project.name}" created successfully!`);
+
+      const assignData = data.projectAdminAssignment;
+      if (assignData?.temporaryPassword) {
+        setPaActivationResult(null);
+        setPaTempPasswordResult({
+          userId: assignData.projectAdmin?.user?._id || '',
+          name: assignData.projectAdmin?.user?.name || createProjPaName.trim(),
+          email: assignData.projectAdmin?.user?.email || createProjPaEmail.trim(),
+          temporaryPassword: assignData.temporaryPassword,
+          message: assignData.message
+        });
+        setSuccessMsg(data.message);
+      } else if (assignData?.activation) {
+        setPaTempPasswordResult(null);
+        setPaActivationResult({
+          userId: assignData.projectAdmin?.user?._id || '',
+          name: assignData.projectAdmin?.user?.name || createProjPaName.trim(),
+          email: assignData.projectAdmin?.user?.email || createProjPaEmail.trim(),
+          emailSent: Boolean(assignData.activation.emailSent),
+          message: assignData.message,
+          activationLink: assignData.activation.activationLink || null,
+          expiresAt: assignData.activation.expiresAt || null
+        });
+        setSuccessMsg(data.message || assignData.message);
+      } else {
+        setSuccessMsg(data.message || `Project "${data.project.name}" created successfully!`);
+      }
+
       setShowCreateProjectModal(false);
       setNewProject({ name: '', code: '', department: 'Finance & Accounting', description: '' });
-      
+      setCreateProjAssignPa(false);
+      setCreateProjPaUserId('');
+      setCreateProjPaName('');
+      setCreateProjPaEmail('');
+      setCreateProjPaSetupMethod('invite');
+
       // Refresh current company view and return to manage modal if triggered from there
       await selectCompany(targetComp);
       await fetchInitialData();
+      fetchUsersList();
+      fetchPlatformInvites();
       if (returnToModalAfterAction) {
         setShowProjectsViewModal(true);
       }
@@ -532,7 +792,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       setSuccessMsg(`Invitation issued for Company Admin "${newAdmin.name}" (${targetComp.name})!`);
       setShowAssignAdminModal(false);
       setNewAdmin({ email: '', name: '', canCreateProjects: true });
-      
+
       // Show generated invitation link if available
       if (inviteData.invite?.inviteLink) {
         setGeneratedInviteLink(inviteData.invite.inviteLink);
@@ -542,7 +802,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       await selectCompany(targetComp);
       await fetchInitialData();
       await fetchPlatformInvites();
-      
+
       if (returnToModalAfterAction) {
         setShowProjectsViewModal(true);
       }
@@ -642,6 +902,28 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   };
 
   // ─── ENTERPRISE INVITATION CREATION ─────────────────────────────────────────
+  useEffect(() => {
+    const targetCompanyId = newInvite.companyId || companies[0]?._id;
+    if (!showInviteModal || newInvite.role !== 'project_admin' || !targetCompanyId) {
+      setInviteCompanyProjects([]);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch(`/companies/${targetCompanyId}/projects`);
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          setInviteCompanyProjects(data.projects || []);
+        }
+      } catch (err) {
+        if (!cancelled) console.error('Failed to load projects for invitation:', err);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [showInviteModal, newInvite.companyId, newInvite.role, companies]);
+
   const handleCreateEnterpriseInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newInvite.name || !newInvite.email || !newInvite.role) {
@@ -654,6 +936,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     }
     if (!newInvite.companyId && companies.length > 0) {
       newInvite.companyId = companies[0]._id;
+    }
+    if (newInvite.role === 'project_admin' && (!newInvite.projectIds || newInvite.projectIds.length === 0) && !newInvite.projectId) {
+      setErrorMsg('Please select at least one project for the Project Admin invitation.');
+      return;
     }
 
     setSubmitting(true);
@@ -677,14 +963,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         email: newInvite.email
       });
 
-      if (newInvite.deliveryMethod === 'email') {
-        if (delStatus === 'email_sent') {
-          setSuccessMsg(`Invitation successfully dispatched to ${newInvite.email}!`);
-        } else {
-          setErrorMsg(`Invitation created, but email dispatch failed: ${errMsg || 'SMTP error'}. Manual link is available below.`);
-        }
+      if (newInvite.deliveryMethod === 'email' && delStatus === 'email_sent') {
+        setSuccessMsg(`Invitation successfully dispatched to ${newInvite.email}!`);
       } else {
-        setSuccessMsg(`Manual invitation link generated for ${newInvite.email}.`);
+        setSuccessMsg(`72-hour single-use activation link generated for ${newInvite.email}. Copy and share it below.`);
       }
 
       if (data.invite?.inviteLink) {
@@ -699,14 +981,271 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         role: 'company_admin',
         companyId: companies[0]?._id || '',
         projectId: '',
+        projectIds: [],
         department: '',
-        deliveryMethod: '' as 'email' | 'manual' | ''
+        deliveryMethod: 'manual' as 'email' | 'manual' | ''
       });
       fetchPlatformInvites();
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // ─── PROJECT-LEVEL ACCESS CONTROL FOR PROJECT ADMINS ────────────────────────
+  useEffect(() => {
+    if (!showProjectAdminModal || !paModalCompanyId) {
+      setPaModalProjects([]);
+      setPaModalCandidates([]);
+      setPaModalExistingAdmins([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setLoadingPaModalCompany(true);
+      try {
+        const res = await apiFetch(`/companies/${paModalCompanyId}/project-admins`);
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          setPaModalProjects(data.companyProjects || []);
+          setPaModalCandidates(data.candidateUsers || []);
+          setPaModalExistingAdmins(data.projectAdmins || []);
+        }
+      } catch (err) {
+        if (!cancelled) console.error('Failed loading Project Admin modal context:', err);
+      } finally {
+        if (!cancelled) setLoadingPaModalCompany(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [showProjectAdminModal, paModalCompanyId]);
+
+  const openAssignProjectAdminModal = (companyIdOverride?: string, defaultSource: 'existing' | 'new' = 'existing', lockCompany: boolean = false) => {
+    setErrorMsg('');
+    setProjectAdminModalMode('assign');
+    setEditingProjectAdmin(null);
+    const targetCid = companyIdOverride || detailedCompany?._id || companies[0]?._id || '';
+    setPaCompanyLocked(lockCompany);
+    setPaModalCompanyId(targetCid);
+    setPaAssignmentSource(defaultSource);
+    setPaSetupMethod('invite');
+    setPaSelectedUserId('');
+    setPaEmail('');
+    setPaName('');
+    setPaSelectedProjectIds([]);
+    setPaCanCreateProjects(false);
+    setShowProjectAdminModal(true);
+  };
+
+  const openEditProjectAdminModal = (pa: ProjectAdminSummary) => {
+    setErrorMsg('');
+    setProjectAdminModalMode('edit');
+    setEditingProjectAdmin(pa);
+    setPaCompanyLocked(true);
+    setPaModalCompanyId(detailedCompany?._id || '');
+    setPaAssignmentSource('existing');
+    setPaSetupMethod('invite');
+    setPaSelectedUserId(pa.user._id);
+    setPaEmail(pa.user.email);
+    setPaName(pa.user.name);
+    setPaSelectedProjectIds([...(pa.assignedProjectIds || [])]);
+    setPaCanCreateProjects(!!pa.canCreateProjects);
+    setShowProjectAdminModal(true);
+  };
+
+  const handleTogglePaProjectId = (projectId: string) => {
+    setPaSelectedProjectIds(prev =>
+      prev.includes(projectId)
+        ? prev.filter(id => id !== projectId)
+        : [...prev, projectId]
+    );
+  };
+
+  const handleSelectPaCandidate = (userId: string) => {
+    setPaSelectedUserId(userId);
+    const existingList = paModalExistingAdmins.length > 0 ? paModalExistingAdmins : companyProjectAdmins;
+    const existingSummary = existingList.find(pa => pa.user._id === userId);
+    if (existingSummary) {
+      setPaSelectedProjectIds([...(existingSummary.assignedProjectIds || [])]);
+      setPaCanCreateProjects(!!existingSummary.canCreateProjects);
+    } else {
+      setPaSelectedProjectIds([]);
+      setPaCanCreateProjects(false);
+    }
+  };
+
+  const handleSaveProjectAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetCompanyId = paModalCompanyId || detailedCompany?._id;
+    if (!targetCompanyId) {
+      setErrorMsg('Please select a target company.');
+      return;
+    }
+
+    if (projectAdminModalMode === 'assign' && paAssignmentSource === 'existing' && !paSelectedUserId && !paEmail.trim()) {
+      setErrorMsg('Select an existing user or enter their email address.');
+      return;
+    }
+    if (projectAdminModalMode === 'assign' && paAssignmentSource === 'new' && (!paEmail.trim() || !paName.trim())) {
+      setErrorMsg('Name and email are required to create a new Project Admin.');
+      return;
+    }
+    if (projectAdminModalMode === 'assign' && paSelectedProjectIds.length === 0) {
+      setErrorMsg('Please select at least one project for this Project Admin.');
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      let res: Response;
+      if (projectAdminModalMode === 'edit' && editingProjectAdmin) {
+        res = await apiFetch(`/companies/${targetCompanyId}/project-admins/${editingProjectAdmin.user._id}/projects`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            projectIds: paSelectedProjectIds,
+            canCreateProjects: paCanCreateProjects
+          })
+        });
+      } else {
+        const payload: any = {
+          projectIds: paSelectedProjectIds,
+          canCreateProjects: paCanCreateProjects,
+          accountSetupMethod: paAssignmentSource === 'new' ? paSetupMethod : 'invite'
+        };
+        if (paAssignmentSource === 'existing') {
+          if (paSelectedUserId) payload.userId = paSelectedUserId;
+          else payload.email = paEmail.trim();
+        } else {
+          payload.email = paEmail.trim();
+          payload.name = paName.trim();
+        }
+        res = await apiFetch(`/companies/${targetCompanyId}/project-admins`, {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+      }
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to save Project Admin access');
+
+      if (data.temporaryPassword) {
+        setPaActivationResult(null);
+        setPaTempPasswordResult({
+          userId: data.projectAdmin?.user?._id || '',
+          name: data.projectAdmin?.user?.name || paName.trim(),
+          email: data.projectAdmin?.user?.email || paEmail.trim(),
+          temporaryPassword: data.temporaryPassword,
+          message: data.message
+        });
+        setSuccessMsg(data.message);
+      } else if (data.activation) {
+        setPaTempPasswordResult(null);
+        setPaActivationResult({
+          userId: data.projectAdmin?.user?._id || '',
+          name: data.projectAdmin?.user?.name || paName.trim(),
+          email: data.projectAdmin?.user?.email || paEmail.trim(),
+          emailSent: Boolean(data.activation.emailSent),
+          message: data.message,
+          activationLink: data.activation.activationLink || null,
+          expiresAt: data.activation.expiresAt || null
+        });
+        setSuccessMsg(data.message);
+      } else {
+        setPaActivationResult(null);
+        setPaTempPasswordResult(null);
+        setSuccessMsg(data.message || 'Project Admin access saved successfully.');
+      }
+
+      setShowProjectAdminModal(false);
+      setEditingProjectAdmin(null);
+      if (detailedCompany && detailedCompany._id === targetCompanyId) {
+        await fetchCompanyProjectAdmins(targetCompanyId);
+      }
+      await fetchInitialData();
+      fetchUsersList();
+      fetchPlatformInvites();
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendProjectAdminActivation = async (pa: ProjectAdminSummary) => {
+    if (!detailedCompany) return;
+    setResendingActivationUserId(pa.user._id);
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const res = await apiFetch(`/companies/${detailedCompany._id}/project-admins/${pa.user._id}/resend-activation`, {
+        method: 'POST'
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to regenerate activation link');
+
+      setPaActivationResult({
+        userId: pa.user._id,
+        name: pa.user.name,
+        email: pa.user.email,
+        emailSent: Boolean(data.activation?.emailSent),
+        message: data.message,
+        activationLink: data.activation?.activationLink || null,
+        expiresAt: data.activation?.expiresAt || null
+      });
+
+      setSuccessMsg(data.message);
+      await fetchCompanyProjectAdmins(detailedCompany._id);
+      fetchPlatformInvites();
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setResendingActivationUserId(null);
+    }
+  };
+
+  const handleRevokeAllProjectAdminAccess = async (pa: ProjectAdminSummary) => {
+    if (!detailedCompany) return;
+    if (!window.confirm(`Revoke ALL Project Admin access for "${pa.user.name}" in ${detailedCompany.name}? Their user account and non-admin roles will be preserved.`)) {
+      return;
+    }
+    try {
+      const res = await apiFetch(`/companies/${detailedCompany._id}/project-admins/${pa.user._id}`, {
+        method: 'DELETE'
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to revoke Project Admin access');
+      setSuccessMsg(data.message || `Project Admin access revoked for "${pa.user.name}".`);
+      await fetchCompanyProjectAdmins(detailedCompany._id);
+      fetchUsersList();
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    }
+  };
+
+  const handleQuickRemoveSingleProject = async (pa: ProjectAdminSummary, projectId: string, projectName: string) => {
+    if (!detailedCompany) return;
+    if (!window.confirm(`Remove Project Admin access to "${projectName}" for "${pa.user.name}"?`)) {
+      return;
+    }
+    try {
+      const remainingIds = (pa.assignedProjectIds || []).filter(id => id !== projectId);
+      const res = await apiFetch(`/companies/${detailedCompany._id}/project-admins/${pa.user._id}/projects`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          projectIds: remainingIds,
+          canCreateProjects: pa.canCreateProjects
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to update project access');
+      setSuccessMsg(`Removed "${projectName}" access for "${pa.user.name}".`);
+      await fetchCompanyProjectAdmins(detailedCompany._id);
+      fetchUsersList();
+    } catch (err: any) {
+      setErrorMsg(err.message);
     }
   };
 
@@ -733,7 +1272,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to resend invite');
-      
+
       const delStatus = data.deliveryStatus || data.invite?.deliveryStatus;
       const errMsg = data.errorMessage || data.invite?.errorMessage;
 
@@ -744,14 +1283,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         email: data.invite?.email || ''
       });
 
-      if (deliveryMethod === 'email') {
-        if (delStatus === 'email_sent') {
-          setSuccessMsg(`Invitation resent and dispatched via email!`);
-        } else {
-          setErrorMsg(`Invitation renewed, but email delivery failed: ${errMsg || 'SMTP error'}. Manual link is available below.`);
-        }
+      if (deliveryMethod === 'email' && delStatus === 'email_sent') {
+        setSuccessMsg(`Invitation resent and dispatched via email!`);
       } else {
-        setSuccessMsg(`Invitation link regenerated! Expiry extended for 72 hours.`);
+        setSuccessMsg(`New 72-hour single-use activation link generated! Copy and share it below.`);
       }
 
       if (data.invite?.inviteLink) {
@@ -770,29 +1305,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     setTimeout(() => setCopiedInviteId(null), 2500);
   };
 
-  const handleOpenProjectWorkspace = (project: Project, parentCompany?: Company) => {
-    const targetCompanyId = typeof project.companyId === 'string'
-      ? project.companyId
-      : (project.companyId as any)?._id || parentCompany?._id || selectedCompany?._id;
-    const targetCompany = companies.find(c => c._id === targetCompanyId) || parentCompany || selectedCompany;
-    
-    if (!targetCompany) {
-      setErrorMsg('Cannot resolve company context for this project.');
-      return;
-    }
-
-    saveTenantContext({
-      companyId: targetCompany._id,
-      companyName: targetCompany.name,
-      projectId: project._id,
-      projectName: project.name,
-      projectCode: project.code,
-      department: project.department
-    });
-
-    window.open(`/admin/dashboard?companyId=${targetCompany._id}&projectId=${project._id}`, '_blank');
-  };
-
   // ─── FILTERING & PAGINATION CALCULATIONS ────────────────────────────────────
   const PAGE_SIZE = 10;
 
@@ -800,7 +1312,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const filteredCompanies = companies.filter(c => {
     const matchesSearch = c.name.toLowerCase().includes(companySearchQuery.toLowerCase()) ||
       c.code.toLowerCase().includes(companySearchQuery.toLowerCase());
-    const matchesStatus = companyStatusFilter === 'all' || 
+    const matchesStatus = companyStatusFilter === 'all' ||
       (companyStatusFilter === 'active' && c.isActive) ||
       (companyStatusFilter === 'inactive' && !c.isActive);
     return matchesSearch && matchesStatus;
@@ -811,17 +1323,17 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   // Users Filter & Pagination
   const filteredUsers = usersList.filter(u => {
     const q = userSearchQuery.toLowerCase().trim();
-    const matchesQuery = !q || 
-      (u.name && u.name.toLowerCase().includes(q)) || 
+    const matchesQuery = !q ||
+      (u.name && u.name.toLowerCase().includes(q)) ||
       (u.email && u.email.toLowerCase().includes(q)) ||
       (u.employeeId && u.employeeId.toLowerCase().includes(q));
-    
+
     const matchesRole = userRoleFilter === 'all' || u.role.toLowerCase() === userRoleFilter.toLowerCase();
-    const matchesStatus = userStatusFilter === 'all' || 
+    const matchesStatus = userStatusFilter === 'all' ||
       (userStatusFilter === 'active' && u.isActive) ||
       (userStatusFilter === 'inactive' && !u.isActive);
 
-    const matchesCompany = userCompanyFilter === 'all' || 
+    const matchesCompany = userCompanyFilter === 'all' ||
       u.companyMemberships?.some(cm => cm.companyId === userCompanyFilter) ||
       u.projectMemberships?.some(pm => pm.companyId === userCompanyFilter);
 
@@ -851,14 +1363,14 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   // Invitations Filtered & Paginated
   const filteredInvites = platformInvites.filter(inv => {
     const q = inviteSearchQuery.toLowerCase().trim();
-    const matchesQuery = !q || 
+    const matchesQuery = !q ||
       (inv.name && inv.name.toLowerCase().includes(q)) ||
       (inv.email && inv.email.toLowerCase().includes(q));
-    
+
     const isExpired = inv.expiresAt && new Date() > new Date(inv.expiresAt);
     const isAccepted = inv.registrationStatus === 'registered';
     const isRevoked = inv.status === 'revoked' || inv.registrationStatus === 'revoked';
-    
+
     let matchesStatus = true;
     if (inviteStatusFilter === 'pending') {
       matchesStatus = !isAccepted && !isRevoked && !isExpired && inv.deliveryStatus !== 'delivery_failed';
@@ -907,10 +1419,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
   return (
     <div className="h-screen w-screen bg-[#F8FAFC] flex font-sans text-slate-900 overflow-hidden">
-      
+
       {/* 1. SIDEBAR */}
       <aside className="w-64 h-full bg-[#0A192F] text-slate-300 flex flex-col shrink-0 border-r border-[#1E293B] select-none z-20">
-        
+
         {/* Brand Header */}
         <div className="p-5 flex items-center gap-3 border-b border-[#1E293B]/80 shrink-0">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#1E40AF] to-[#3B82F6] flex items-center justify-center font-black text-white shadow-lg tracking-wider text-sm shrink-0">
@@ -935,17 +1447,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               <button
                 key={item.id}
                 onClick={() => {
-                  if (item.id === 'projects') {
-                    navigate('/admin/projects');
-                  } else {
-                    setActiveTab(item.id as any);
-                  }
+                  setActiveTab(item.id as any);
                 }}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all ${
-                  isActive
-                    ? 'bg-[#1E293B] text-white shadow-xs font-bold border-l-2 border-blue-500'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-[#112240]'
-                }`}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all ${isActive
+                  ? 'bg-[#1E293B] text-white shadow-xs font-bold border-l-2 border-blue-500'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-[#112240]'
+                  }`}
               >
                 <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-blue-400' : 'text-slate-400'}`} />
                 <span className="truncate">{item.label}</span>
@@ -979,19 +1486,19 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
       {/* 2. MAIN VIEW CONTAINER */}
       <div className="flex-1 h-full flex flex-col min-w-0 overflow-y-auto">
-        
+
         {/* Top Header */}
         <header className="h-16 bg-white border-b border-slate-200/90 px-8 flex items-center justify-between sticky top-0 z-10 shadow-xs shrink-0">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
-            <span 
-              onClick={() => setActiveTab('overview')} 
+            <span
+              onClick={() => setActiveTab('overview')}
               className="hover:text-blue-600 cursor-pointer transition-colors"
             >
               BPER
             </span>
             <span className="text-slate-300">/</span>
-            <span 
-              onClick={() => setActiveTab('overview')} 
+            <span
+              onClick={() => setActiveTab('overview')}
               className="hover:text-blue-600 cursor-pointer transition-colors"
             >
               Super Admin
@@ -1000,9 +1507,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               <>
                 <span className="text-slate-300">/</span>
                 <span className="text-slate-900 font-bold">
-                  {activeTab === 'access-invitations' ? 'Access & Invitations' : 
-                   activeTab === 'company-details' ? `${detailedCompany?.name || 'Company'} Management` :
-                   activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
+                  {activeTab === 'access-invitations' ? 'Access & Invitations' :
+                    activeTab === 'company-details' ? `${detailedCompany?.name || 'Company'} Management` :
+                      activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
                 </span>
               </>
             )}
@@ -1048,6 +1555,77 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
             <button onClick={() => setSuccessMsg('')} className="text-emerald-500 hover:text-emerald-800 font-bold ml-4">✕</button>
           </div>
         )}
+        {paTempPasswordResult && (
+          <div className="bg-indigo-50 border-b border-indigo-200 px-8 py-4 text-xs text-indigo-950 animate-fadeIn shrink-0 space-y-2">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-2.5">
+                <KeyRound className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-indigo-950">
+                    One-Time Temporary Password Generated for {paTempPasswordResult.name} ({paTempPasswordResult.email})
+                  </p>
+                  <p className="text-[11px] text-indigo-800 mt-0.5">
+                    Share this password securely now. It is never emailed or stored in plain text and will NOT be displayed again once dismissed. The user must change it on first login.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaTempPasswordResult(null)}
+                className="text-indigo-500 hover:text-indigo-900 font-bold"
+                title="Dismiss temporary password notice"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pl-6">
+              <code className="px-3 py-1.5 rounded-lg bg-white border border-indigo-300 font-mono text-sm font-black tracking-wider text-slate-900 select-all">
+                {paTempPasswordResult.temporaryPassword}
+              </code>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => copyToClipboard(paTempPasswordResult.temporaryPassword, `temp-pw-${paTempPasswordResult.userId}`)}
+                className="h-8 text-xs px-3 gap-1.5 bg-white border-indigo-300 text-indigo-900 hover:bg-indigo-100 font-semibold"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                {copiedInviteId === `temp-pw-${paTempPasswordResult.userId}` ? 'Password Copied!' : 'Copy Password'}
+              </Button>
+            </div>
+          </div>
+        )}
+        {paActivationResult && activeTab !== 'company-details' && (
+          <div className={`border-b px-8 py-3.5 text-xs animate-fadeIn shrink-0 space-y-2 ${paActivationResult.emailSent
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+            : 'bg-blue-50 border-blue-200 text-slate-900'
+            }`}>
+            <div className="flex items-start justify-between gap-4">
+              <span className="font-bold">{paActivationResult.message}</span>
+              <button type="button" onClick={() => setPaActivationResult(null)} className="font-bold opacity-70 hover:opacity-100">✕</button>
+            </div>
+            {paActivationResult.activationLink && (
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={paActivationResult.activationLink}
+                  className="flex-1 h-8 px-2.5 text-[11px] font-mono bg-white border border-blue-300 rounded-lg text-slate-700"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => copyToClipboard(paActivationResult.activationLink!, `global-pa-${paActivationResult.userId}`)}
+                  className="h-8 text-[11px] px-2.5 gap-1 bg-white border-blue-300 text-blue-900 hover:bg-blue-100 font-semibold"
+                >
+                  <Copy className="w-3 h-3" />
+                  {copiedInviteId === `global-pa-${paActivationResult.userId}` ? 'Copied!' : 'Copy Activation Link'}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Subpage Back Header */}
         {activeTab !== 'overview' && (
@@ -1070,9 +1648,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               </Button>
               <div className="h-4 w-px bg-slate-200" />
               <span className="text-xs font-bold text-slate-800">
-                {activeTab === 'companies' ? 'Companies Directory' : 
-                 activeTab === 'company-details' ? `Managing ${detailedCompany?.name}` :
-                 activeTab === 'access-invitations' ? 'Access & Invitations' : activeTab}
+                {activeTab === 'companies' ? 'Companies Directory' :
+                  activeTab === 'company-details' ? `Managing ${detailedCompany?.name}` :
+                    activeTab === 'access-invitations' ? 'Access & Invitations' : activeTab}
               </span>
             </div>
             <span className="text-[11px] font-medium text-slate-400">
@@ -1088,15 +1666,15 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
           {activeTab === 'overview' && (
             <>
               {/* Heading & Main Actions */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-2">
                 <div>
                   <h1 className="text-2xl font-black text-slate-900 tracking-tight">Platform overview</h1>
                   <p className="text-xs font-medium text-slate-500 mt-1">
-                    Manage your companies, projects, company admins and access.
+                    Manage companies, projects, Company Admins, Project Admins, and platform governance.
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 shrink-0">
                   <Button
                     size="sm"
                     variant="outline"
@@ -1113,6 +1691,16 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     Invite Company Admin
                   </Button>
                   <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openAssignProjectAdminModal(companies[0]?._id, 'new', false)}
+                    disabled={companies.length === 0}
+                    className="border-indigo-200 bg-indigo-50/40 text-indigo-800 hover:bg-indigo-100/70 text-xs h-9 px-3.5 gap-2 font-semibold rounded-lg shadow-xs disabled:opacity-50"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                    Create Project Admin
+                  </Button>
+                  <Button
                     variant="outline"
                     size="sm"
                     onClick={() => {
@@ -1120,6 +1708,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       setReturnToModalAfterAction(false);
                       setModalTargetCompanyId('');
                       setNewProject({ name: '', code: '', department: 'Finance & Accounting', description: '' });
+                      setCreateProjAssignPa(false);
                       setShowCreateProjectModal(true);
                     }}
                     className="border-slate-300 text-slate-700 hover:bg-slate-100 text-xs h-9 px-3.5 gap-2 font-semibold rounded-lg shadow-xs"
@@ -1129,7 +1718,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </Button>
                   <Button
                     size="sm"
-                    onClick={() => setShowCreateCompanyModal(true)}
+                    onClick={() => {
+                      setReturnToModalAfterCompany(null);
+                      setShowCreateCompanyModal(true);
+                    }}
                     className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-2 font-bold rounded-lg shadow-sm transition-all"
                   >
                     <Plus className="w-4 h-4" />
@@ -1140,7 +1732,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
               {/* 3 KPI Cards */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                <div 
+                <div
                   onClick={() => setActiveTab('companies')}
                   className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-xs hover:border-blue-400 hover:shadow-md transition-all cursor-pointer group"
                 >
@@ -1157,8 +1749,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </p>
                 </div>
 
-                <div 
-                  onClick={() => navigate('/admin/projects')}
+                <div
+                  onClick={() => setActiveTab('projects')}
                   className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-xs hover:border-indigo-400 hover:shadow-md transition-all cursor-pointer group"
                 >
                   <div className="flex items-center justify-between">
@@ -1174,7 +1766,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </p>
                 </div>
 
-                <div 
+                <div
                   onClick={() => {
                     setActiveTab('access-invitations');
                     setAccessSubTab('admins');
@@ -1231,11 +1823,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                 <span className="font-mono text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                                   {c.code}
                                 </span>
-                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                  c.isActive 
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
-                                    : 'bg-red-50 text-red-700 border-red-200'
-                                }`}>
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${c.isActive
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-red-50 text-red-700 border-red-200'
+                                  }`}>
                                   {c.isActive ? 'Active' : 'Inactive'}
                                 </span>
                               </div>
@@ -1388,9 +1979,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                 <span className="font-mono text-[10px] bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
                                   {c.code}
                                 </span>
-                                <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
-                                  c.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
-                                }`}>
+                                <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${c.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
+                                  }`}>
                                   {c.isActive ? 'Active' : 'Inactive'}
                                 </span>
                               </div>
@@ -1457,6 +2047,276 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
             </div>
           )}
 
+          {/* TAB 2B: PROJECTS GOVERNANCE DIRECTORY (Super Admin In-App Only — No Employee Operational Workspace) */}
+          {activeTab === 'projects' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Projects Governance</h1>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Create projects across corporate tenants and manage Project Admin access boundaries.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openAssignProjectAdminModal(companies[0]?._id, 'new')}
+                    disabled={companies.length === 0}
+                    className="text-xs h-9 px-3.5 gap-1.5 font-semibold border-indigo-200 text-indigo-800 hover:bg-indigo-50"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                    Create Project Admin
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setIsGlobalModalAction(true);
+                      setReturnToModalAfterAction(false);
+                      setModalTargetCompanyId('');
+                      setNewProject({ name: '', code: '', department: 'Finance & Accounting', description: '' });
+                      setCreateProjAssignPa(false);
+                      setShowCreateProjectModal(true);
+                    }}
+                    className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-1.5 font-bold rounded-lg shadow-sm"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Create Project
+                  </Button>
+                </div>
+              </div>
+
+              {allCompanyProjects.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-xs text-slate-400">
+                  No companies or projects found. Create a company first to configure projects.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {allCompanyProjects.map(({ company, projects }) => (
+                    <div key={company._id} className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                      <div className="p-4 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <Building2 className="w-4 h-4 text-[#165BAA]" />
+                          <span className="font-bold text-slate-900 text-sm">{company.name}</span>
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500">
+                            {company.code}
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            ({projects.length} project{projects.length === 1 ? '' : 's'})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openCompanyDetailsPage(company, 'project-admins')}
+                            className="text-xs h-8 px-3 gap-1 font-semibold border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            Manage Project Admins
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              selectCompany(company);
+                              setIsGlobalModalAction(false);
+                              setReturnToModalAfterAction(false);
+                              setModalTargetCompanyId(company._id);
+                              setNewProject({ name: '', code: '', department: 'Finance & Accounting', description: '' });
+                              setCreateProjAssignPa(false);
+                              setCreateProjPaUserId('');
+                              setCreateProjPaName('');
+                              setCreateProjPaEmail('');
+                              setCreateProjPaSetupMethod('invite');
+                              setShowCreateProjectModal(true);
+                            }}
+                            className="text-xs h-8 px-3 gap-1 font-semibold"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Add Project
+                          </Button>
+                        </div>
+                      </div>
+                      {projects.length === 0 ? (
+                        <div className="p-6 text-xs text-slate-400">
+                          No projects configured yet under {company.name}.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {projects.map(p => (
+                            <div key={p._id} className="p-4 flex items-center justify-between gap-4 text-xs hover:bg-slate-50/70">
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-slate-900">{p.name}</span>
+                                  <span className="font-mono text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                                    {p.code}
+                                  </span>
+                                </div>
+                                {p.department && <p className="text-[11px] text-slate-500 mt-0.5">Department: {p.department}</p>}
+                              </div>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleOpenProjectWorkspace(p, company)}
+                                className="text-xs h-7 px-3 gap-1.5 font-semibold text-blue-700 border-blue-200 hover:bg-blue-50"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                Launch Workspace
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2B: SUPER ADMIN READ-ONLY PROJECT WORKSPACE INSPECTION */}
+          {activeTab === 'project-inspection' && (
+            <div className="space-y-6">
+              {loadingInspection ? (
+                <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-xs text-slate-500">
+                  Loading read-only project workspace summary...
+                </div>
+              ) : !inspectedProjectData ? (
+                <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-xs text-slate-400">
+                  Project workspace data unavailable.
+                </div>
+              ) : (
+                <>
+                  {/* Read-Only Banner & Project Header */}
+                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                          <Eye className="w-3.5 h-3.5" />
+                          Super Admin – Read Only
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          Company: <strong className="text-slate-800">{inspectedProjectData.company?.name} ({inspectedProjectData.company?.code})</strong>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <h1 className="text-xl font-black text-slate-900">{inspectedProjectData.project?.name}</h1>
+                        <span className="font-mono text-xs font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
+                          {inspectedProjectData.project?.code}
+                        </span>
+                        <span className="text-[10px] px-2.5 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
+                          {inspectedProjectData.project?.status || 'active'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        Department: <strong className="text-slate-700">{inspectedProjectData.project?.department}</strong>
+                        {inspectedProjectData.project?.description ? ` — ${inspectedProjectData.project.description}` : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Aggregate KPIs */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+                      <span className="text-[11px] font-bold text-slate-500 uppercase">Total Project FTE</span>
+                      <p className="text-2xl font-black text-[#165BAA] mt-2">{inspectedProjectData.summary?.totalFte ?? 0}</p>
+                      <p className="text-[11px] text-slate-500 mt-1">Baseline: {inspectedProjectData.summary?.baselineHours ?? 160}h/mo</p>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+                      <span className="text-[11px] font-bold text-slate-500 uppercase">Total Monthly Hours</span>
+                      <p className="text-2xl font-black text-slate-900 mt-2">{inspectedProjectData.summary?.totalHours ?? 0}</p>
+                      <p className="text-[11px] text-slate-500 mt-1">{inspectedProjectData.summary?.totalActivities ?? 0} logged activities</p>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+                      <span className="text-[11px] font-bold text-slate-500 uppercase">Total Submissions</span>
+                      <p className="text-2xl font-black text-slate-900 mt-2">{inspectedProjectData.summary?.totalSubmissions ?? 0}</p>
+                      <p className="text-[11px] text-emerald-700 mt-1">{inspectedProjectData.summary?.approvedCount ?? 0} approved</p>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+                      <span className="text-[11px] font-bold text-slate-500 uppercase">Review Queue</span>
+                      <p className="text-2xl font-black text-amber-600 mt-2">{inspectedProjectData.summary?.underReviewCount ?? 0}</p>
+                      <p className="text-[11px] text-slate-500 mt-1">{inspectedProjectData.summary?.changesRequestedCount ?? 0} changes requested</p>
+                    </div>
+                  </div>
+
+                  {/* Governance Info (Read-Only) */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+                      <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Assigned Project Admins</h3>
+                      {(inspectedProjectData.governance?.projectAdmins || []).length === 0 ? (
+                        <p className="text-xs text-slate-400">No Project Admins assigned to this project.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {inspectedProjectData.governance.projectAdmins.map((pa: any) => (
+                            <div key={pa._id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
+                              <span className="font-bold text-slate-800">{pa.name}</span>
+                              <span className="text-slate-500 font-mono text-[11px]">{pa.email}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+                      <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Company Administrators</h3>
+                      {(inspectedProjectData.governance?.companyAdmins || []).length === 0 ? (
+                        <p className="text-xs text-slate-400">No Company Admins assigned.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {inspectedProjectData.governance.companyAdmins.map((ca: any) => (
+                            <div key={ca._id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
+                              <span className="font-bold text-slate-800">{ca.name}</span>
+                              <span className="text-slate-500 font-mono text-[11px]">{ca.email}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Aggregate Analytics Tables (No Employee PII) */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+                      <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Aggregate FTE by Tower</h3>
+                      {(inspectedProjectData.charts?.byTower || []).length === 0 ? (
+                        <p className="text-xs text-slate-400">No aggregate tower metrics recorded yet.</p>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {inspectedProjectData.charts.byTower.map((t: any) => (
+                            <div key={t.name} className="py-2.5 flex items-center justify-between text-xs">
+                              <span className="font-semibold text-slate-800">{t.name}</span>
+                              <span className="font-mono text-slate-600">{t.fte} FTE ({t.monthlyHours}h)</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+                      <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Top Process Activities (Aggregate)</h3>
+                      {(inspectedProjectData.charts?.topActivities || []).length === 0 ? (
+                        <p className="text-xs text-slate-400">No aggregate activity metrics recorded yet.</p>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {inspectedProjectData.charts.topActivities.map((a: any, idx: number) => (
+                            <div key={`${a.name}-${idx}`} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                              <div className="min-w-0">
+                                <p className="font-semibold text-slate-800 truncate">{a.name}</p>
+                                <p className="text-[11px] text-slate-400 truncate">{a.tower} • {a.department}</p>
+                              </div>
+                              <span className="font-mono text-slate-600 shrink-0">{a.fte} FTE</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {/* TAB 3: DEDICATED COMPANY DETAILS PAGE */}
           {activeTab === 'company-details' && detailedCompany && (
             <div className="space-y-6">
@@ -1472,9 +2332,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       <span className="font-mono text-xs font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
                         {detailedCompany.code}
                       </span>
-                      <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${
-                        detailedCompany.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
-                      }`}>
+                      <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${detailedCompany.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
+                        }`}>
                         {detailedCompany.isActive ? 'Active Enterprise Tenant' : 'Inactive'}
                       </span>
                     </div>
@@ -1518,23 +2377,26 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               </div>
 
               {/* Sub-navigation for Company Details */}
-              <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+              <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto">
                 {[
                   { id: 'overview', label: 'Overview' },
                   { id: 'projects', label: `Projects (${companyProjects.length})` },
                   { id: 'admins', label: `Administrators (${companyAdmins.length})` },
-                  { id: 'users', label: 'Users & Roles' },
+                  {
+                    id: 'project-admins',
+                    label: `Project Admins (${companyProjectAdmins.filter(pa => pa.isActive && pa.assignedProjects.length > 0).length})`
+                  },
+                  { id: 'users', label: 'Governance Accounts' },
                   { id: 'invitations', label: 'Invitations' },
                   { id: 'settings', label: 'Company Settings' }
                 ].map(tab => (
                   <button
                     key={tab.id}
                     onClick={() => setCompanyDetailsTab(tab.id as any)}
-                    className={`px-3 py-2 text-xs font-bold rounded-lg transition-all ${
-                      companyDetailsTab === tab.id
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                    }`}
+                    className={`px-3 py-2 text-xs font-bold rounded-lg transition-all whitespace-nowrap ${companyDetailsTab === tab.id
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                      }`}
                   >
                     {tab.label}
                   </button>
@@ -1575,6 +2437,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         setIsGlobalModalAction(false);
                         setReturnToModalAfterAction(false);
                         setModalTargetCompanyId(detailedCompany._id);
+                        setNewProject({ name: '', code: '', department: 'Finance & Accounting', description: '' });
+                        setCreateProjAssignPa(false);
+                        setCreateProjPaUserId('');
+                        setCreateProjPaName('');
+                        setCreateProjPaEmail('');
+                        setCreateProjPaSetupMethod('invite');
                         setShowCreateProjectModal(true);
                       }}
                       className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-8 px-3 gap-1 font-semibold"
@@ -1608,11 +2476,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                           </div>
                           <Button
                             size="sm"
+                            variant="outline"
                             onClick={() => handleOpenProjectWorkspace(p, detailedCompany)}
-                            className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-8 px-3 gap-1.5 font-bold"
+                            className="text-xs h-8 px-3 gap-1.5 font-semibold text-blue-700 border-blue-200 hover:bg-blue-50"
                           >
+                            <ExternalLink className="w-3.5 h-3.5" />
                             Launch Workspace
-                            <ArrowUpRight className="w-3.5 h-3.5" />
                           </Button>
                         </div>
                       ))}
@@ -1662,9 +2531,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                           </div>
 
                           <div className="flex items-center gap-3">
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                              a.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
-                            }`}>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${a.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
+                              }`}>
                               {a.isActive ? 'Active Admin' : 'Deactivated'}
                             </span>
                             <Button
@@ -1685,6 +2553,217 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                               className="text-xs h-7 px-2.5 font-semibold text-blue-600 border-blue-200 hover:bg-blue-50"
                             >
                               Replace
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* SECTION: Project Admins (Project-Level Access Control) */}
+              {companyDetailsTab === 'project-admins' && (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs divide-y divide-slate-100 overflow-hidden">
+                  <div className="p-4 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4 text-[#165BAA]" />
+                        Project Admins for {detailedCompany.name} ({companyProjectAdmins.filter(pa => pa.isActive && pa.assignedProjects.length > 0).length})
+                      </h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Super Admin only. Assign existing users or new accounts to one or multiple specific projects without altering global roles or other projects.
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      onClick={() => openAssignProjectAdminModal(detailedCompany._id, 'existing', true)}
+                      className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-8 px-3 gap-1 font-semibold"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      Assign Project Admin
+                    </Button>
+                  </div>
+
+                  {loadingProjectAdmins ? (
+                    <div className="p-10 text-center text-xs text-slate-400">
+                      Loading project admin assignments...
+                    </div>
+                  ) : companyProjectAdmins.length === 0 ? (
+                    <div className="p-12 text-center space-y-2">
+                      <p className="text-xs text-slate-500 font-medium">
+                        No Project Admins assigned yet for {detailedCompany.name}.
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Use "Assign Project Admin" above to grant an existing user or new account Project Admin access to selected projects.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {paActivationResult && (
+                        <div className={`p-4 text-xs flex flex-col gap-2 ${paActivationResult.emailSent
+                          ? 'bg-emerald-50/80 text-emerald-900 border-b border-emerald-200'
+                          : 'bg-blue-50/80 text-slate-900 border-b border-blue-200'
+                          }`}>
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-2">
+                              <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${paActivationResult.emailSent ? 'text-emerald-600' : 'text-blue-600'}`} />
+                              <div>
+                                <p className="font-bold">{paActivationResult.message}</p>
+                                {paActivationResult.expiresAt && (
+                                  <p className="text-[11px] opacity-80 mt-0.5">
+                                    Single-use activation link expires on {new Date(paActivationResult.expiresAt).toLocaleString()}.
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setPaActivationResult(null)}
+                              className="text-slate-400 hover:text-slate-700 p-0.5"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          {paActivationResult.activationLink && (
+                            <div className="flex items-center gap-2 pl-6">
+                              <input
+                                type="text"
+                                readOnly
+                                value={paActivationResult.activationLink}
+                                className="flex-1 h-8 px-2.5 text-[11px] font-mono bg-white border border-blue-300 rounded-lg text-slate-700"
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => copyToClipboard(paActivationResult.activationLink!, `pa-${paActivationResult.userId}`)}
+                                className="h-8 text-[11px] px-2.5 gap-1 bg-white border-blue-300 text-blue-900 hover:bg-blue-100 font-semibold"
+                              >
+                                <Copy className="w-3 h-3" />
+                                {copiedInviteId === `pa-${paActivationResult.userId}` ? 'Copied!' : 'Copy Link'}
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {companyProjectAdmins.map(pa => (
+                        <div key={pa.user._id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs hover:bg-slate-50/70">
+                          <div className="space-y-2 flex-1">
+                            <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 shrink-0">
+                              <div className="w-9 h-9 rounded-full bg-indigo-100 text-indigo-800 font-bold flex items-center justify-center text-xs shrink-0">
+                                {pa.user.name?.charAt(0)?.toUpperCase() || 'P'}
+                              </div>
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-slate-900 text-sm leading-tight">
+                                    {pa.user.name}
+                                  </span>
+                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 uppercase">
+                                    Global Role: {pa.user.role}
+                                  </span>
+                                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${pa.isActive && pa.assignedProjects.length > 0
+                                    ? pa.accountStatus === 'pending_activation'
+                                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                      : pa.accountStatus === 'password_change_required'
+                                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-red-50 text-red-700 border-red-200'
+                                    }`}>
+                                    {pa.isActive && pa.assignedProjects.length > 0
+                                      ? pa.accountStatus === 'pending_activation'
+                                        ? 'Pending Activation'
+                                        : pa.accountStatus === 'password_change_required'
+                                          ? 'Password Change Required'
+                                          : 'Active Project Admin'
+                                      : 'Revoked'}
+                                  </span>
+                                  {pa.canCreateProjects && (
+                                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                                      Can Create Projects
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-500 mt-0.5">{pa.user.email}</p>
+                                {pa.accountStatus === 'password_change_required' && (
+                                  <p className="text-[11px] mt-1 font-medium text-indigo-700">
+                                    Temporary password issued — user will be required to set a permanent password on first login.
+                                  </p>
+                                )}
+                                {pa.accountStatus === 'pending_activation' && pa.pendingActivation && (
+                                  <p className={`text-[11px] mt-1 font-medium ${pa.pendingActivation.deliveryStatus === 'email_sent'
+                                    ? 'text-emerald-700'
+                                    : 'text-blue-700'
+                                    }`}>
+                                    {pa.pendingActivation.deliveryStatus === 'email_sent'
+                                      ? `Activation email dispatched${pa.pendingActivation.sentAt ? ` on ${new Date(pa.pendingActivation.sentAt).toLocaleString()}` : ''} — awaiting password setup.`
+                                      : `72-hour single-use activation link pending setup${pa.pendingActivation.expiresAt ? ` (expires ${new Date(pa.pendingActivation.expiresAt).toLocaleDateString()})` : ''} — generate a fresh link to copy & share anytime.`}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="pl-11">
+                              <p className="text-[11px] font-semibold text-slate-500 mb-1.5">
+                                Assigned Projects ({pa.assignedProjects.length} of {companyProjects.length}):
+                              </p>
+                              {pa.assignedProjects.length === 0 ? (
+                                <span className="text-[11px] text-slate-400 italic">No active projects assigned</span>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {pa.assignedProjects.map(proj => (
+                                    <span
+                                      key={proj._id}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-semibold"
+                                    >
+                                      <FolderKanban className="w-3 h-3 text-blue-600" />
+                                      <span>{proj.name}</span>
+                                      <span className="text-[10px] font-mono text-blue-500">({proj.code})</span>
+                                      <button
+                                        type="button"
+                                        title={`Remove access to ${proj.name}`}
+                                        onClick={() => handleQuickRemoveSingleProject(pa, proj._id, proj.name)}
+                                        className="ml-0.5 text-blue-500 hover:text-red-600 rounded p-0.5 transition-colors"
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 pl-11 sm:pl-0">
+                            {pa.accountStatus === 'pending_activation' && pa.isActive && pa.assignedProjects.length > 0 && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={resendingActivationUserId === pa.user._id}
+                                onClick={() => handleResendProjectAdminActivation(pa)}
+                                className="text-xs h-8 px-3 font-semibold text-blue-700 border-blue-200 bg-blue-50/50 hover:bg-blue-100 gap-1"
+                              >
+                                <RefreshCw className={`w-3.5 h-3.5 ${resendingActivationUserId === pa.user._id ? 'animate-spin' : ''}`} />
+                                {resendingActivationUserId === pa.user._id ? 'Generating...' : 'Regenerate Activation Link'}
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openEditProjectAdminModal(pa)}
+                              className="text-xs h-8 px-3 font-semibold text-blue-700 border-blue-200 hover:bg-blue-50 gap-1"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              Edit Projects
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleRevokeAllProjectAdminAccess(pa)}
+                              className="text-xs h-8 px-3 font-semibold text-red-600 border-red-200 hover:bg-red-50 gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Revoke All
                             </Button>
                           </div>
                         </div>
@@ -1791,37 +2870,34 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
                 <div>
                   <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Access & Invitations</h1>
-                  <p className="text-xs text-slate-500 mt-0.5">Manage user directory, company administrators, and role-based access governance</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Manage governance accounts, company administrators, project administrators, and activation links</p>
                 </div>
 
                 <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
                   <button
                     onClick={() => setAccessSubTab('users')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                      accessSubTab === 'users'
-                        ? 'bg-white text-blue-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${accessSubTab === 'users'
+                      ? 'bg-white text-blue-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
                   >
-                    Users & Roles ({usersList.length})
+                    Governance Accounts ({usersList.length})
                   </button>
                   <button
                     onClick={() => setAccessSubTab('admins')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                      accessSubTab === 'admins'
-                        ? 'bg-white text-blue-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${accessSubTab === 'admins'
+                      ? 'bg-white text-blue-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
                   >
                     Company Admins ({stats?.totalAdmins ?? 0})
                   </button>
                   <button
                     onClick={() => setAccessSubTab('invitations')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                      accessSubTab === 'invitations'
-                        ? 'bg-white text-blue-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${accessSubTab === 'invitations'
+                      ? 'bg-white text-blue-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                      }`}
                   >
                     Invitations ({platformInvites.length})
                   </button>
@@ -1846,11 +2922,11 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       <p className="text-xs text-slate-500 mt-1">Scoped tenant administrators</p>
                     </div>
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-                      <span className="text-xs font-bold text-slate-500 uppercase">Managers & Employees</span>
+                      <span className="text-xs font-bold text-slate-500 uppercase">Project Admins</span>
                       <p className="text-2xl font-black text-slate-900 mt-2">
-                        {usersList.filter(u => ['manager', 'employee'].includes(u.role)).length || (stats?.totalWorkforce ?? 0)}
+                        {usersList.filter(u => u.projectMemberships?.some(pm => pm.role === 'project_admin')).length}
                       </p>
-                      <p className="text-xs text-slate-500 mt-1">Workforce project participants</p>
+                      <p className="text-xs text-slate-500 mt-1">Project-scoped administrators</p>
                     </div>
                   </div>
 
@@ -1896,11 +2972,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                           }}
                           className="bper-select-filter min-w-[110px] text-xs rounded-lg border border-slate-300 bg-white text-slate-700 font-medium hover:border-slate-400 focus:border-blue-500"
                         >
-                          <option value="all">All Roles</option>
+                          <option value="all">All Governance Roles</option>
                           <option value="super_admin">Super Admin</option>
-                          <option value="admin">Admin</option>
-                          <option value="manager">Manager</option>
-                          <option value="employee">Employee</option>
+                          <option value="admin">Company / Project Admin</option>
                         </select>
 
                         {/* Status Filter */}
@@ -1939,17 +3013,17 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     </div>
 
                     {/* Table View */}
-                    <div className="bper-table-container border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
-                      <table className="w-full text-left text-xs min-w-[960px] border-collapse">
+                    <div className="bper-table-container border border-slate-200 rounded-xl overflow-x-auto shadow-2xs">
+                      <table className="w-full text-left text-xs border-collapse">
                         <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider text-[11px] border-b border-slate-200">
                           <tr>
-                            <th className="py-3.5 px-4 whitespace-nowrap min-w-[160px]">Full Name</th>
-                            <th className="py-3.5 px-4 whitespace-nowrap min-w-[200px]">Email</th>
-                            <th className="py-3.5 px-4 whitespace-nowrap min-w-[150px]">Company</th>
-                            <th className="py-3.5 px-4 whitespace-nowrap min-w-[180px]">Project</th>
-                            <th className="py-3.5 px-4 whitespace-nowrap min-w-[120px]">Role</th>
-                            <th className="py-3.5 px-4 whitespace-nowrap min-w-[110px]">Account Status</th>
-                            <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[130px] sticky right-0 bg-slate-50 shadow-[-6px_0_10px_rgba(0,0,0,0.02)]">Actions</th>
+                            <th className="py-3.5 px-4 whitespace-nowrap">Full Name</th>
+                            <th className="py-3.5 px-4 whitespace-nowrap">Email</th>
+                            <th className="py-3.5 px-4 whitespace-nowrap">Company</th>
+                            <th className="py-3.5 px-4 whitespace-nowrap">Project</th>
+                            <th className="py-3.5 px-4 whitespace-nowrap">Role</th>
+                            <th className="py-3.5 px-4 whitespace-nowrap">Account Status</th>
+                            <th className="py-3.5 px-4 text-right whitespace-nowrap">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -1980,9 +3054,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                   </span>
                                 </td>
                                 <td className="py-3 px-4 whitespace-nowrap">
-                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                    u.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
-                                  }`}>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${u.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
+                                    }`}>
                                     {u.isActive ? 'Active' : 'Deactivated'}
                                   </span>
                                 </td>
@@ -2001,9 +3074,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                         size="sm"
                                         variant="outline"
                                         onClick={() => handleToggleUserStatus(u)}
-                                        className={`h-7 text-[11px] px-2 font-semibold ${
-                                          u.isActive ? 'text-red-600 border-red-200 hover:bg-red-50' : 'text-emerald-700 border-emerald-200 hover:bg-emerald-50'
-                                        }`}
+                                        className={`h-7 text-[11px] px-2 font-semibold ${u.isActive ? 'text-red-600 border-red-200 hover:bg-red-50' : 'text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+                                          }`}
                                       >
                                         {u.isActive ? 'Deactivate' : 'Reactivate'}
                                       </Button>
@@ -2110,9 +3182,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                   <span className="font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                                     {item.company.name} ({item.company.code})
                                   </span>
-                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                    item.admin.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
-                                  }`}>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${item.admin.isActive ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
+                                    }`}>
                                     {item.admin.isActive ? 'Active Admin' : 'Deactivated'}
                                   </span>
                                 </div>
@@ -2187,8 +3258,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 <div className="space-y-6">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
-                      <h1 className="text-xl font-extrabold text-slate-900">User Onboarding & Invitations</h1>
-                      <p className="text-xs text-slate-500 mt-0.5">Invite Company Admins, Managers and Staff with email or manual activation links</p>
+                      <h1 className="text-xl font-extrabold text-slate-900">Onboarding & Activation Links</h1>
+                      <p className="text-xs text-slate-500 mt-0.5">Generate 72-hour single-use activation links for Company Admins and Project Admins (ready for future email API integration)</p>
                     </div>
                     <Button
                       size="sm"
@@ -2199,7 +3270,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-2 font-bold rounded-lg shadow-sm"
                     >
                       <UserPlus className="w-4 h-4" />
-                      Invite New User
+                      Generate Activation Link
                     </Button>
                   </div>
 
@@ -2331,15 +3402,14 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 uppercase">
                                     {inv.role.replace(/_/g, ' ')}
                                   </span>
-                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                    isAccepted 
-                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
-                                      : isRevoked 
-                                      ? 'bg-red-50 text-red-700 border-red-200' 
-                                      : isExpired 
-                                      ? 'bg-slate-100 text-slate-600 border-slate-200' 
-                                      : 'bg-amber-50 text-amber-700 border-amber-200'
-                                  }`}>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${isAccepted
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : isRevoked
+                                      ? 'bg-red-50 text-red-700 border-red-200'
+                                      : isExpired
+                                        ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                                    }`}>
                                     {isAccepted ? 'Accepted' : isRevoked ? 'Revoked' : isExpired ? 'Expired' : 'Pending Activation'}
                                   </span>
                                 </div>
@@ -2370,8 +3440,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                     onClick={() => handleResendInvite(inv._id, 'manual')}
                                     className="text-xs h-7 px-2.5 gap-1 border-slate-300 font-semibold text-blue-600 hover:bg-blue-50"
                                   >
-                                    <Send className="w-3 h-3" />
-                                    Resend
+                                    <RefreshCw className="w-3 h-3" />
+                                    Regenerate Link
                                   </Button>
                                 )}
                                 {!isAccepted && !isRevoked && (
@@ -2482,7 +3552,18 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 <h3 className="text-base font-extrabold text-slate-900">Create New Company</h3>
                 <p className="text-xs text-slate-500">Add an independent corporate tenant to the platform.</p>
               </div>
-              <button onClick={() => setShowCreateCompanyModal(false)} className="text-slate-400 hover:text-slate-600">
+              <button
+                onClick={() => {
+                  setShowCreateCompanyModal(false);
+                  const targetModal = returnToModalAfterCompany;
+                  setReturnToModalAfterCompany(null);
+                  if (targetModal === 'create-project') setShowCreateProjectModal(true);
+                  else if (targetModal === 'assign-admin') setShowAssignAdminModal(true);
+                  else if (targetModal === 'assign-pa') setShowProjectAdminModal(true);
+                  else if (targetModal === 'invite-modal') setShowInviteModal(true);
+                }}
+                className="text-slate-400 hover:text-slate-600"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -2522,7 +3603,20 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 />
               </div>
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
-                <Button type="button" variant="outline" onClick={() => setShowCreateCompanyModal(false)} className="text-xs h-9">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setShowCreateCompanyModal(false);
+                    const targetModal = returnToModalAfterCompany;
+                    setReturnToModalAfterCompany(null);
+                    if (targetModal === 'create-project') setShowCreateProjectModal(true);
+                    else if (targetModal === 'assign-admin') setShowAssignAdminModal(true);
+                    else if (targetModal === 'assign-pa') setShowProjectAdminModal(true);
+                    else if (targetModal === 'invite-modal') setShowInviteModal(true);
+                  }}
+                  className="text-xs h-9"
+                >
                   Cancel
                 </Button>
                 <Button type="submit" disabled={submitting} className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold">
@@ -2537,21 +3631,21 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       {/* MODAL 2: Create Project */}
       {showCreateProjectModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 animate-fadeIn max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
                   {isGlobalModalAction
                     ? (modalTargetCompanyId ? `Create Project in ${companies.find(c => c._id === modalTargetCompanyId)?.name || 'Selected Company'}` : 'Create Project')
-                    : `Create Project in ${selectedCompany?.name || 'Company'}`}
+                    : `Create Project in ${companies.find(c => c._id === (modalTargetCompanyId || selectedCompany?._id))?.name || selectedCompany?.name || 'Company'}`}
                 </h3>
                 <p className="text-xs text-slate-500">Projects provide dedicated scoping for WDT and FTE analytics.</p>
               </div>
-              <button 
+              <button
                 onClick={() => {
                   setShowCreateProjectModal(false);
                   if (returnToModalAfterAction) setShowProjectsViewModal(true);
-                }} 
+                }}
                 className="text-slate-400 hover:text-slate-600"
               >
                 <X className="w-5 h-5" />
@@ -2568,9 +3662,19 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   <select
                     id="project-target-company-select"
                     value={modalTargetCompanyId}
-                    onChange={e => setModalTargetCompanyId(e.target.value)}
+                    onChange={e => {
+                      const val = e.target.value;
+                      if (val === '__create_new__') {
+                        setReturnToModalAfterCompany('create-project');
+                        setShowCreateProjectModal(false);
+                        setShowCreateCompanyModal(true);
+                        return;
+                      }
+                      setModalTargetCompanyId(val);
+                      setCreateProjPaUserId('');
+                    }}
                     required
-                    className="w-full text-xs h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-800 font-medium focus:ring-2 focus:ring-[#165BAA] focus:outline-none"
+                    className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal rounded-lg border border-slate-300 bg-white text-slate-800 font-medium focus:ring-2 focus:ring-[#165BAA] focus:outline-none"
                   >
                     <option value="" disabled>-- Select a company --</option>
                     {companies.map(c => (
@@ -2578,6 +3682,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         {c.name} ({c.code})
                       </option>
                     ))}
+                    <option value="__create_new__">+ Create New Company</option>
                   </select>
                   {modalTargetCompanyId && (
                     <p className="text-[11px] text-blue-700 font-semibold mt-1">
@@ -2588,7 +3693,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               ) : (
                 <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
                   <span>Target Company:</span>
-                  <span className="font-bold text-slate-900">{selectedCompany?.name}</span>
+                  <span className="font-bold text-slate-900">
+                    {companies.find(c => c._id === (modalTargetCompanyId || selectedCompany?._id))?.name || selectedCompany?.name}
+                  </span>
                 </div>
               )}
 
@@ -2627,21 +3734,140 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   onChange={e => setNewProject({ ...newProject, description: e.target.value })}
                 />
               </div>
+
+              {/* Optional Project Admin assignment strictly scoped to this newly created project */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={createProjAssignPa}
+                    onChange={e => setCreateProjAssignPa(e.target.checked)}
+                    className="rounded border-slate-300 text-[#165BAA] focus:ring-[#165BAA]"
+                  />
+                  <div>
+                    <span className="text-xs font-bold text-slate-800 block">
+                      Assign / Create Project Admin for this project (Optional)
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Grants access strictly to this newly created project only.
+                    </span>
+                  </div>
+                </label>
+
+                {createProjAssignPa && (
+                  <div className="space-y-3 pt-2 border-t border-slate-200/80">
+                    <div className="grid grid-cols-2 gap-2 p-1 bg-slate-200/60 rounded-lg">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateProjPaSource('existing');
+                          setCreateProjPaName('');
+                          setCreateProjPaEmail('');
+                        }}
+                        className={`py-1 px-2 rounded text-[11px] font-bold transition-all ${createProjPaSource === 'existing' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                          }`}
+                      >
+                        Existing User Account
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateProjPaSource('new');
+                          setCreateProjPaUserId('');
+                        }}
+                        className={`py-1 px-2 rounded text-[11px] font-bold transition-all ${createProjPaSource === 'new' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                          }`}
+                      >
+                        Create New Account
+                      </button>
+                    </div>
+
+                    {createProjPaSource === 'existing' ? (
+                      <div className="space-y-2">
+                        <select
+                          value={createProjPaUserId}
+                          onChange={e => setCreateProjPaUserId(e.target.value)}
+                          disabled={isGlobalModalAction && (!modalTargetCompanyId || modalTargetCompanyId === '__create_new__')}
+                          className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA] disabled:bg-slate-100 disabled:text-slate-500"
+                        >
+                          <option value="">
+                            {isGlobalModalAction && (!modalTargetCompanyId || modalTargetCompanyId === '__create_new__')
+                              ? '-- Select a Target Company above first --'
+                              : '-- Select governance user (or enter email below) --'}
+                          </option>
+                          {createProjPaCandidates.map(u => (
+                            <option key={u._id} value={u._id}>
+                              {u.name} ({u.email}) — {u.role}
+                            </option>
+                          ))}
+                        </select>
+                        {!createProjPaUserId && (
+                          <Input
+                            type="email"
+                            placeholder="Or enter existing user's work email"
+                            value={createProjPaEmail}
+                            onChange={e => setCreateProjPaEmail(e.target.value)}
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <Input
+                            placeholder="Full Name *"
+                            value={createProjPaName}
+                            onChange={e => setCreateProjPaName(e.target.value)}
+                          />
+                          <Input
+                            type="email"
+                            placeholder="Work Email *"
+                            value={createProjPaEmail}
+                            onChange={e => setCreateProjPaEmail(e.target.value)}
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className={`p-2 rounded-lg border text-[11px] cursor-pointer flex items-center gap-2 ${createProjPaSetupMethod === 'invite' ? 'border-blue-500 bg-blue-50 text-blue-900 font-bold' : 'border-slate-200 bg-white text-slate-600'
+                            }`}>
+                            <input
+                              type="radio"
+                              name="createProjPaSetupMethod"
+                              checked={createProjPaSetupMethod === 'invite'}
+                              onChange={() => setCreateProjPaSetupMethod('invite')}
+                            />
+                            <span>72h Activation Link</span>
+                          </label>
+                          <label className={`p-2 rounded-lg border text-[11px] cursor-pointer flex items-center gap-2 ${createProjPaSetupMethod === 'temp_password' ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-bold' : 'border-slate-200 bg-white text-slate-600'
+                            }`}>
+                            <input
+                              type="radio"
+                              name="createProjPaSetupMethod"
+                              checked={createProjPaSetupMethod === 'temp_password'}
+                              onChange={() => setCreateProjPaSetupMethod('temp_password')}
+                            />
+                            <span>Generate Temp Password</span>
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
-                <Button 
-                  type="button" 
-                  variant="outline" 
+                <Button
+                  type="button"
+                  variant="outline"
                   onClick={() => {
                     setShowCreateProjectModal(false);
                     if (returnToModalAfterAction) setShowProjectsViewModal(true);
-                  }} 
+                  }}
                   className="text-xs h-9"
                 >
                   Cancel
                 </Button>
-                <Button 
-                  type="submit" 
-                  disabled={submitting || (isGlobalModalAction && !modalTargetCompanyId)} 
+                <Button
+                  type="submit"
+                  disabled={submitting || (isGlobalModalAction && !modalTargetCompanyId)}
                   className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold disabled:opacity-50"
                 >
                   {submitting ? 'Creating...' : 'Create Project'}
@@ -2655,7 +3881,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       {/* MODAL 3: Invite Company Admin */}
       {showAssignAdminModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 animate-fadeIn">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 animate-fadeIn max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
@@ -2663,13 +3889,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     ? (modalTargetCompanyId ? `Invite Company Admin for ${companies.find(c => c._id === modalTargetCompanyId)?.name || 'Selected Company'}` : 'Invite Company Administrator')
                     : `Invite Company Admin for ${selectedCompany?.name || 'Company'}`}
                 </h3>
-                <p className="text-xs text-slate-500">Sends a secure onboarding invitation link to verify email and activate account.</p>
+                <p className="text-xs text-slate-500">Generates a secure 72-hour single-use activation link ready to copy and share (email API ready for future integration).</p>
               </div>
-              <button 
+              <button
                 onClick={() => {
                   setShowAssignAdminModal(false);
                   if (returnToModalAfterAction) setShowProjectsViewModal(true);
-                }} 
+                }}
                 className="text-slate-400 hover:text-slate-600"
               >
                 <X className="w-5 h-5" />
@@ -2686,9 +3912,18 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   <select
                     id="admin-target-company-select"
                     value={modalTargetCompanyId}
-                    onChange={e => setModalTargetCompanyId(e.target.value)}
+                    onChange={e => {
+                      const val = e.target.value;
+                      if (val === '__create_new__') {
+                        setReturnToModalAfterCompany('assign-admin');
+                        setShowAssignAdminModal(false);
+                        setShowCreateCompanyModal(true);
+                        return;
+                      }
+                      setModalTargetCompanyId(val);
+                    }}
                     required
-                    className="w-full text-xs h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-800 font-medium focus:ring-2 focus:ring-[#165BAA] focus:outline-none"
+                    className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal rounded-lg border border-slate-300 bg-white text-slate-800 font-medium focus:ring-2 focus:ring-[#165BAA] focus:outline-none"
                   >
                     <option value="" disabled>-- Select a company --</option>
                     {companies.map(c => (
@@ -2696,6 +3931,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         {c.name} ({c.code})
                       </option>
                     ))}
+                    <option value="__create_new__">+ Create New Company</option>
                   </select>
                   {modalTargetCompanyId && (
                     <p className="text-[11px] text-amber-800 font-semibold mt-1">
@@ -2706,7 +3942,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               ) : (
                 <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
                   <span>Target Company:</span>
-                  <span className="font-bold text-slate-900">{selectedCompany?.name}</span>
+                  <span className="font-bold text-slate-900">
+                    {companies.find(c => c._id === (modalTargetCompanyId || selectedCompany?._id))?.name || selectedCompany?.name}
+                  </span>
                 </div>
               )}
 
@@ -2742,23 +3980,23 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 </label>
               </div>
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
-                <Button 
-                  type="button" 
-                  variant="outline" 
+                <Button
+                  type="button"
+                  variant="outline"
                   onClick={() => {
                     setShowAssignAdminModal(false);
                     if (returnToModalAfterAction) setShowProjectsViewModal(true);
-                  }} 
+                  }}
                   className="text-xs h-9"
                 >
                   Cancel
                 </Button>
-                <Button 
-                  type="submit" 
-                  disabled={submitting || (isGlobalModalAction && !modalTargetCompanyId)} 
+                <Button
+                  type="submit"
+                  disabled={submitting || (isGlobalModalAction && !modalTargetCompanyId)}
                   className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold disabled:opacity-50"
                 >
-                  {submitting ? 'Sending Invite...' : 'Send Invitation'}
+                  {submitting ? 'Generating Link...' : 'Generate Activation Link'}
                 </Button>
               </div>
             </form>
@@ -2829,14 +4067,15 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       </div>
                       <Button
                         size="sm"
+                        variant="outline"
                         onClick={() => {
                           setShowProjectsViewModal(false);
                           handleOpenProjectWorkspace(p, selectedCompany);
                         }}
-                        className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-7 px-3 gap-1 font-semibold"
+                        className="text-xs h-7 px-3 gap-1 font-semibold border-blue-200 text-blue-700 hover:bg-blue-50"
                       >
-                        Launch
-                        <ArrowUpRight className="w-3 h-3" />
+                        <ExternalLink className="w-3 h-3" />
+                        Launch Workspace
                       </Button>
                     </div>
                   ))}
@@ -3106,7 +4345,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     Step {onboardingStep} of 4: Guided Onboarding
                   </span>
                 </div>
-                <button 
+                <button
                   onClick={() => setShowOnboardingModal(false)}
                   className="text-slate-400 hover:text-slate-600"
                   title="Close and finish later"
@@ -3124,12 +4363,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   { step: 4, label: 'Ready' }
                 ].map(s => (
                   <div key={s.step} className="space-y-1">
-                    <div className={`h-1.5 rounded-full transition-all ${
-                      onboardingStep >= s.step ? 'bg-[#165BAA]' : 'bg-slate-200'
-                    }`} />
-                    <p className={`text-[10px] font-bold text-center ${
-                      onboardingStep >= s.step ? 'text-[#165BAA]' : 'text-slate-400'
-                    }`}>
+                    <div className={`h-1.5 rounded-full transition-all ${onboardingStep >= s.step ? 'bg-[#165BAA]' : 'bg-slate-200'
+                      }`} />
+                    <p className={`text-[10px] font-bold text-center ${onboardingStep >= s.step ? 'text-[#165BAA]' : 'text-slate-400'
+                      }`}>
                       {s.label}
                     </p>
                   </div>
@@ -3453,23 +4690,23 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       {/* MODAL 8: Invite New User Modal & Manual Link Display */}
       {showInviteModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-200 animate-fadeIn space-y-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-200 animate-fadeIn space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  {generatedInviteLink ? 'Invitation Link Generated' : 'Invite User to Platform'}
+                  {generatedInviteLink ? '72-Hour Activation Link Ready' : 'Invite Platform Administrator'}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {generatedInviteLink 
-                    ? 'Share this secure single-use invitation link with the recipient.' 
-                    : 'Issue a role-based invitation for company admins, managers, or employees.'}
+                  {generatedInviteLink
+                    ? 'Copy and share this secure single-use 72-hour activation link with the recipient.'
+                    : 'Generate a single-use 72-hour activation link for a Company Admin or Project Admin.'}
                 </p>
               </div>
-              <button 
+              <button
                 onClick={() => {
                   setShowInviteModal(false);
                   setGeneratedInviteLink(null);
-                }} 
+                }}
                 className="text-slate-400 hover:text-slate-600"
               >
                 <X className="w-5 h-5" />
@@ -3488,36 +4725,20 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       An official onboarding email has been delivered to <strong>{inviteResultOutcome.email}</strong>. The secure link expires in 72 hours.
                     </p>
                   </div>
-                ) : inviteResultOutcome?.deliveryMethod === 'email' && inviteResultOutcome.deliveryStatus === 'delivery_failed' ? (
-                  <div className="p-4 bg-amber-50 rounded-xl border border-amber-300 text-xs text-amber-900 space-y-2">
-                    <p className="font-bold flex items-center gap-1.5 text-amber-950">
-                      <AlertTriangle className="w-4 h-4 text-amber-600" />
-                      Email Delivery Failed — Manual Link Generated
-                    </p>
-                    <p className="text-[11px] text-amber-800 leading-relaxed">
-                      The invitation was created, but email dispatch failed: 
-                      <span className="font-mono ml-1 text-red-700 bg-red-50 px-1.5 py-0.5 rounded border border-red-200 block mt-1">
-                        {inviteResultOutcome.errorMessage || 'SMTP connection failed or service offline'}
-                      </span>
-                    </p>
-                    <p className="text-[11px] text-amber-700 font-medium">
-                      Please copy the manual registration link below and share it directly with the recipient.
-                    </p>
-                  </div>
                 ) : (
-                  <div className="p-4 bg-blue-50 rounded-xl border border-blue-200 text-xs text-blue-800 space-y-1">
-                    <p className="font-bold flex items-center gap-1.5 text-blue-900">
+                  <div className="p-4 bg-blue-50 rounded-xl border border-blue-200 text-xs text-blue-900 space-y-1">
+                    <p className="font-bold flex items-center gap-1.5 text-blue-950">
                       <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                      Manual Invitation Link Ready
+                      72-Hour Single-Use Activation Link Ready
                     </p>
-                    <p className="text-[11px] text-blue-700">
-                      This single-use cryptographic token is valid for 72 hours. Copy the link below to share with the recipient.
+                    <p className="text-[11px] text-blue-800">
+                      Copy and share this single-use link below so the recipient can create their password (valid for 72 hours; email dispatch will automate once the official email API is integrated).
                     </p>
                   </div>
                 )}
 
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-bold text-slate-700">Manual Registration Link</Label>
+                  <Label className="text-xs font-bold text-slate-700">Single-Use Activation Link</Label>
                   <div className="flex items-center gap-2">
                     <Input
                       readOnly
@@ -3577,13 +4798,11 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     <Label className="text-xs font-bold text-slate-700">Role to Assign *</Label>
                     <select
                       value={newInvite.role}
-                      onChange={e => setNewInvite({ ...newInvite, role: e.target.value })}
-                      className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg bg-white font-medium focus:ring-2 focus:ring-blue-500"
+                      onChange={e => setNewInvite({ ...newInvite, role: e.target.value, projectIds: [], projectId: '' })}
+                      className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
                     >
                       <option value="company_admin">Company Admin</option>
                       <option value="project_admin">Project Admin</option>
-                      <option value="manager">Operations Manager</option>
-                      <option value="employee">Employee / Staff</option>
                     </select>
                   </div>
 
@@ -3591,15 +4810,67 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     <Label className="text-xs font-bold text-slate-700">Assign Company *</Label>
                     <select
                       value={newInvite.companyId || (companies[0]?._id || '')}
-                      onChange={e => setNewInvite({ ...newInvite, companyId: e.target.value })}
-                      className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg bg-white font-medium focus:ring-2 focus:ring-blue-500"
+                      onChange={e => {
+                        const val = e.target.value;
+                        if (val === '__create_new__') {
+                          setReturnToModalAfterCompany('invite-modal');
+                          setShowInviteModal(false);
+                          setShowCreateCompanyModal(true);
+                          return;
+                        }
+                        setNewInvite({ ...newInvite, companyId: val, projectIds: [], projectId: '' });
+                      }}
+                      className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
                     >
                       {companies.map(c => (
                         <option key={c._id} value={c._id}>{c.name} ({c.code})</option>
                       ))}
+                      <option value="__create_new__">+ Create New Company</option>
                     </select>
                   </div>
                 </div>
+
+                {newInvite.role === 'project_admin' && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-bold text-slate-700">
+                      Assign Specific Projects * ({newInvite.projectIds.length} selected)
+                    </Label>
+                    {inviteCompanyProjects.length === 0 ? (
+                      <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-[11px] text-amber-800">
+                        No projects found under the selected company. Create a project first before inviting a Project Admin.
+                      </div>
+                    ) : (
+                      <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/40">
+                        {inviteCompanyProjects.map(proj => {
+                          const checked = newInvite.projectIds.includes(proj._id);
+                          return (
+                            <label
+                              key={proj._id}
+                              className={`flex items-center justify-between px-3 py-2 text-xs cursor-pointer transition-colors ${checked ? 'bg-blue-50/70' : 'hover:bg-white'
+                                }`}
+                            >
+                              <div className="flex items-center gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const next = checked
+                                      ? newInvite.projectIds.filter(id => id !== proj._id)
+                                      : [...newInvite.projectIds, proj._id];
+                                    setNewInvite({ ...newInvite, projectIds: next });
+                                  }}
+                                  className="rounded border-slate-300 text-[#165BAA] focus:ring-blue-500"
+                                />
+                                <span className="font-semibold text-slate-800">{proj.name}</span>
+                              </div>
+                              <span className="text-[10px] font-mono text-slate-500">{proj.code}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {newInvite.role !== 'company_admin' && (
                   <div className="space-y-1">
@@ -3612,46 +4883,14 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </div>
                 )}
 
-                <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-bold text-slate-700 block">Invitation Delivery Method *</Label>
-                    {!newInvite.deliveryMethod && (
-                      <span className="text-[11px] text-amber-600 font-semibold">Please choose an option</span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className={`p-3 rounded-xl border flex items-center gap-2.5 cursor-pointer transition-all ${
-                      newInvite.deliveryMethod === 'manual' 
-                        ? 'border-blue-500 bg-blue-50/50 text-blue-900 font-bold' 
-                        : 'border-slate-200 hover:bg-slate-50 text-slate-600'
-                    }`}>
-                      <input
-                        type="radio"
-                        name="deliveryMethod"
-                        checked={newInvite.deliveryMethod === 'manual'}
-                        onChange={() => setNewInvite({ ...newInvite, deliveryMethod: 'manual' })}
-                        className="text-blue-600"
-                        required
-                      />
-                      <span className="text-xs">Generate Manual Link</span>
-                    </label>
-
-                    <label className={`p-3 rounded-xl border flex items-center gap-2.5 cursor-pointer transition-all ${
-                      newInvite.deliveryMethod === 'email' 
-                        ? 'border-blue-500 bg-blue-50/50 text-blue-900 font-bold' 
-                        : 'border-slate-200 hover:bg-slate-50 text-slate-600'
-                    }`}>
-                      <input
-                        type="radio"
-                        name="deliveryMethod"
-                        checked={newInvite.deliveryMethod === 'email'}
-                        onChange={() => setNewInvite({ ...newInvite, deliveryMethod: 'email' })}
-                        className="text-blue-600"
-                        required
-                      />
-                      <span className="text-xs">Send Email Invitation</span>
-                    </label>
-                  </div>
+                <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/70 text-xs text-blue-900">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-blue-600" />
+                    72-Hour Single-Use Activation Link
+                  </p>
+                  <p className="text-[11px] text-blue-800 mt-0.5">
+                    Generates a secure single-use link to copy and share with the recipient (email API ready for future integration).
+                  </p>
                 </div>
 
                 <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
@@ -3668,7 +4907,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     disabled={submitting}
                     className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold"
                   >
-                    {submitting ? 'Generating...' : 'Issue Invitation'}
+                    {submitting ? 'Generating...' : 'Generate Activation Link'}
                   </Button>
                 </div>
               </form>
@@ -3676,6 +4915,315 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
           </div>
         </div>
       )}
+
+      {/* MODAL 9: Assign / Edit Project Admin Modal */}
+      {showProjectAdminModal && (paModalCompanyId || detailedCompany) && (() => {
+        const modalCompanyObj = companies.find(c => c._id === (paModalCompanyId || detailedCompany?._id)) || detailedCompany;
+        const modalProjList = paModalProjects.length > 0 || paModalCompanyId !== detailedCompany?._id ? paModalProjects : companyProjects;
+        const modalCandList = paModalCandidates.length > 0 || paModalCompanyId !== detailedCompany?._id ? paModalCandidates : projectAdminCandidates;
+        return (
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+              <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-[#165BAA]" />
+                    {projectAdminModalMode === 'edit' ? 'Edit Project Admin Access' : 'Assign / Create Project Admin'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Company: <strong className="text-slate-700">{modalCompanyObj?.name || 'Select Company'}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowProjectAdminModal(false)}
+                  className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveProjectAdmin} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+                {projectAdminModalMode === 'assign' && (
+                  paCompanyLocked ? (
+                    <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
+                      <span>Target Company:</span>
+                      <span className="font-bold text-slate-900">
+                        {modalCompanyObj?.name} {modalCompanyObj?.code ? `(${modalCompanyObj.code})` : ''}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <Label className="text-xs font-bold text-slate-700">Target Company *</Label>
+                      <select
+                        id="pa-target-company-select"
+                        value={paModalCompanyId}
+                        onChange={e => {
+                          const val = e.target.value;
+                          if (val === '__create_new__') {
+                            setReturnToModalAfterCompany('assign-pa');
+                            setShowProjectAdminModal(false);
+                            setShowCreateCompanyModal(true);
+                            return;
+                          }
+                          setPaModalCompanyId(val);
+                          setPaSelectedProjectIds([]);
+                          setPaSelectedUserId('');
+                        }}
+                        className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
+                      >
+                        {companies.map(c => (
+                          <option key={c._id} value={c._id}>{c.name} ({c.code})</option>
+                        ))}
+                        <option value="__create_new__">+ Create New Company</option>
+                      </select>
+                    </div>
+                  )
+                )}
+
+                {projectAdminModalMode === 'edit' && editingProjectAdmin ? (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">{editingProjectAdmin.user.name}</p>
+                      <p className="text-[11px] text-slate-500">{editingProjectAdmin.user.email}</p>
+                    </div>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600 uppercase">
+                      Global Role: {editingProjectAdmin.user.role}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => setPaAssignmentSource('existing')}
+                        className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all ${paAssignmentSource === 'existing'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                      >
+                        Existing User Account
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaAssignmentSource('new');
+                          setPaSelectedUserId('');
+                        }}
+                        className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all ${paAssignmentSource === 'new'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                      >
+                        Create New Account
+                      </button>
+                    </div>
+
+                    {paAssignmentSource === 'existing' ? (
+                      <div className="space-y-2.5">
+                        <div className="space-y-1">
+                          <Label className="text-xs font-bold text-slate-700">Select Governance Account</Label>
+                          <select
+                            value={paSelectedUserId}
+                            onChange={e => handleSelectPaCandidate(e.target.value)}
+                            className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
+                          >
+                            <option value="">-- Choose an existing user (or enter email below) --</option>
+                            {modalCandList.map(u => (
+                              <option key={u._id} value={u._id}>
+                                {u.name} ({u.email}) — {u.role}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {!paSelectedUserId && (
+                          <div className="space-y-1">
+                            <Label className="text-xs font-bold text-slate-700">Or Enter Existing User Email</Label>
+                            <Input
+                              type="email"
+                              placeholder="user@company.com"
+                              value={paEmail}
+                              onChange={e => setPaEmail(e.target.value)}
+                            />
+                          </div>
+                        )}
+                        <p className="text-[11px] text-slate-500">
+                          Existing accounts are preserved without duplicating records or changing their global role or access to other projects.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <Label className="text-xs font-bold text-slate-700">Full Name *</Label>
+                            <Input
+                              placeholder="Jane Doe"
+                              value={paName}
+                              onChange={e => setPaName(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs font-bold text-slate-700">Work Email *</Label>
+                            <Input
+                              type="email"
+                              placeholder="jane@company.com"
+                              value={paEmail}
+                              onChange={e => setPaEmail(e.target.value)}
+                              required
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 pt-1">
+                          <Label className="text-xs font-bold text-slate-700 block">Account Setup Option *</Label>
+                          <div className="grid grid-cols-1 gap-2.5">
+                            <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${paSetupMethod === 'invite'
+                              ? 'border-blue-500 bg-blue-50/70'
+                              : 'border-slate-200 hover:bg-slate-50'
+                              }`}>
+                              <input
+                                type="radio"
+                                name="paSetupMethod"
+                                checked={paSetupMethod === 'invite'}
+                                onChange={() => setPaSetupMethod('invite')}
+                                className="mt-0.5 text-blue-600"
+                              />
+                              <div>
+                                <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                                  <Mail className="w-3.5 h-3.5 text-blue-600" />
+                                  Option A: Generate 72-Hour Activation Link
+                                </span>
+                                <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                                  Generates a secure, single-use activation link (72h expiry) that you can copy and share so the user creates their own password. Email delivery hooks remain ready for future official email API integration.
+                                </p>
+                              </div>
+                            </label>
+
+                            <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${paSetupMethod === 'temp_password'
+                              ? 'border-indigo-500 bg-indigo-50/70'
+                              : 'border-slate-200 hover:bg-slate-50'
+                              }`}>
+                              <input
+                                type="radio"
+                                name="paSetupMethod"
+                                checked={paSetupMethod === 'temp_password'}
+                                onChange={() => setPaSetupMethod('temp_password')}
+                                className="mt-0.5 text-indigo-600"
+                              />
+                              <div>
+                                <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                                  <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
+                                  Option B: Generate Temporary Password
+                                </span>
+                                <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                                  Automatically generates a strong 16-character temporary password displayed once with Copy Password. User must change it on first login. Never emailed or stored in plain text.
+                                </p>
+                              </div>
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-bold text-slate-700">
+                      Allowed Projects in {modalCompanyObj?.name || 'Company'} ({paSelectedProjectIds.length}/{modalProjList.length})
+                    </Label>
+                    {modalProjList.length > 0 && (
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setPaSelectedProjectIds(modalProjList.map(p => p._id))}
+                          className="text-blue-600 hover:underline font-semibold"
+                        >
+                          Select All
+                        </button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setPaSelectedProjectIds([])}
+                          className="text-slate-500 hover:underline font-semibold"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {loadingPaModalCompany ? (
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 text-center">
+                      Loading company projects...
+                    </div>
+                  ) : modalProjList.length === 0 ? (
+                    <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-800">
+                      No projects exist under {modalCompanyObj?.name || 'this company'} yet. Create a project first to assign access.
+                    </div>
+                  ) : (
+                    <div className="max-h-52 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+                      {modalProjList.map(proj => {
+                        const isChecked = paSelectedProjectIds.includes(proj._id);
+                        return (
+                          <label
+                            key={proj._id}
+                            className={`flex items-center justify-between px-3.5 py-2.5 text-xs cursor-pointer transition-colors ${isChecked ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                              }`}
+                          >
+                            <div className="flex items-center gap-3">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => handleTogglePaProjectId(proj._id)}
+                                className="w-4 h-4 rounded border-slate-300 text-[#165BAA] focus:ring-blue-500"
+                              />
+                              <div>
+                                <p className="font-bold text-slate-800">{proj.name}</p>
+                                {proj.department && (
+                                  <p className="text-[11px] text-slate-500">{proj.department}</p>
+                                )}
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                              {proj.code}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {projectAdminModalMode === 'edit' && paSelectedProjectIds.length === 0 && (
+                    <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                      Saving with 0 projects selected will revoke this user's Project Admin access across {modalCompanyObj?.name}.
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowProjectAdminModal(false)}
+                    className="text-xs h-9"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={submitting || loadingPaModalCompany || modalProjList.length === 0}
+                    className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold"
+                  >
+                    {submitting ? 'Saving...' : projectAdminModalMode === 'edit' ? 'Save Project Access' : 'Assign Project Admin'}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
     </div>
   );

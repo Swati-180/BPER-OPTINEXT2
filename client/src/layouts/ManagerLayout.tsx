@@ -19,14 +19,17 @@ import {
   GitCompare,
   Sliders,
   Building2,
-  FolderKanban
+  FolderKanban,
+  ShieldAlert,
+  Loader2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { motion } from 'motion/react';
 import { labelTransition, sidebarTransition, sidebarVariants } from './sidebarConfig';
 import { topbarBadgeClass, topbarIconButtonClass } from './topbarConfig';
 import AppErrorBoundary from '../components/AppErrorBoundary';
-import { loadTenantContext, saveTenantContext, type ActiveTenantContext } from '../lib/authStorage';
+import { apiFetch } from '../lib/api';
+import { clearTenantContext, loadTenantContext, saveTenantContext, type ActiveTenantContext } from '../lib/authStorage';
 
 interface ManagerLayoutProps {
   children: ReactNode;
@@ -34,6 +37,7 @@ interface ManagerLayoutProps {
     name: string;
     role: string;
     email: string;
+    isProjectAdmin?: boolean;
   };
   onLogout: () => void;
 }
@@ -46,32 +50,159 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
   const [isSidebarHovered, setIsSidebarHovered] = useState(false);
   const [activeTopbarPanel, setActiveTopbarPanel] = useState<'messages' | 'notifications' | null>(null);
   const [tenant, setTenant] = useState<ActiveTenantContext | null>(() => loadTenantContext());
+  const [activeProjectRole, setActiveProjectRole] = useState<string | null>(null);
+  const [isValidatingTenant, setIsValidatingTenant] = useState<boolean>(() =>
+    location.pathname.startsWith('/admin') && user.role !== 'super_admin'
+  );
+  const [projectAccessDeniedMsg, setProjectAccessDeniedMsg] = useState<string | null>(null);
   const topbarPanelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    // 1. Check URL parameters for explicit tenant context (?companyId=...&projectId=...)
-    const params = new URLSearchParams(location.search);
-    const paramCompanyId = params.get('companyId');
-    const paramProjectId = params.get('projectId');
+    let cancelled = false;
+    const isAdminRoute = location.pathname.startsWith('/admin');
+    const isSuper = user.role === 'super_admin';
 
-    if (paramCompanyId && paramProjectId) {
-      const current = loadTenantContext();
-      if (!current || current.companyId !== paramCompanyId || current.projectId !== paramProjectId) {
-        saveTenantContext({
-          companyId: paramCompanyId,
-          projectId: paramProjectId,
-          companyName: current?.companyId === paramCompanyId ? current.companyName : 'Selected Company',
-          projectName: current?.projectId === paramProjectId ? current.projectName : 'Active Project'
-        });
+    const validateAndSyncTenant = async () => {
+      const params = new URLSearchParams(location.search);
+      const paramCompanyId = params.get('companyId');
+      const paramProjectId = params.get('projectId');
+
+      if (isSuper) {
+        if (paramCompanyId && paramProjectId) {
+          const current = loadTenantContext();
+          if (!current || current.companyId !== paramCompanyId || current.projectId !== paramProjectId) {
+            saveTenantContext({
+              companyId: paramCompanyId,
+              projectId: paramProjectId,
+              companyName: current?.companyId === paramCompanyId ? current.companyName : 'Selected Company',
+              projectName: current?.projectId === paramProjectId ? current.projectName : 'Active Project'
+            });
+          }
+        }
+        if (!cancelled) {
+          setProjectAccessDeniedMsg(null);
+          setIsValidatingTenant(false);
+        }
+        return;
       }
-    }
+
+      if (!isAdminRoute) {
+        if (!cancelled) {
+          setProjectAccessDeniedMsg(null);
+          setIsValidatingTenant(false);
+        }
+        return;
+      }
+
+      const current = loadTenantContext();
+      const targetProjectId = paramProjectId || current?.projectId || null;
+
+      if (!targetProjectId) {
+        if (!cancelled) {
+          setIsValidatingTenant(false);
+          navigate('/admin/projects', { replace: true });
+        }
+        return;
+      }
+
+      if (!cancelled) {
+        setIsValidatingTenant(true);
+        setProjectAccessDeniedMsg(null);
+      }
+
+      try {
+        const res = await apiFetch('/projects/my');
+        if (!res.ok) {
+          throw new Error('Unable to verify project access.');
+        }
+        const data = await res.json();
+        const projects: any[] = Array.isArray(data?.projects) ? data.projects : [];
+        const matched = projects.find(p => String(p._id) === String(targetProjectId));
+
+        if (!matched) {
+          clearTenantContext();
+          if (!cancelled) {
+            setActiveProjectRole(null);
+            setProjectAccessDeniedMsg('Access Denied: You do not have permission to access this project, or your access was revoked.');
+            setIsValidatingTenant(false);
+          }
+          return;
+        }
+
+        const matchedCompanyId = String(matched.companyId?._id || matched.companyId || '');
+        if (paramCompanyId && matchedCompanyId && String(paramCompanyId) !== matchedCompanyId) {
+          clearTenantContext();
+          if (!cancelled) {
+            setActiveProjectRole(null);
+            setProjectAccessDeniedMsg('Access Denied: The specified project does not belong to the requested company.');
+            setIsValidatingTenant(false);
+          }
+          return;
+        }
+
+        const roleInProject = String(matched.myProjectRole || '').toLowerCase();
+        const canManage = roleInProject === 'company_admin' || roleInProject === 'project_admin' || (!roleInProject && user.role === 'admin');
+        if (!canManage) {
+          clearTenantContext();
+          if (!cancelled) {
+            setActiveProjectRole(null);
+            setProjectAccessDeniedMsg('Access Denied: You do not have Project Admin or Company Admin permissions for this project.');
+            setIsValidatingTenant(false);
+          }
+          return;
+        }
+
+        const nextCtx: ActiveTenantContext = {
+          companyId: matchedCompanyId,
+          projectId: String(matched._id),
+          companyName: matched.companyId?.name || 'Selected Company',
+          projectName: matched.name,
+          projectCode: matched.code,
+          department: matched.department
+        };
+
+        if (
+          !current ||
+          current.companyId !== nextCtx.companyId ||
+          current.projectId !== nextCtx.projectId ||
+          current.projectName !== nextCtx.projectName
+        ) {
+          saveTenantContext(nextCtx);
+        }
+
+        if (!cancelled) {
+          setTenant(nextCtx);
+          setActiveProjectRole(roleInProject || (user.role === 'admin' ? 'company_admin' : null));
+          setProjectAccessDeniedMsg(null);
+          setIsValidatingTenant(false);
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setIsValidatingTenant(false);
+          setProjectAccessDeniedMsg(err?.message || 'Unable to verify project authorization.');
+        }
+      }
+    };
+
+    validateAndSyncTenant();
 
     const handleTenantChanged = (e: any) => {
       setTenant(e.detail || null);
     };
+    const handleAccessRevoked = (e: any) => {
+      clearTenantContext();
+      setActiveProjectRole(null);
+      setProjectAccessDeniedMsg(e?.detail?.message || 'Access Denied: Your access to this project has been revoked.');
+      setIsValidatingTenant(false);
+    };
     window.addEventListener('bper:tenant-changed', handleTenantChanged);
-    return () => window.removeEventListener('bper:tenant-changed', handleTenantChanged);
-  }, [location.search]);
+    window.addEventListener('bper:project-access-revoked', handleAccessRevoked);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('bper:tenant-changed', handleTenantChanged);
+      window.removeEventListener('bper:project-access-revoked', handleAccessRevoked);
+    };
+  }, [location.pathname, location.search, user.role]);
 
   useEffect(() => {
     function handleOutsideClick(event: MouseEvent) {
@@ -85,15 +216,18 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
   }, []);
 
   const isSuperAdmin = user.role === 'super_admin';
-  const isAdmin = user.role === 'admin' || user.role === 'company_admin' || isSuperAdmin;
+  const isProjectAdminUser = activeProjectRole === 'project_admin' || (location.pathname.startsWith('/admin') && Boolean(user.isProjectAdmin));
+  const isAdmin = user.role === 'admin' || user.role === 'company_admin' || isSuperAdmin || isProjectAdminUser;
   const basePath = isAdmin ? '/admin' : '/manager';
 
   const navItems = isAdmin
     ? [
         { name: 'Dashboard', path: `${basePath}/dashboard`, icon: FileText },
         { name: 'Forms', path: `${basePath}/forms`, icon: FileText },
-        { name: 'Users', path: `${basePath}/users`, icon: Users },
-        { name: 'Employee Invites', path: `${basePath}/employee-invites`, icon: Mail },
+        ...(!isSuperAdmin ? [
+          { name: 'Users', path: `${basePath}/users`, icon: Users },
+          { name: 'Employee Invites', path: `${basePath}/employee-invites`, icon: Mail },
+        ] : []),
         { name: 'WDT Analytics', path: `${basePath}/wdt-analytics`, icon: BarChart },
         { name: 'Workforce Capacity', path: `${basePath}/workforce-capacity`, icon: GitCompare },
         { name: '6x6 Analysis', path: `${basePath}/6x6-analysis`, icon: Grid3X3 },
@@ -168,8 +302,8 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
 
         {/* User Profile Section */}
         <div 
-          className={`p-4 border-b border-white/5 shrink-0 transition-colors ${isAdmin ? 'cursor-pointer hover:bg-white/5' : ''}`}
-          onClick={() => isAdmin && navigate(`${basePath}/my-profile`)}
+          className={`p-4 border-b border-white/5 shrink-0 transition-colors ${isAdmin && !isSuperAdmin ? 'cursor-pointer hover:bg-white/5' : ''}`}
+          onClick={() => isAdmin && !isSuperAdmin && navigate(`${basePath}/my-profile`)}
         >
           <div className="flex items-center gap-3">
             <motion.div
@@ -189,7 +323,11 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
             >
               <p className="text-sm font-semibold truncate text-white/90">{user.name}</p>
               <p className="text-[10px] text-white/40 uppercase tracking-wider font-bold">
-                {isSuperAdmin ? 'Super Administrator' : (user.role === 'company_admin' || user.role === 'admin' ? 'Administrator' : 'Manager')}
+                {isSuperAdmin
+                  ? 'Super Administrator'
+                  : activeProjectRole === 'project_admin'
+                    ? 'Project Administrator'
+                    : (user.role === 'company_admin' || user.role === 'admin' ? 'Administrator' : 'Manager')}
               </p>
             </motion.div>
           </div>
@@ -389,7 +527,33 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
             </div>
 
             <div key={pageTransitionKey} className="flex-1 app-page app-page-stagger">
-              <AppErrorBoundary>{children}</AppErrorBoundary>
+              {isValidatingTenant ? (
+                <div className="flex flex-col items-center justify-center py-20 text-slate-500">
+                  <Loader2 className="w-7 h-7 animate-spin text-[#165BAA] mb-3" />
+                  <p className="text-sm font-semibold">Verifying project permissions...</p>
+                </div>
+              ) : projectAccessDeniedMsg ? (
+                <div className="max-w-lg mx-auto my-12 bg-white rounded-2xl border border-red-200 shadow-sm p-8 text-center space-y-4">
+                  <div className="w-12 h-12 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+                    <ShieldAlert className="w-6 h-6" />
+                  </div>
+                  <h2 className="text-lg font-bold text-slate-900">Project Access Denied</h2>
+                  <p className="text-sm text-slate-600">{projectAccessDeniedMsg}</p>
+                  <div className="pt-2 flex justify-center gap-3">
+                    <Button
+                      onClick={() => {
+                        setProjectAccessDeniedMsg(null);
+                        navigate('/admin/projects', { replace: true });
+                      }}
+                      className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs font-semibold"
+                    >
+                      Go to Authorized Projects
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <AppErrorBoundary>{children}</AppErrorBoundary>
+              )}
             </div>
 
             <footer className="mt-10 pt-6 border-t border-slate-200/70 text-center">

@@ -7,16 +7,21 @@ interface KpiCardProps {
   value: string;
   helper?: string;
   highlight?: boolean;
+  onClick?: () => void;
 }
 
-export function KpiCard({ icon: Icon, label, value, helper, highlight }: KpiCardProps) {
+export function KpiCard({ icon: Icon, label, value, helper, highlight, onClick }: KpiCardProps) {
   return (
     <div
+      onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
       className={`rounded-xl border p-3.5 transition-all shadow-xs ${
         highlight
           ? 'border-[#BFDBFE] bg-gradient-to-br from-[#EFF6FF] via-white to-[#F0F7FF]'
           : 'border-[#E1EAF5] bg-white hover:border-[#CBD5E1]'
-      }`}
+      } ${onClick ? 'cursor-pointer hover:border-[#1E5EAB] hover:shadow-md' : ''}`}
     >
       <div className="flex items-center justify-between">
         <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">{label}</span>
@@ -68,9 +73,11 @@ interface StandardDashboardSectionsProps {
   summary: StandardDashboardSummary;
   roleLabel?: string;
   isEmpty?: boolean;
+  onDrillDown?: (target: 'all_positions' | 'filled_positions' | 'vacant_positions' | 'pending_review') => void;
+  onWorkloadDrillDown?: (target: 'staffed' | 'vacant' | 'total') => void;
 }
 
-export function StandardWorkforceSummaryKpis({ summary, roleLabel = 'Admin', isEmpty = false }: StandardDashboardSectionsProps) {
+export function StandardWorkforceSummaryKpis({ summary, roleLabel = 'Admin', isEmpty = false, onDrillDown }: StandardDashboardSectionsProps) {
   const totalPositions = isEmpty ? 0 : Number(summary.totalSubmissions || 0);
   const filledEmployees = isEmpty ? 0 : Number(summary.totalStaff != null ? summary.totalStaff : (summary.totalEmployees || 0));
   const vacantPositions = isEmpty ? 0 : Number(summary.vacantPositions || 0);
@@ -86,8 +93,9 @@ export function StandardWorkforceSummaryKpis({ summary, roleLabel = 'Admin', isE
         helper={
           isEmpty
             ? '0 filled positions + 0 vacant positions'
-            : `${filledEmployees} filled positions + ${vacantPositions} vacant positions`
+            : `${filledEmployees} active WDT staff + ${vacantPositions} vacant positions`
         }
+        onClick={onDrillDown ? () => onDrillDown('all_positions') : undefined}
       />
 
       {/* 2. Employees in Filled Positions */}
@@ -95,7 +103,8 @@ export function StandardWorkforceSummaryKpis({ summary, roleLabel = 'Admin', isE
         icon={Users}
         label="Employees in Filled Positions"
         value={String(filledEmployees)}
-        helper={isEmpty ? 'No employee records imported' : 'Employees currently occupying positions'}
+        helper={isEmpty ? 'No employee records imported' : 'Employees with active WDT submissions'}
+        onClick={onDrillDown ? () => onDrillDown('filled_positions') : undefined}
       />
 
       {/* 3. Open Vacant Positions */}
@@ -104,6 +113,7 @@ export function StandardWorkforceSummaryKpis({ summary, roleLabel = 'Admin', isE
         label="Open Vacant Positions"
         value={String(vacantPositions)}
         helper={isEmpty ? '0 unfilled positions' : 'Budgeted positions that are currently unfilled'}
+        onClick={onDrillDown ? () => onDrillDown('vacant_positions') : undefined}
       />
 
       {/* 4. Submissions Awaiting Review */}
@@ -116,12 +126,13 @@ export function StandardWorkforceSummaryKpis({ summary, roleLabel = 'Admin', isE
             ? `Workforce submissions waiting for ${roleLabel.toLowerCase()} action`
             : 'Workforce submissions currently waiting for review or approval'
         }
+        onClick={onDrillDown ? () => onDrillDown('pending_review') : undefined}
       />
     </div>
   );
 }
 
-export function StandardFteReconciliationSection({ summary, isEmpty = false }: StandardDashboardSectionsProps) {
+export function StandardFteReconciliationSection({ summary, isEmpty = false, onWorkloadDrillDown }: StandardDashboardSectionsProps) {
   const staffedFte = isEmpty ? 0 : Number(summary.staffedFte != null ? summary.staffedFte : (summary.primaryEmployeeFte || 0));
   const staffedHours = isEmpty ? 0 : Number(summary.staffedHours || 0);
   const vacantFte = isEmpty ? 0 : Number(summary.vacantFte || 0);
@@ -155,7 +166,15 @@ export function StandardFteReconciliationSection({ summary, isEmpty = false }: S
 
       <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3 text-center">
         {/* 1. Staffed Workload */}
-        <div className="rounded-lg bg-white border border-[#E1EAF5] p-3.5 shadow-xs flex flex-col justify-between text-left">
+        <div
+          onClick={onWorkloadDrillDown ? () => onWorkloadDrillDown('staffed') : undefined}
+          role={onWorkloadDrillDown ? 'button' : undefined}
+          tabIndex={onWorkloadDrillDown ? 0 : undefined}
+          onKeyDown={onWorkloadDrillDown ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onWorkloadDrillDown('staffed'); } } : undefined}
+          className={`rounded-lg bg-white border border-[#E1EAF5] p-3.5 shadow-xs flex flex-col justify-between text-left transition-all ${
+            onWorkloadDrillDown ? 'cursor-pointer hover:border-[#1D4ED8] hover:shadow-md' : ''
+          }`}
+        >
           <div>
             <div className="flex items-center justify-between">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B85A5]">1. Staffed Workload</p>
@@ -177,7 +196,15 @@ export function StandardFteReconciliationSection({ summary, isEmpty = false }: S
         </div>
 
         {/* 2. Vacant Position Workload */}
-        <div className="rounded-lg bg-white border border-[#E1EAF5] p-3.5 shadow-xs flex flex-col justify-between text-left">
+        <div
+          onClick={onWorkloadDrillDown ? () => onWorkloadDrillDown('vacant') : undefined}
+          role={onWorkloadDrillDown ? 'button' : undefined}
+          tabIndex={onWorkloadDrillDown ? 0 : undefined}
+          onKeyDown={onWorkloadDrillDown ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onWorkloadDrillDown('vacant'); } } : undefined}
+          className={`rounded-lg bg-white border border-[#E1EAF5] p-3.5 shadow-xs flex flex-col justify-between text-left transition-all ${
+            onWorkloadDrillDown ? 'cursor-pointer hover:border-[#D97706] hover:shadow-md' : ''
+          }`}
+        >
           <div>
             <div className="flex items-center justify-between">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B85A5]">2. Vacant Position Workload</p>
@@ -199,7 +226,15 @@ export function StandardFteReconciliationSection({ summary, isEmpty = false }: S
         </div>
 
         {/* 3. Total Workload */}
-        <div className="rounded-lg bg-white border border-[#BFDBFE] p-3.5 shadow-xs bg-gradient-to-b from-[#EFF6FF] to-white flex flex-col justify-between text-left">
+        <div
+          onClick={onWorkloadDrillDown ? () => onWorkloadDrillDown('total') : undefined}
+          role={onWorkloadDrillDown ? 'button' : undefined}
+          tabIndex={onWorkloadDrillDown ? 0 : undefined}
+          onKeyDown={onWorkloadDrillDown ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onWorkloadDrillDown('total'); } } : undefined}
+          className={`rounded-lg bg-white border border-[#BFDBFE] p-3.5 shadow-xs bg-gradient-to-b from-[#EFF6FF] to-white flex flex-col justify-between text-left transition-all ${
+            onWorkloadDrillDown ? 'cursor-pointer hover:border-[#1E40AF] hover:shadow-md' : ''
+          }`}
+        >
           <div>
             <div className="flex items-center justify-between">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#1E40AF]">3. Total Workload</p>
