@@ -67,6 +67,11 @@ jobs:
                 "FRONTEND_URL=${{ env.SWA_URL }}" \
                 "GMAIL_USER=${{ secrets.GMAIL_USER }}" \
                 "GMAIL_APP_PASSWORD=${{ secrets.GMAIL_APP_PASSWORD }}"
+            echo "Routing 100% traffic to latest revision..."
+            az containerapp ingress traffic set \
+              -n $CONTAINER_APP_NAME \
+              -g $CONTAINER_APP_RESOURCE_GROUP \
+              --revision-weight latest=100
           else
             echo "Creating new Container App..."
             az containerapp create \
