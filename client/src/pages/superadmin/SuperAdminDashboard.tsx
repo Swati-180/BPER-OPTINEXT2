@@ -1011,6 +1011,11 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
           setPaModalProjects(data.companyProjects || []);
           setPaModalCandidates(data.candidateUsers || []);
           setPaModalExistingAdmins(data.projectAdmins || []);
+        } else if (!cancelled) {
+          const errData = await res.json().catch(() => ({}));
+          setErrorMsg(errData.message || 'Failed to load company projects and governance accounts.');
+          setPaModalProjects([]);
+          setPaModalCandidates([]);
         }
       } catch (err) {
         if (!cancelled) console.error('Failed loading Project Admin modal context:', err);

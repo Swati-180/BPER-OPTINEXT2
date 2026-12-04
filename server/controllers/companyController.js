@@ -1022,10 +1022,29 @@ const listCompanyProjectAdmins = async (req, res) => {
       }
     }
 
+    // Merge eligible governance users (admin/manager) with any existing project_admin users
+    const candidateMap = new Map();
+    for (const u of candidateUsers) {
+      candidateMap.set(String(u._id), u);
+    }
+    for (const u of rawUsers) {
+      if (u && u._id && !candidateMap.has(String(u._id)) && u.email && !u.isRosterOnly) {
+        candidateMap.set(String(u._id), {
+          _id: u._id,
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          designation: u.designation,
+          department: u.department,
+          isActive: u.isActive
+        });
+      }
+    }
+
     return res.json({
       projectAdmins: Array.from(adminMap.values()),
       companyProjects,
-      candidateUsers
+      candidateUsers: Array.from(candidateMap.values())
     });
   } catch (error) {
     console.error('listCompanyProjectAdmins error:', error);
