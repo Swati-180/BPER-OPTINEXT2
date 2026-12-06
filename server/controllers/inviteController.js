@@ -583,10 +583,6 @@ const revokeInvite = async (req, res) => {
     if (!invite) return res.status(404).json({ message: 'Invitation not found.' });
 
     if (!(await canActorManageInvite(actor, invite))) {
-      return res.status(403).json({ message: 'Forbidden: You do not have permission to resend this invitation.' });
-    }
-
-    if (!(await canActorManageInvite(actor, invite))) {
       return res.status(403).json({ message: 'Forbidden: You do not have permission to revoke this invitation.' });
     }
 
