@@ -543,19 +543,19 @@ export default function EmployeeInvites() {
               <table className="w-full text-center border-collapse min-w-[600px] mx-auto">
                 <thead>
                   <tr className="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[160px]">Name</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[200px]">Email</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[120px]">Status</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[120px]">Date</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[160px]">Name</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[200px]">Email</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px]">Status</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px]">Date</th>
                     <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[100px] sticky right-0 bg-slate-50 shadow-[-6px_0_10px_rgba(0,0,0,0.02)]">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredInvites.map(invite => (
                     <tr key={invite._id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="py-3 px-4 text-sm font-semibold text-slate-800">{invite.name}</td>
-                      <td className="py-3 px-4 text-sm text-slate-600">{invite.email}</td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 text-center text-sm font-semibold text-slate-800">{invite.name}</td>
+                      <td className="py-3 px-4 text-center text-sm text-slate-600">{invite.email}</td>
+                      <td className="py-3 px-4 text-center">
                         <DualStatusPills invite={invite} />
                         {invite.errorMessage && (
                           <div
@@ -577,7 +577,7 @@ export default function EmployeeInvites() {
                           </div>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-xs text-slate-500">
+                      <td className="py-3 px-4 text-center text-xs text-slate-500">
                         {invite.registeredAt
                           ? `Registered ${new Date(invite.registeredAt).toLocaleDateString()}`
                           : invite.sentAt
@@ -587,7 +587,7 @@ export default function EmployeeInvites() {
                           : '—'
                         }
                       </td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 text-center">
                         {invite.status !== 'registered' && (
                           <button
                             type="button"
