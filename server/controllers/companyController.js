@@ -911,6 +911,14 @@ const listCompanyProjectAdmins = async (req, res) => {
       return res.status(404).json({ message: 'Company not found.' });
     }
 
+    const [allCompanyMemberships, allCompanyProjectMemberships] = await Promise.all([
+      CompanyMembership.find({ companyId }).select('userId').lean(),
+      UserProjectMembership.find({ companyId }).select('userId').lean()
+    ]);
+    const companyUserIds = [...new Set(
+      [...allCompanyMemberships, ...allCompanyProjectMemberships].map(m => String(m.userId)).filter(Boolean)
+    )];
+
     const [companyProjects, compMemberships, projMemberships, candidateUsers] = await Promise.all([
       Project.find({
         companyId,
@@ -930,7 +938,7 @@ const listCompanyProjectAdmins = async (req, res) => {
         .sort({ createdAt: -1 })
         .lean(),
       User.find({
-        role: { $in: ['admin', 'manager'] },
+        _id: { $in: companyUserIds },
         isVacant: { $ne: true },
         isArchivedDemo: { $ne: true },
         isRosterOnly: { $ne: true },

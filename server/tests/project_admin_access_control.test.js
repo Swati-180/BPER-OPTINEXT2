@@ -179,6 +179,16 @@ async function runProjectAdminAccessControlTests() {
       isActive: true
     });
 
+    const comp2Emp = await User.create({
+      name: 'Beta Only Employee',
+      email: 'only@beta.test',
+      password: pw,
+      role: 'employee',
+      employeeId: 'EMP-BETA-ONLY',
+      department: 'Operations',
+      isActive: true
+    });
+
     const comp1 = await Company.create({
       name: 'Acme Corp',
       code: 'ACME',
@@ -234,6 +244,14 @@ async function runProjectAdminAccessControlTests() {
       userId: comp1Admin._id,
       role: 'company_admin',
       canCreateProjects: true,
+      isActive: true,
+      createdBy: superAdmin._id
+    });
+
+    await CompanyMembership.create({
+      companyId: comp2._id,
+      userId: comp2Emp._id,
+      role: 'member',
       isActive: true,
       createdBy: superAdmin._id
     });
@@ -610,6 +628,15 @@ async function runProjectAdminAccessControlTests() {
       projectId: projComp2._id
     });
     assert.strictEqual(crossCompReq.status, 403, 'Company 1 Project Admin must NOT access Company 2 project');
+
+    // PA candidate list must be scoped to the requested company and include all of its users (incl. employees)
+    const comp1CandidatesRes = await requestJson(baseUrl, 'GET', `/api/companies/${comp1._id}/project-admins`, { token: superLogin.token });
+    assert.strictEqual(comp1CandidatesRes.status, 200);
+    const comp1CandidateEmails = comp1CandidatesRes.body.candidateUsers.map(u => u.email);
+    assert.ok(comp1CandidateEmails.includes('bob@acme.test'), 'Company 1 candidates must include its employee users');
+    assert.ok(comp1CandidateEmails.includes('alice@acme.test'), 'Company 1 candidates must include Alice');
+    assert.ok(!comp1CandidateEmails.includes('only@beta.test'), 'Company 1 candidates must exclude Company 2-only users');
+    assert.ok(!comp1CandidateEmails.includes('super@bper.test'), 'Platform super admin must not be a company candidate');
 
     // ─── Scenario 6: Partial & Full Revocation Take Effect Immediately ───────
     console.log('[Scenario 6] Testing immediate effect of partial revocation (Project A) & full revocation...');
