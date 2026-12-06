@@ -30,7 +30,6 @@ import {
   Settings,
   LayoutDashboard,
   Shield,
-  KeyRound,
   FileText,
   Clock,
   Sparkles,
@@ -316,7 +315,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [projectAdminModalMode, setProjectAdminModalMode] = useState<'assign' | 'edit'>('assign');
   const [paCompanyLocked, setPaCompanyLocked] = useState(false);
   const [paAssignmentSource, setPaAssignmentSource] = useState<'existing' | 'new'>('existing');
-  const [paSetupMethod, setPaSetupMethod] = useState<'invite' | 'temp_password'>('invite');
   const [paModalCompanyId, setPaModalCompanyId] = useState<string>('');
   const [paModalProjects, setPaModalProjects] = useState<Project[]>([]);
   const [paModalCandidates, setPaModalCandidates] = useState<CandidateUser[]>([]);
@@ -338,18 +336,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     activationLink?: string | null;
     expiresAt?: string | null;
   } | null>(null);
-  const [paTempPasswordResult, setPaTempPasswordResult] = useState<{
-    userId: string;
-    name: string;
-    email: string;
-    temporaryPassword: string;
-    message: string;
-  } | null>(null);
-
   // Create Project -> optional Project Admin assignment state
   const [createProjAssignPa, setCreateProjAssignPa] = useState(false);
   const [createProjPaSource, setCreateProjPaSource] = useState<'existing' | 'new'>('new');
-  const [createProjPaSetupMethod, setCreateProjPaSetupMethod] = useState<'invite' | 'temp_password'>('invite');
   const [createProjPaUserId, setCreateProjPaUserId] = useState('');
   const [createProjPaName, setCreateProjPaName] = useState('');
   const [createProjPaEmail, setCreateProjPaEmail] = useState('');
@@ -860,7 +849,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
   const openCompanyDetailsPage = (company: Company, initialTab: 'overview' | 'projects' | 'admins' | 'project-admins' | 'users' | 'invitations' | 'settings' = 'overview') => {
     setPaActivationResult(null);
-    setPaTempPasswordResult(null);
     setDetailedCompany(company);
     selectCompany(company);
     setActiveTab('company-details');
@@ -1004,8 +992,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       return;
     }
     if (createProjAssignPa) {
-      if (createProjPaSource === 'existing' && !createProjPaUserId && !createProjPaEmail.trim()) {
-        setErrorMsg('Select an existing user or enter their email address for Project Admin assignment.');
+      if (createProjPaSource === 'existing' && !createProjPaUserId) {
+        setErrorMsg('Select an existing user for Project Admin assignment.');
         return;
       }
       if (createProjPaSource === 'new' && (!createProjPaName.trim() || !createProjPaEmail.trim())) {
@@ -1025,13 +1013,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       if (createProjAssignPa) {
         requestBody.projectAdmin = createProjPaSource === 'existing'
           ? {
-            ...(createProjPaUserId ? { userId: createProjPaUserId } : { email: createProjPaEmail.trim() }),
+            userId: createProjPaUserId,
             accountSetupMethod: 'invite'
           }
           : {
             name: createProjPaName.trim(),
             email: createProjPaEmail.trim(),
-            accountSetupMethod: createProjPaSetupMethod
+            accountSetupMethod: 'invite'
           };
       }
 
@@ -1043,18 +1031,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       if (!res.ok) throw new Error(data.message || 'Failed to create project');
 
       const assignData = data.projectAdminAssignment;
-      if (assignData?.temporaryPassword) {
-        setPaActivationResult(null);
-        setPaTempPasswordResult({
-          userId: assignData.projectAdmin?.user?._id || '',
-          name: assignData.projectAdmin?.user?.name || createProjPaName.trim(),
-          email: assignData.projectAdmin?.user?.email || createProjPaEmail.trim(),
-          temporaryPassword: assignData.temporaryPassword,
-          message: assignData.message
-        });
-        setSuccessMsg(data.message);
-      } else if (assignData?.activation) {
-        setPaTempPasswordResult(null);
+      if (assignData?.activation) {
         setPaActivationResult({
           userId: assignData.projectAdmin?.user?._id || '',
           name: assignData.projectAdmin?.user?.name || createProjPaName.trim(),
@@ -1075,7 +1052,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       setCreateProjPaUserId('');
       setCreateProjPaName('');
       setCreateProjPaEmail('');
-      setCreateProjPaSetupMethod('invite');
 
       // Refresh current company view and return to manage modal if triggered from there
       await selectCompany(targetComp);
@@ -1316,7 +1292,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     setPaCompanyLocked(lockCompany);
     setPaModalCompanyId(targetCid);
     setPaAssignmentSource(defaultSource);
-    setPaSetupMethod('invite');
     setPaSelectedUserId('');
     setPaEmail('');
     setPaName('');
@@ -1332,7 +1307,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     setPaCompanyLocked(true);
     setPaModalCompanyId(detailedCompany?._id || '');
     setPaAssignmentSource('existing');
-    setPaSetupMethod('invite');
     setPaSelectedUserId(pa.user._id);
     setPaEmail(pa.user.email);
     setPaName(pa.user.name);
@@ -1370,8 +1344,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       return;
     }
 
-    if (projectAdminModalMode === 'assign' && paAssignmentSource === 'existing' && !paSelectedUserId && !paEmail.trim()) {
-      setErrorMsg('Select an existing user or enter their email address.');
+    if (projectAdminModalMode === 'assign' && paAssignmentSource === 'existing' && !paSelectedUserId) {
+      setErrorMsg('Select an existing user for Project Admin assignment.');
       return;
     }
     if (projectAdminModalMode === 'assign' && paAssignmentSource === 'new' && (!paEmail.trim() || !paName.trim())) {
@@ -1400,11 +1374,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         const payload: any = {
           projectIds: paSelectedProjectIds,
           canCreateProjects: paCanCreateProjects,
-          accountSetupMethod: paAssignmentSource === 'new' ? paSetupMethod : 'invite'
+          accountSetupMethod: 'invite'
         };
         if (paAssignmentSource === 'existing') {
-          if (paSelectedUserId) payload.userId = paSelectedUserId;
-          else payload.email = paEmail.trim();
+          payload.userId = paSelectedUserId;
         } else {
           payload.email = paEmail.trim();
           payload.name = paName.trim();
@@ -1418,18 +1391,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to save Project Admin access');
 
-      if (data.temporaryPassword) {
-        setPaActivationResult(null);
-        setPaTempPasswordResult({
-          userId: data.projectAdmin?.user?._id || '',
-          name: data.projectAdmin?.user?.name || paName.trim(),
-          email: data.projectAdmin?.user?.email || paEmail.trim(),
-          temporaryPassword: data.temporaryPassword,
-          message: data.message
-        });
-        setSuccessMsg(data.message);
-      } else if (data.activation) {
-        setPaTempPasswordResult(null);
+      if (data.activation) {
         setPaActivationResult({
           userId: data.projectAdmin?.user?._id || '',
           name: data.projectAdmin?.user?.name || paName.trim(),
@@ -1442,7 +1404,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         setSuccessMsg(data.message);
       } else {
         setPaActivationResult(null);
-        setPaTempPasswordResult(null);
         setSuccessMsg(data.message || 'Project Admin access saved successfully.');
       }
 
@@ -1842,46 +1803,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               {successMsg}
             </span>
             <button onClick={() => setSuccessMsg('')} className="text-emerald-500 hover:text-emerald-800 font-bold ml-4">✕</button>
-          </div>
-        )}
-        {paTempPasswordResult && (
-          <div className="bg-indigo-50 border-b border-indigo-200 px-8 py-4 text-xs text-indigo-950 animate-fadeIn shrink-0 space-y-2">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-start gap-2.5">
-                <KeyRound className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-bold text-indigo-950">
-                    One-Time Temporary Password Generated for {paTempPasswordResult.name} ({paTempPasswordResult.email})
-                  </p>
-                  <p className="text-[11px] text-indigo-800 mt-0.5">
-                    Share this password securely now. It is never emailed or stored in plain text and will NOT be displayed again once dismissed. The user must change it on first login.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPaTempPasswordResult(null)}
-                className="text-indigo-500 hover:text-indigo-900 font-bold"
-                title="Dismiss temporary password notice"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 pl-6">
-              <code className="px-3 py-1.5 rounded-lg bg-white border border-indigo-300 font-mono text-sm font-black tracking-wider text-slate-900 select-all">
-                {paTempPasswordResult.temporaryPassword}
-              </code>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => copyToClipboard(paTempPasswordResult.temporaryPassword, `temp-pw-${paTempPasswordResult.userId}`)}
-                className="h-8 text-xs px-3 gap-1.5 bg-white border-indigo-300 text-indigo-900 hover:bg-indigo-100 font-semibold"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                {copiedInviteId === `temp-pw-${paTempPasswordResult.userId}` ? 'Password Copied!' : 'Copy Password'}
-              </Button>
-            </div>
           </div>
         )}
         {paActivationResult && activeTab !== 'company-details' && (
@@ -2403,7 +2324,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                               setCreateProjPaUserId('');
                               setCreateProjPaName('');
                               setCreateProjPaEmail('');
-                              setCreateProjPaSetupMethod('invite');
                               setShowCreateProjectModal(true);
                             }}
                             className="text-xs h-8 px-3 gap-1 font-semibold"
@@ -2713,7 +2633,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         setCreateProjPaUserId('');
                         setCreateProjPaName('');
                         setCreateProjPaEmail('');
-                        setCreateProjPaSetupMethod('invite');
                         setShowCreateProjectModal(true);
                       }}
                       className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-8 px-3 gap-1 font-semibold"
@@ -4105,7 +4024,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                           <option value="">
                             {isGlobalModalAction && (!modalTargetCompanyId || modalTargetCompanyId === '__create_new__')
                               ? '-- Select a Target Company above first --'
-                              : '-- Select governance user (or enter email below) --'}
+                              : '-- Select an existing user --'}
                           </option>
                           {createProjPaCandidates.map(u => (
                             <option key={u._id} value={u._id}>
@@ -4113,13 +4032,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                             </option>
                           ))}
                         </select>
-                        {!createProjPaUserId && (
-                          <Input
-                            type="email"
-                            placeholder="Or enter existing user's work email"
-                            value={createProjPaEmail}
-                            onChange={e => setCreateProjPaEmail(e.target.value)}
-                          />
+                        {createProjPaCandidates.length === 0 && !(isGlobalModalAction && (!modalTargetCompanyId || modalTargetCompanyId === '__create_new__')) && (
+                          <p className="text-[11px] text-slate-400">No existing users found for this company.</p>
                         )}
                       </div>
                     ) : (
@@ -4137,27 +4051,11 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                             onChange={e => setCreateProjPaEmail(e.target.value)}
                           />
                         </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <label className={`p-2 rounded-lg border text-[11px] cursor-pointer flex items-center gap-2 ${createProjPaSetupMethod === 'invite' ? 'border-blue-500 bg-blue-50 text-blue-900 font-bold' : 'border-slate-200 bg-white text-slate-600'
-                            }`}>
-                            <input
-                              type="radio"
-                              name="createProjPaSetupMethod"
-                              checked={createProjPaSetupMethod === 'invite'}
-                              onChange={() => setCreateProjPaSetupMethod('invite')}
-                            />
-                            <span>Email invitation</span>
-                          </label>
-                          <label className={`p-2 rounded-lg border text-[11px] cursor-pointer flex items-center gap-2 ${createProjPaSetupMethod === 'temp_password' ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-bold' : 'border-slate-200 bg-white text-slate-600'
-                            }`}>
-                            <input
-                              type="radio"
-                              name="createProjPaSetupMethod"
-                              checked={createProjPaSetupMethod === 'temp_password'}
-                              onChange={() => setCreateProjPaSetupMethod('temp_password')}
-                            />
-                            <span>Generate Temp Password</span>
-                          </label>
+                        <div className="p-2.5 rounded-lg border border-blue-200 bg-blue-50/70 text-[11px] text-blue-900 flex items-start gap-2">
+                          <Mail className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
+                          <p className="leading-relaxed">
+                            We’ll email a secure sign-in link that expires in {inviteExpiryDays} days so the Project Admin can set their own password. If email isn’t available, you’ll get a fallback link to copy and share.
+                          </p>
                         </div>
                       </div>
                     )}
@@ -5259,13 +5157,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     {paAssignmentSource === 'existing' ? (
                       <div className="space-y-2.5">
                         <div className="space-y-1">
-                          <Label className="text-xs font-bold text-slate-700">Select Governance Account</Label>
+                          <Label className="text-xs font-bold text-slate-700">Select User Account</Label>
                           <select
                             value={paSelectedUserId}
                             onChange={e => handleSelectPaCandidate(e.target.value)}
                             className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
                           >
-                            <option value="">-- Choose an existing user (or enter email below) --</option>
+                            <option value="">-- Choose an existing user --</option>
                             {modalCandList.map(u => (
                               <option key={u._id} value={u._id}>
                                 {u.name} ({u.email}) — {u.role}
@@ -5273,16 +5171,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                             ))}
                           </select>
                         </div>
-                        {!paSelectedUserId && (
-                          <div className="space-y-1">
-                            <Label className="text-xs font-bold text-slate-700">Or Enter Existing User Email</Label>
-                            <Input
-                              type="email"
-                              placeholder="user@company.com"
-                              value={paEmail}
-                              onChange={e => setPaEmail(e.target.value)}
-                            />
-                          </div>
+                        {modalCandList.length === 0 && (
+                          <p className="text-[11px] text-slate-400">No existing users found for this company.</p>
                         )}
                         <p className="text-[11px] text-slate-500">
                           Existing accounts are preserved without duplicating records or changing their global role or access to other projects.
@@ -5315,17 +5205,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         <div className="space-y-2 pt-1">
                           <Label className="text-xs font-bold text-slate-700 block">Account Setup Option *</Label>
                           <div className="grid grid-cols-1 gap-2.5">
-                            <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${paSetupMethod === 'invite'
-                              ? 'border-blue-500 bg-blue-50/70'
-                              : 'border-slate-200 hover:bg-slate-50'
-                              }`}>
-                              <input
-                                type="radio"
-                                name="paSetupMethod"
-                                checked={paSetupMethod === 'invite'}
-                                onChange={() => setPaSetupMethod('invite')}
-                                className="mt-0.5 text-blue-600"
-                              />
+                            <label className="p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 border-blue-500 bg-blue-50/70">
                               <div>
                                 <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                                   <Mail className="w-3.5 h-3.5 text-blue-600" />
@@ -5337,27 +5217,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                               </div>
                             </label>
 
-                            <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${paSetupMethod === 'temp_password'
-                              ? 'border-indigo-500 bg-indigo-50/70'
-                              : 'border-slate-200 hover:bg-slate-50'
-                              }`}>
-                              <input
-                                type="radio"
-                                name="paSetupMethod"
-                                checked={paSetupMethod === 'temp_password'}
-                                onChange={() => setPaSetupMethod('temp_password')}
-                                className="mt-0.5 text-indigo-600"
-                              />
-                              <div>
-                                <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                                  <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
-                                  Option B: Generate Temporary Password
-                                </span>
-                                <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                                  Automatically generates a strong 16-character temporary password displayed once with Copy Password. User must change it on first login. Never emailed or stored in plain text.
-                                </p>
-                              </div>
-                            </label>
                           </div>
                         </div>
                       </div>
