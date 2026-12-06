@@ -363,6 +363,7 @@ const createEnterpriseInvite = async (req, res) => {
       }
     } catch (err) {
       if (err.code === 11000) {
+        console.error('Duplicate invite key (single create):', err.keyPattern, err.keyValue);
         return res.status(409).json({
           message: `A pending ${roleLabel} invitation for ${cleanEmail} already exists. You can resend or revoke it from the dashboard.`
         });
@@ -1548,6 +1549,7 @@ const createBulkEnterpriseInvites = async (req, res) => {
         }
       } catch (saveErr) {
         if (saveErr.code === 11000) {
+          console.error('Duplicate invite key (bulk row):', row.email, saveErr.keyPattern, saveErr.keyValue);
           if (deliveryStatus === 'email_sent') emailSentCount--;
           invalidRows.push({ rowNum: row.rowNum, email: row.email, error: 'A pending invitation already exists for this email.' });
           continue;
