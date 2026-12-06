@@ -269,8 +269,17 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [inviteExpiryDays, setInviteExpiryDays] = useState(7);
   const [inviteExpiryDraft, setInviteExpiryDraft] = useState('7');
   const [savingExpiry, setSavingExpiry] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [errorMsg, setErrorMsgState] = useState('');
+  const [successMsg, setSuccessMsgState] = useState('');
+  // Mutually exclusive: setting a non-empty error clears any stale success toast and vice versa.
+  const setErrorMsg = (msg: string) => {
+    if (msg) setSuccessMsgState('');
+    setErrorMsgState(msg);
+  };
+  const setSuccessMsg = (msg: string) => {
+    if (msg) setErrorMsgState('');
+    setSuccessMsgState(msg);
+  };
   const [lastUpdated, setLastUpdated] = useState<string>('');
 
   // Modals state
@@ -5011,12 +5020,14 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   const fallbackLinks = bulkResult.results.filter(r => r.inviteLink);
                   return (
                     <div className="space-y-2">
-                      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[11px] text-emerald-800 space-y-1">
-                        <p className="font-bold">
-                          {emailed.length} invitation email{emailed.length === 1 ? '' : 's'} sent successfully
-                        </p>
-                        <p>Invitation links expire in {inviteExpiryDays} days.</p>
-                      </div>
+                      {emailed.length > 0 && (
+                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[11px] text-emerald-800 space-y-1">
+                          <p className="font-bold">
+                            {emailed.length} invitation email{emailed.length === 1 ? '' : 's'} sent successfully
+                          </p>
+                          <p>Invitation links expire in {inviteExpiryDays} days.</p>
+                        </div>
+                      )}
 
                       {fallbackLinks.length > 0 && (
                         <details className="border border-amber-200 bg-amber-50/60 rounded-lg p-3">
