@@ -1257,6 +1257,214 @@ const registerViaInvite = async (req, res) => {
   }
 };
 
+/**
+ * POST /api/invite/create-bulk
+ * Super Admin only. Creates one scoped governance invite per CSV row and emails it.
+ * Email delivery failures are recorded per row but do not roll back the invites.
+ */
+const createBulkEnterpriseInvites = async (req, res) => {
+  try {
+    const actor = req.user;
+    if (!actor) return res.status(401).json({ message: 'Authentication required.' });
+
+    const actorRole = String(actor.role || '').toLowerCase();
+    if (actorRole !== 'super_admin' && actorRole !== 'superadmin') {
+      return res.status(403).json({ message: 'Forbidden: bulk invitations are available to Super Admin only.' });
+    }
+
+    const { rows, role, companyId, projectId, projectIds = [] } = req.body || {};
+    const cleanRole = String(role || '').trim().toLowerCase();
+    const MAX_BULK_ROWS = 100;
+
+    if (!['company_admin', 'project_admin'].includes(cleanRole)) {
+      return res.status(400).json({ message: 'Bulk invitations support only company_admin or project_admin roles.' });
+    }
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return res.status(400).json({ message: 'rows array is required.' });
+    }
+    if (rows.length > MAX_BULK_ROWS) {
+      return res.status(400).json({ message: `A maximum of ${MAX_BULK_ROWS} invitations can be created at once.` });
+    }
+    if (!companyId) {
+      return res.status(400).json({ message: 'Company is required for bulk invitations.' });
+    }
+
+    const company = await Company.findById(companyId);
+    if (!company) return res.status(404).json({ message: 'Target company not found.' });
+
+    const targetProjectIds = Array.from(new Set(
+      (Array.isArray(projectIds) ? projectIds : [projectId]).filter(Boolean).map(String)
+    ));
+    const projectDocs = targetProjectIds.length > 0
+      ? await Project.find({ _id: { $in: targetProjectIds } }).select('name code companyId')
+      : [];
+    if (projectDocs.length !== targetProjectIds.length) {
+      return res.status(404).json({ message: 'One or more selected projects were not found.' });
+    }
+    if (projectDocs.some(p => String(p.companyId) !== String(companyId))) {
+      return res.status(400).json({ message: 'All selected projects must belong to the selected company.' });
+    }
+    if (cleanRole === 'project_admin' && targetProjectIds.length === 0) {
+      return res.status(400).json({ message: 'Select at least one project for Project Admin invitations.' });
+    }
+
+    const actorId = actor.userId || actor.id || actor._id;
+    const invalidRows = [];
+    const validRows = [];
+    const seenEmails = new Set();
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    rows.forEach((row, index) => {
+      const rowNum = index + 1;
+      const rowEmail = String(row?.email || '').trim().toLowerCase();
+      const rowName = String(row?.name || '').trim() || rowEmail.split('@')[0];
+      if (!emailPattern.test(rowEmail)) {
+        invalidRows.push({ rowNum, email: rowEmail, error: 'A valid email address is required.' });
+      } else if (seenEmails.has(rowEmail)) {
+        invalidRows.push({ rowNum, email: rowEmail, error: 'Duplicate email in this CSV.' });
+      } else {
+        seenEmails.add(rowEmail);
+        validRows.push({ rowNum, name: rowName, email: rowEmail });
+      }
+    });
+
+    // Avoid issuing a second live link to an email that already has a pending invite.
+    const existingInvites = validRows.length > 0
+      ? await EmployeeInvite.find({
+          email: { $in: validRows.map(r => r.email) },
+          registrationStatus: 'not_registered',
+          status: { $ne: 'revoked' }
+        }).select('email expiresAt')
+      : [];
+    const livePendingEmails = new Set(
+      existingInvites.filter(inv => !inv.expiresAt || new Date(inv.expiresAt) > new Date()).map(inv => inv.email)
+    );
+    const acceptedRows = [];
+    validRows.forEach(row => {
+      if (livePendingEmails.has(row.email)) {
+        invalidRows.push({ rowNum: row.rowNum, email: row.email, error: 'A pending invitation already exists for this email.' });
+      } else {
+        acceptedRows.push(row);
+      }
+    });
+
+    if (acceptedRows.length === 0) {
+      return res.status(400).json({
+        message: 'No valid invitation rows were supplied.',
+        created: 0,
+        failed: invalidRows.length,
+        results: [],
+        invalidRows
+      });
+    }
+
+    const expiryDays = await getInviteExpiryDays();
+    const projectNames = projectDocs.map(p => `${p.name} (${p.code})`);
+    const results = [];
+    let emailSentCount = 0;
+
+    for (const row of acceptedRows) {
+      const rawToken = generateSecureToken();
+      const tokenHash = hashToken(rawToken);
+      const expiresAt = buildExpiryDate(expiryDays);
+      const inviteLink = `${FRONTEND_URL}/register/${rawToken}`;
+      let deliveryStatus = 'link_copied';
+      let errorMessage = '';
+
+      if (isEmailConfigured()) {
+        try {
+          const emailRes = await sendInviteEmail({
+            email: row.email,
+            name: row.name,
+            inviteLink,
+            companyName: company.name,
+            projectNames,
+            role: cleanRole,
+            expiryDays
+          });
+          if (emailRes.sent) {
+            deliveryStatus = 'email_sent';
+            emailSentCount++;
+          } else {
+            deliveryStatus = 'delivery_failed';
+            errorMessage = emailRes.reason || 'Email delivery failed';
+          }
+        } catch (mailErr) {
+          deliveryStatus = 'delivery_failed';
+          errorMessage = mailErr.message;
+        }
+      }
+
+      const invite = await EmployeeInvite.create({
+        companyId: company._id,
+        projectId: targetProjectIds[0] || null,
+        projectIds: targetProjectIds,
+        name: row.name,
+        email: row.email,
+        role: cleanRole,
+        tokenHash,
+        expiresAt,
+        deliveryStatus,
+        errorMessage,
+        uploadedBy: actorId,
+        sentAt: deliveryStatus === 'email_sent' ? new Date() : null,
+        linkCopiedAt: deliveryStatus === 'link_copied' ? new Date() : null,
+        deliveryHistory: [{
+          channel: deliveryStatus === 'email_sent' ? 'email' : 'manual_copy',
+          event: deliveryStatus === 'email_sent' ? 'sent' : (deliveryStatus === 'delivery_failed' ? 'failed' : 'copied'),
+          timestamp: new Date(),
+          errorMessage,
+          adminId: actorId
+        }]
+      });
+
+      results.push({
+        _id: invite._id,
+        name: invite.name,
+        email: invite.email,
+        deliveryStatus,
+        errorMessage,
+        expiresAt: invite.expiresAt,
+        // Never expose a raw token once it has been emailed to the recipient.
+        ...(deliveryStatus === 'email_sent' ? {} : { inviteLink })
+      });
+    }
+
+    await AuditLog.create({
+      actor: {
+        userId: actorId,
+        name: actor.name || actor.email || 'Admin',
+        email: actor.email || 'admin@bper.test'
+      },
+      action: 'BULK_INVITATIONS_CREATED',
+      targetType: 'EmployeeInvite',
+      targetId: String(company._id),
+      description: `Bulk created ${results.length} ${cleanRole} invitation(s) for ${company.name} (${emailSentCount} emailed).`,
+      metadata: {
+        newValue: {
+          companyId: String(company._id),
+          projectIds: targetProjectIds,
+          role: cleanRole,
+          created: results.length,
+          emailSent: emailSentCount
+        }
+      }
+    });
+
+    return res.status(201).json({
+      message: `Created ${results.length} invitation(s) for ${company.name}${emailSentCount > 0 ? `; ${emailSentCount} emailed` : ''}.`,
+      created: results.length,
+      failed: invalidRows.length,
+      expiresInDays: expiryDays,
+      results,
+      invalidRows
+    });
+  } catch (err) {
+    console.error('createBulkEnterpriseInvites error:', err);
+    return res.status(500).json({ message: err.message });
+  }
+};
+
 // ─── LEGACY EMPLOYEE ROSTER BATCH HANDLERS (PRESERVED) ────────────────────────
 const uploadInviteList = async (req, res) => {
   try {
@@ -1343,6 +1551,7 @@ const getInviteStatus = async (req, res) => {
 
 module.exports = {
   createEnterpriseInvite,
+  createBulkEnterpriseInvites,
   listPlatformInvites,
   revokeInvite,
   resendEnterpriseInvite,

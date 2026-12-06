@@ -5,6 +5,7 @@ const { resolveTenantScope } = require('../middleware/tenantContext');
 const { requireRolesOrProjectRole } = require('../middleware/tenantAuth');
 const {
   createEnterpriseInvite,
+  createBulkEnterpriseInvites,
   listPlatformInvites,
   revokeInvite,
   resendEnterpriseInvite,
@@ -54,6 +55,12 @@ const resendLimiter = createRateLimiter({
   message: 'Resend rate limit exceeded. Please wait a minute before re-issuing invitations.'
 });
 
+const bulkLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 5, // 5 bulk batches per minute (up to 100 invites each)
+  message: 'Bulk invitation limit reached. Please wait a minute before creating more invitations.'
+});
+
 // ─── Public routes (no auth needed for invitation lookup & acceptance) ─────────
 router.get('/register/:token', validateLimiter, getInviteByToken);
 router.post('/register/:token', registrationLimiter, registerViaInvite);
@@ -63,6 +70,9 @@ router.post('/verify-email/:token', codeVerifyLimiter, verifyEmailCode);
 // ─── Enterprise Multi-Tenant Invitation Endpoints (Phase 2 & 3) ──────────────
 // POST /api/invite/create - Super Admin, Company Admin, Project Admin, Manager
 router.post('/create', verifyToken, createEnterpriseInvite);
+
+// POST /api/invite/create-bulk - Super Admin only (CSV batch)
+router.post('/create-bulk', verifyToken, bulkLimiter, createBulkEnterpriseInvites);
 
 // GET /api/invite/list - Super Admin (all), Company Admin (scoped to company), Project Admin (scoped to project)
 router.get('/list', verifyToken, listPlatformInvites);
