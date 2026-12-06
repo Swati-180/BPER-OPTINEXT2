@@ -789,6 +789,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         invalidRows: data.invalidRows || []
       });
       await fetchPlatformInvites();
+      const results = data.results || [];
+      const emailedCount = results.filter(r => r.deliveryStatus === 'email_sent').length;
+      const fallbackCount = results.filter(r => r.inviteLink).length;
+      if (fallbackCount === 0 && !(data.failed > 0) && (data.invalidRows || []).length === 0) {
+        setSuccessMsg(`${emailedCount} invitation email${emailedCount === 1 ? '' : 's'} sent successfully. Invitation links expire in ${inviteExpiryDays} days.`);
+        closeInviteModal();
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to create bulk invitations.');
     } finally {
@@ -4991,7 +4998,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     <div className="space-y-2">
                       <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[11px] text-emerald-800 space-y-1">
                         <p className="font-bold">
-                          {emailed.length} invitation(s) emailed • {fallbackLinks.length} created without email • {bulkResult.failed} row(s) skipped
+                          {emailed.length} invitation email{emailed.length === 1 ? '' : 's'} sent successfully
                         </p>
                         <p>Invitation links expire in {inviteExpiryDays} days.</p>
                       </div>
