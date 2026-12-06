@@ -128,6 +128,44 @@ async function runTestSuite() {
       assert.ok(Math.abs(new Date(invite.expiresAt).getTime() - expectedSingleExpiry) < 5000);
     });
 
+    // Re-inviting emails with live pending invites yields a specific 409 message, not the generic rows message.
+    const duplicateBulkRes = mockRes();
+    await createBulkEnterpriseInvites({
+      user: actor,
+      body: {
+        rows: [
+          { name: 'Bulk One', email: 'bulk.one@example.com' },
+          { name: 'Bulk Two', email: 'bulk.two@example.com' }
+        ],
+        role: 'project_admin',
+        companyId: String(company._id),
+        projectIds: [String(project._id)]
+      }
+    }, duplicateBulkRes);
+    assert.strictEqual(duplicateBulkRes.statusCode, 409);
+    assert.strictEqual(duplicateBulkRes.body.created, 0);
+    assert.ok(duplicateBulkRes.body.message.includes('pending Project Admin invitation already exists'), `Expected pending-duplicate message, got: ${duplicateBulkRes.body.message}`);
+    assert.ok(duplicateBulkRes.body.message.includes('bulk.one@example.com'), 'Message must name the pending email(s)');
+    assert.strictEqual(duplicateBulkRes.body.invalidRows.length, 2);
+
+    // Mixed pending-duplicate + invalid rows: pending-led message, still no invitations created.
+    const mixedBulkRes = mockRes();
+    await createBulkEnterpriseInvites({
+      user: actor,
+      body: {
+        rows: [
+          { name: 'Bulk One', email: 'bulk.one@example.com' },
+          { name: 'Bad Email', email: 'invalid' }
+        ],
+        role: 'project_admin',
+        companyId: String(company._id),
+        projectIds: [String(project._id)]
+      }
+    }, mixedBulkRes);
+    assert.strictEqual(mixedBulkRes.statusCode, 400);
+    assert.strictEqual(mixedBulkRes.body.created, 0);
+    assert.ok(mixedBulkRes.body.message.includes('already have a pending Project Admin invitation'), `Expected pending-led message, got: ${mixedBulkRes.body.message}`);
+
     // Non-super-admin cannot use the bulk endpoint.
     const forbiddenRes = mockRes();
     await createBulkEnterpriseInvites({

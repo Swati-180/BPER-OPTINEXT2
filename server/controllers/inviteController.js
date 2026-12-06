@@ -1336,8 +1336,10 @@ const createBulkEnterpriseInvites = async (req, res) => {
       existingInvites.filter(inv => !inv.expiresAt || new Date(inv.expiresAt) > new Date()).map(inv => inv.email)
     );
     const acceptedRows = [];
+    const pendingDuplicateEmails = [];
     validRows.forEach(row => {
       if (livePendingEmails.has(row.email)) {
+        pendingDuplicateEmails.push(row.email);
         invalidRows.push({ rowNum: row.rowNum, email: row.email, error: 'A pending invitation already exists for this email.' });
       } else {
         acceptedRows.push(row);
@@ -1345,8 +1347,21 @@ const createBulkEnterpriseInvites = async (req, res) => {
     });
 
     if (acceptedRows.length === 0) {
-      return res.status(400).json({
-        message: 'No valid invitation rows were supplied.',
+      const roleLabel = cleanRole === 'project_admin' ? 'Project Admin' : 'Company Admin';
+      let statusCode = 400;
+      let message = 'No valid invitation rows were supplied.';
+      if (pendingDuplicateEmails.length > 0) {
+        const emailList = pendingDuplicateEmails.slice(0, 3).join(', ')
+          + (pendingDuplicateEmails.length > 3 ? ` and ${pendingDuplicateEmails.length - 3} more` : '');
+        if (pendingDuplicateEmails.length === invalidRows.length) {
+          statusCode = 409;
+          message = `A pending ${roleLabel} invitation already exists for ${emailList}. Resend or revoke it from Access & Invitations.`;
+        } else {
+          message = `No invitations were created: ${pendingDuplicateEmails.length} row(s) already have a pending ${roleLabel} invitation (${emailList}); the remaining rows were invalid.`;
+        }
+      }
+      return res.status(statusCode).json({
+        message,
         created: 0,
         failed: invalidRows.length,
         results: [],
