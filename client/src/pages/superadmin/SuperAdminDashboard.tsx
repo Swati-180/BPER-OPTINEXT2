@@ -4931,14 +4931,19 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     rows={5}
                     className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-[11px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
                   />
-                  <div className="flex items-center gap-2">
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Please click <strong className="text-slate-700">Preview rows</strong> to verify the recipients’ names and emails before sending the invitations.
+                  </p>
+                  <div className="space-y-2">
                     <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer">
                       <Upload className="w-3.5 h-3.5" /> Choose CSV file
                       <input type="file" accept=".csv,.txt" onChange={handleBulkFileUpload} className="hidden" />
                     </label>
-                    <Button type="button" size="sm" variant="outline" onClick={previewBulkCsv} className="h-7 px-2 text-[11px]">
-                      Preview rows
-                    </Button>
+                    <div>
+                      <Button type="button" size="sm" variant="outline" onClick={previewBulkCsv} className="h-7 px-2 text-[11px]">
+                        Preview rows
+                      </Button>
+                    </div>
                   </div>
                 </div>
 
@@ -5037,7 +5042,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     </Button>
                     <Button
                       type="button"
-                      disabled={submittingBulk || bulkRows.length === 0 || (newInvite.role === 'project_admin' && newInvite.projectIds.length === 0)}
+                      disabled={submittingBulk || !bulkPreviewed || bulkRows.length === 0 || (newInvite.role === 'project_admin' && newInvite.projectIds.length === 0)}
                       onClick={handleBulkSubmit}
                       className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold disabled:opacity-50"
                     >
