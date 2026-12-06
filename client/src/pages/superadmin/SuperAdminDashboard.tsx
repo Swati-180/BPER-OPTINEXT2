@@ -376,6 +376,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
   // Bulk invitation state (super admin, CSV upload)
   const [inviteMode, setInviteMode] = useState<'single' | 'bulk'>('single');
+  const [inviteStage, setInviteStage] = useState<'role' | 'form'>('role');
+  const [inviteSlideDirection, setInviteSlideDirection] = useState<'forward' | 'back'>('forward');
   const [bulkCsvText, setBulkCsvText] = useState('');
   const [bulkRows, setBulkRows] = useState<Array<{ name: string; email: string; rowNum: number }>>([]);
   const [bulkInvalidRows, setBulkInvalidRows] = useState<Array<{ rowNum: number; error: string }>>([]);
@@ -396,8 +398,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     companyId?: string;
     projectIds?: string[];
     fromOnboarding?: boolean;
+    startAtForm?: boolean;
   } = {}) => {
-    setInviteMode(preset.mode || 'single');
+    const effectiveRole = preset.role || (preset.mode === 'bulk' ? 'project_admin' : newInvite.role);
+    setInviteMode(effectiveRole === 'project_admin' ? (preset.mode || 'single') : 'single');
+    setInviteStage(preset.fromOnboarding || preset.startAtForm ? 'form' : 'role');
+    setInviteSlideDirection('forward');
     setGeneratedInviteLink(null);
     setInviteResultOutcome(null);
     setBulkResult(null);
@@ -405,7 +411,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     if (preset.fromOnboarding) setOnboardingInvitePending(true);
     setNewInvite(prev => ({
       ...prev,
-      role: preset.role || prev.role,
+      role: effectiveRole,
       companyId: preset.companyId ?? prev.companyId,
       projectIds: preset.projectIds ?? (preset.companyId && preset.companyId !== prev.companyId ? [] : prev.projectIds),
       projectId: '',
@@ -414,19 +420,32 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     setShowInviteModal(true);
   };
 
-  const openCompanyAdminInviteModal = (companyId?: string, opts?: { returnToProjectsView?: boolean }) => {
+  const openCompanyAdminInviteModal = (companyId?: string, opts?: { returnToProjectsView?: boolean; startAtForm?: boolean }) => {
     if (opts?.returnToProjectsView) setShowProjectsViewModal(false);
     setInviteReturnToProjectsView(Boolean(opts?.returnToProjectsView));
     openInviteModal({
       mode: 'single',
       role: 'company_admin',
       companyId: companyId || companies[0]?._id || '',
-      projectIds: []
+      projectIds: [],
+      startAtForm: opts?.startAtForm
     });
+  };
+
+  const goToInviteForm = () => {
+    setInviteSlideDirection('forward');
+    setInviteStage('form');
+  };
+
+  const goToInviteRolePicker = () => {
+    setInviteSlideDirection('back');
+    setInviteStage('role');
   };
 
   const closeInviteModal = () => {
     setShowInviteModal(false);
+    setInviteStage('role');
+    setInviteSlideDirection('forward');
     setGeneratedInviteLink(null);
     setInviteResultOutcome(null);
     setOnboardingInvitePending(false);
@@ -436,21 +455,30 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     }
   };
 
-  const renderInviteScopeFields = () => (
+  const renderInviteRolePicker = () => (
     <div className="space-y-4">
       <div className="space-y-1.5">
         <Label className="text-xs font-bold text-slate-700">Role to assign *</Label>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {[
-            { value: 'company_admin', label: 'Company Admin', desc: 'Manage company settings, projects, and members.', Icon: Building2 },
-            { value: 'project_admin', label: 'Project Admin', desc: 'Manage assigned projects and their teams.', Icon: ShieldCheck }
+            { value: 'company_admin', label: 'Company Admin', desc: 'Manage company settings, projects, and members. Invite one person at a time.', Icon: Building2 },
+            { value: 'project_admin', label: 'Project Admin', desc: 'Manage assigned projects and their teams. Invite one person, or many via CSV.', Icon: ShieldCheck }
           ].map(option => {
             const selected = newInvite.role === option.value;
             return (
               <button
                 key={option.value}
                 type="button"
-                onClick={() => setNewInvite({ ...newInvite, role: option.value, projectIds: [], projectId: '' })}
+                onClick={() => {
+                  setNewInvite({ ...newInvite, role: option.value, projectIds: [], projectId: '' });
+                  if (option.value === 'company_admin') {
+                    setInviteMode('single');
+                    setBulkResult(null);
+                    setBulkPreviewed(false);
+                    setBulkRows([]);
+                    setBulkInvalidRows([]);
+                  }
+                }}
                 className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${selected ? 'border-blue-500 bg-blue-50/70' : 'border-slate-200 hover:bg-slate-50'}`}
               >
                 <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
@@ -464,6 +492,25 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         </div>
       </div>
 
+      <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+        <Button type="button" variant="outline" onClick={closeInviteModal} className="text-xs h-9">
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          onClick={goToInviteForm}
+          disabled={!newInvite.role}
+          className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-1.5 font-semibold disabled:opacity-50"
+        >
+          Continue
+          <ChevronRight className="w-3.5 h-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
+
+  const renderInviteScopeFields = () => (
+    <div className="space-y-4">
       <div className="space-y-1">
         <Label className="text-xs font-bold text-slate-700">Assign company *</Label>
         <select
@@ -896,14 +943,14 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
           setModalTargetCompanyId(data.company._id);
           setShowCreateProjectModal(true);
         } else if (targetModal === 'assign-admin') {
-          openCompanyAdminInviteModal(data.company._id);
+          openCompanyAdminInviteModal(data.company._id, { startAtForm: true });
         } else if (targetModal === 'assign-pa') {
           setPaCompanyLocked(false);
           setPaModalCompanyId(data.company._id);
           setPaSelectedProjectIds([]);
           setShowProjectAdminModal(true);
         } else if (targetModal === 'invite-modal') {
-          openInviteModal({ mode: inviteMode, companyId: data.company._id });
+          openInviteModal({ mode: inviteMode, companyId: data.company._id, startAtForm: true });
         }
         return;
       }
@@ -3823,9 +3870,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   const targetModal = returnToModalAfterCompany;
                   setReturnToModalAfterCompany(null);
                   if (targetModal === 'create-project') setShowCreateProjectModal(true);
-                  else if (targetModal === 'assign-admin') openCompanyAdminInviteModal(modalTargetCompanyId || undefined);
+                  else if (targetModal === 'assign-admin') openCompanyAdminInviteModal(modalTargetCompanyId || undefined, { startAtForm: true });
                   else if (targetModal === 'assign-pa') setShowProjectAdminModal(true);
-                  else if (targetModal === 'invite-modal') openInviteModal({ mode: inviteMode });
+                  else if (targetModal === 'invite-modal') openInviteModal({ mode: inviteMode, startAtForm: true });
                 }}
                 className="text-slate-400 hover:text-slate-600"
               >
@@ -3876,9 +3923,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     const targetModal = returnToModalAfterCompany;
                     setReturnToModalAfterCompany(null);
                     if (targetModal === 'create-project') setShowCreateProjectModal(true);
-                    else if (targetModal === 'assign-admin') openCompanyAdminInviteModal(modalTargetCompanyId || undefined);
+                    else if (targetModal === 'assign-admin') openCompanyAdminInviteModal(modalTargetCompanyId || undefined, { startAtForm: true });
                     else if (targetModal === 'assign-pa') setShowProjectAdminModal(true);
-                    else if (targetModal === 'invite-modal') openInviteModal({ mode: inviteMode });
+                    else if (targetModal === 'invite-modal') openInviteModal({ mode: inviteMode, startAtForm: true });
                   }}
                   className="text-xs h-9"
                 >
@@ -4794,13 +4841,14 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               </button>
             </div>
 
-            {!inviteResultOutcome && (
+            {!inviteResultOutcome && inviteStage === 'form' && newInvite.role === 'project_admin' && (
               <div className="flex gap-2 rounded-lg bg-slate-100 p-1">
                 {(['single', 'bulk'] as const).map(mode => (
                   <button
                     key={mode}
                     type="button"
                     onClick={() => {
+                      setInviteSlideDirection('forward');
                       setInviteMode(mode);
                       setBulkResult(null);
                     }}
@@ -4811,6 +4859,18 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     {mode === 'single' ? 'One person' : 'Many people (CSV)'}
                   </button>
                 ))}
+              </div>
+            )}
+
+            {!inviteResultOutcome && inviteStage === 'form' && !onboardingInvitePending && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Role: <strong className="text-slate-800">{newInvite.role === 'company_admin' ? 'Company Admin' : 'Project Admin'}</strong>
+                </span>
+                <Button type="button" variant="outline" size="sm" onClick={goToInviteRolePicker} className="text-[11px] h-7 px-2.5 gap-1.5 font-semibold">
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Change role
+                </Button>
               </div>
             )}
 
@@ -4872,6 +4932,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     onClick={() => {
                       setInviteResultOutcome(null);
                       setGeneratedInviteLink(null);
+                      setInviteStage('role');
+                      setInviteSlideDirection('forward');
                     }}
                     className="text-xs h-9 px-4 font-semibold"
                   >
@@ -4885,8 +4947,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </Button>
                 </div>
               </div>
+            ) : inviteStage === 'role' ? (
+              <div key="invite-role-picker" className={`animate-in fade-in ${inviteSlideDirection === 'back' ? 'slide-in-from-left-4' : 'slide-in-from-right-4'} duration-300`}>
+                {renderInviteRolePicker()}
+              </div>
             ) : inviteMode === 'single' ? (
-              <form onSubmit={handleCreateEnterpriseInvite} className="space-y-4">
+              <form onSubmit={handleCreateEnterpriseInvite} className="space-y-4 animate-in fade-in slide-in-from-right-4 duration-300">
                 {renderInviteScopeFields()}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -4944,7 +5010,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 </div>
               </form>
             ) : (
-              <div className="space-y-4">
+              <div className="space-y-4 animate-in fade-in slide-in-from-right-4 duration-300">
                 {renderInviteScopeFields()}
 
                 <div className="space-y-2">
