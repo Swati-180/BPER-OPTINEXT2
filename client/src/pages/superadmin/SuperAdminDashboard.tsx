@@ -1803,23 +1803,27 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
           </div>
         </header>
 
-        {/* Global Notifications */}
-        {errorMsg && (
-          <div className="bg-red-50 border-b border-red-200 px-8 py-3 text-xs text-red-800 flex items-center justify-between animate-fadeIn shrink-0">
-            <span className="flex items-center gap-2 font-medium">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-              {errorMsg}
-            </span>
-            <button onClick={() => setErrorMsg('')} className="text-red-500 hover:text-red-800 font-bold ml-4">✕</button>
-          </div>
-        )}
-        {successMsg && (
-          <div className="bg-emerald-50 border-b border-emerald-200 px-8 py-3 text-xs text-emerald-800 flex items-center justify-between animate-fadeIn shrink-0">
-            <span className="flex items-center gap-2 font-medium">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              {successMsg}
-            </span>
-            <button onClick={() => setSuccessMsg('')} className="text-emerald-500 hover:text-emerald-800 font-bold ml-4">✕</button>
+        {/* Global Notifications — floating toasts above modals (z-50) so errors set inside a modal stay visible */}
+        {(errorMsg || successMsg) && (
+          <div className="fixed bottom-4 right-4 z-[70] flex flex-col gap-2 pointer-events-none">
+            {errorMsg && (
+              <div className="pointer-events-auto w-full max-w-md bg-red-50 border border-red-200 rounded-xl shadow-lg px-4 py-3 text-xs text-red-800 flex items-center justify-between animate-fadeIn">
+                <span className="flex items-center gap-2 font-medium">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                  {errorMsg}
+                </span>
+                <button onClick={() => setErrorMsg('')} className="text-red-500 hover:text-red-800 font-bold ml-4">✕</button>
+              </div>
+            )}
+            {successMsg && (
+              <div className="pointer-events-auto w-full max-w-md bg-emerald-50 border border-emerald-200 rounded-xl shadow-lg px-4 py-3 text-xs text-emerald-800 flex items-center justify-between animate-fadeIn">
+                <span className="flex items-center gap-2 font-medium">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  {successMsg}
+                </span>
+                <button onClick={() => setSuccessMsg('')} className="text-emerald-500 hover:text-emerald-800 font-bold ml-4">✕</button>
+              </div>
+            )}
           </div>
         )}
         {paActivationResult && activeTab !== 'company-details' && (
