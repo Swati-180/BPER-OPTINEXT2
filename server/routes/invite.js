@@ -85,8 +85,8 @@ router.post('/:id/resend', verifyToken, resendLimiter, resendEnterpriseInvite);
 
 // ─── Existing Employee Roster Batch Invite Routes (Preserved 100%) ───────────
 router.post('/upload', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), uploadInviteList);
-router.post('/confirm', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), confirmInvites);
-router.post('/send', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), sendInvites);
+router.post('/confirm', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), bulkLimiter, confirmInvites);
+router.post('/send', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), bulkLimiter, sendInvites);
 router.post('/resend/:id', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), resendInvite);
 router.post('/:id/mark-copied', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), markInviteCopied);
 router.post('/:id/confirm-shared', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'], ['project_admin']), confirmInviteShared);
