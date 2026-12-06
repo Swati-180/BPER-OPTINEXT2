@@ -55,6 +55,11 @@ const createEnterpriseInvite = async (req, res) => {
     const cleanEmail = String(email).trim().toLowerCase();
     const displayName = String(name || '').trim() || cleanEmail.split('@')[0];
     const cleanRole = String(role).trim().toLowerCase();
+    const cleanDeliveryMethod = String(deliveryMethod || '').trim().toLowerCase();
+
+    if (cleanDeliveryMethod === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ message: 'A valid email address is required to send this invitation.' });
+    }
 
     // Disallow creation of Super Admin accounts via invitation
     if (cleanRole === 'super_admin' || cleanRole === 'superadmin') {
@@ -233,7 +238,7 @@ const createEnterpriseInvite = async (req, res) => {
     let errorMessage = '';
 
     // Handle Email Delivery if requested
-    if (deliveryMethod === 'email') {
+    if (cleanDeliveryMethod === 'email') {
       if (isEmailConfigured()) {
         try {
           const compDoc = targetCompanyId ? await Company.findById(targetCompanyId) : null;
@@ -282,7 +287,7 @@ const createEnterpriseInvite = async (req, res) => {
       sentAt: deliveryStatus === 'email_sent' ? new Date() : null,
       linkCopiedAt: deliveryStatus === 'link_copied' ? new Date() : null,
       deliveryHistory: [{
-        channel: deliveryMethod === 'email' ? 'email' : 'manual_copy',
+        channel: cleanDeliveryMethod === 'email' ? 'email' : 'manual_copy',
         event: deliveryStatus === 'email_sent' ? 'sent' : (deliveryStatus === 'delivery_failed' ? 'failed' : 'copied'),
         timestamp: new Date(),
         errorMessage,
@@ -300,7 +305,7 @@ const createEnterpriseInvite = async (req, res) => {
       action: 'INVITATION_CREATED',
       targetType: 'EmployeeInvite',
       targetId: String(newInvite._id),
-      description: `Invited ${cleanEmail} as ${cleanRole} (${deliveryMethod === 'email' ? 'Email' : 'Manual Link'}).`,
+      description: `Invited ${cleanEmail} as ${cleanRole} (${cleanDeliveryMethod === 'email' ? 'Email' : 'Manual Link'}).`,
       metadata: {
         companyId: targetCompanyId,
         projectId: targetProjectId,
@@ -312,7 +317,7 @@ const createEnterpriseInvite = async (req, res) => {
     // Determine clear response status message based on actual delivery outcome
     const expiryLabel = formatExpiryLabel(expiryDays);
     let responseMessage = 'Activation link generated successfully.';
-    if (deliveryMethod === 'email') {
+    if (cleanDeliveryMethod === 'email') {
       if (deliveryStatus === 'email_sent') {
         responseMessage = `Invitation created and email successfully dispatched to ${cleanEmail}.`;
       } else {

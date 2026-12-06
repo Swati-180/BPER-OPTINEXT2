@@ -364,7 +364,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     projectId: '',
     projectIds: [] as string[],
     department: '',
-    deliveryMethod: 'manual' as 'email' | 'manual' | ''
+    deliveryMethod: 'email' as 'email' | 'manual' | ''
   });
   const [submitting, setSubmitting] = useState(false);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
@@ -818,7 +818,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
           email: newAdmin.email,
           role: 'company_admin',
           companyId: effectiveCompanyId,
-          deliveryMethod: 'manual'
+          deliveryMethod: 'email'
         })
       });
 
@@ -1025,7 +1025,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         projectId: '',
         projectIds: [],
         department: '',
-        deliveryMethod: 'manual' as 'email' | 'manual' | ''
+        deliveryMethod: 'email' as 'email' | 'manual' | ''
       });
       fetchPlatformInvites();
     } catch (err: any) {
@@ -4804,7 +4804,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       {expiryLabel} Single-Use Activation Link Ready
                     </p>
                     <p className="text-[11px] text-blue-800">
-                      Copy and share this single-use link below so the recipient can create their password (valid for {inviteExpiryDays} days; email dispatch will automate once the official email API is integrated).
+                      Copy and share this single-use link below so the recipient can create their password (valid for {inviteExpiryDays} days).
                     </p>
                   </div>
                 )}
@@ -4961,7 +4961,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     {expiryLabel} Single-Use Activation Link
                   </p>
                   <p className="text-[11px] text-blue-800 mt-0.5">
-                    Generates a secure single-use link to copy and share with the recipient (email API ready for future integration).
+                    Sends an email to the recipient with a secure single-use link. If email delivery is unavailable, the link is shown here to copy and share.
                   </p>
                 </div>
 
@@ -4979,7 +4979,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     disabled={submitting}
                     className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold"
                   >
-                    {submitting ? 'Generating...' : 'Generate Activation Link'}
+                    {submitting ? 'Sending...' : 'Send Invitation'}
                   </Button>
                 </div>
               </form>
