@@ -213,6 +213,26 @@ interface CandidateUser {
   isActive?: boolean;
 }
 
+// Simple project-code derivation: first 3 letters of each alphabetic token
+// (numeric tokens kept whole), joined with underscores. E.g.
+// "Finance Operations 2026" -> "FIN_OPS_2026".
+function deriveProjectCode(name: string): string {
+  const tokens = String(name || '').toUpperCase().match(/[A-Z0-9]+/g) || [];
+  const parts = tokens.map(t => (/^\d+$/.test(t) ? t : t.slice(0, 3))).filter(Boolean);
+  return parts.join('_').slice(0, 30).replace(/_+$/, '') || 'PROJECT';
+}
+
+function uniquifyProjectCode(base: string, existingCodes: Set<string>): string {
+  if (!existingCodes.has(base)) return base;
+  let suffix = 2;
+  let candidate = `${base}_${suffix}`;
+  while (existingCodes.has(candidate)) {
+    suffix += 1;
+    candidate = `${base}_${suffix}`;
+  }
+  return candidate;
+}
+
 export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void }) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'overview' | 'companies' | 'company-details' | 'projects' | 'project-inspection' | 'access-invitations' | 'admins' | 'access' | 'invitations' | 'logs' | 'settings'>('overview');
@@ -1006,6 +1026,21 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     return () => { cancelled = true; };
   }, [showCreateProjectModal, isGlobalModalAction, modalTargetCompanyId, selectedCompany]);
 
+  const getProjectCodesForCompany = (companyId?: string | null) => {
+    const codes = new Set<string>();
+    if (!companyId) return codes;
+    const fromAll = allCompanyProjects.find(g => String(g.company?._id) === String(companyId))?.projects || [];
+    fromAll.forEach(p => { if (p.code) codes.add(String(p.code).toUpperCase()); });
+    if (String(selectedCompany?._id) === String(companyId)) {
+      companyProjects.forEach(p => { if (p.code) codes.add(String(p.code).toUpperCase()); });
+    }
+    return codes;
+  };
+
+  const effectiveCompanyIdForProject = isGlobalModalAction ? modalTargetCompanyId : (selectedCompany?._id || modalTargetCompanyId);
+  const finalProjectCode = newProject.code.trim().toUpperCase();
+  const isProjectCodeDuplicate = !!finalProjectCode && getProjectCodesForCompany(effectiveCompanyIdForProject).has(finalProjectCode);
+
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     const effectiveCompanyId = isGlobalModalAction ? modalTargetCompanyId : (selectedCompany?._id || modalTargetCompanyId);
@@ -1014,8 +1049,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       setErrorMsg('Please select a company for this project.');
       return;
     }
-    if (!newProject.name || !newProject.code || !newProject.department) {
-      setErrorMsg('Project Name, Code, and Department are required.');
+    if (!newProject.name || !newProject.department) {
+      setErrorMsg('Project Name and Department are required.');
+      return;
+    }
+    if (finalProjectCode && isProjectCodeDuplicate) {
+      setErrorMsg(`Project with code '${finalProjectCode}' already exists under this company.`);
       return;
     }
     if (createProjAssignPa) {
@@ -1035,6 +1074,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     try {
       const requestBody: any = {
         ...newProject,
+        code: finalProjectCode,
         companyId: effectiveCompanyId
       };
       if (createProjAssignPa) {
@@ -3966,18 +4006,31 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 <Input
                   placeholder="e.g. Finance Operations 2026"
                   value={newProject.name}
-                  onChange={e => setNewProject({ ...newProject, name: e.target.value })}
+                  onChange={e => {
+                    const nextName = e.target.value;
+                    const existingCodes = getProjectCodesForCompany(effectiveCompanyIdForProject);
+                    const prevDerived = deriveProjectCode(newProject.name);
+                    const prevAuto = uniquifyProjectCode(prevDerived, existingCodes);
+                    const autoUntouched = !newProject.code || newProject.code === prevDerived || newProject.code === prevAuto;
+                    setNewProject({
+                      ...newProject,
+                      name: nextName,
+                      code: autoUntouched ? uniquifyProjectCode(deriveProjectCode(nextName), existingCodes) : newProject.code
+                    });
+                  }}
                   required
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs font-bold text-slate-700">Project Code * (Scoped to Company)</Label>
+                <Label className="text-xs font-bold text-slate-700">Project Code (Auto-generated, Scoped to Company)</Label>
                 <Input
                   placeholder="e.g. FIN_OPS"
                   value={newProject.code}
                   onChange={e => setNewProject({ ...newProject, code: e.target.value.toUpperCase() })}
-                  required
                 />
+                {isProjectCodeDuplicate && (
+                  <p className="text-[11px] text-red-600 font-semibold mt-1">This project code is already used in this company. Please choose another.</p>
+                )}
               </div>
               <div className="space-y-1">
                 <Label className="text-xs font-bold text-slate-700">Department *</Label>
@@ -4108,7 +4161,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 </Button>
                 <Button
                   type="submit"
-                  disabled={submitting || (isGlobalModalAction && !modalTargetCompanyId)}
+                  disabled={submitting || (isGlobalModalAction && !modalTargetCompanyId) || isProjectCodeDuplicate}
                   className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold disabled:opacity-50"
                 >
                   {submitting ? 'Creating...' : 'Create Project'}
@@ -4591,8 +4644,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!onboardingProject.name || !onboardingProject.code || !onboardingProject.department) {
-                    setErrorMsg('Project Name, Code, and Department are required.');
+                  if (!onboardingProject.name || !onboardingProject.department) {
+                    setErrorMsg('Project Name and Department are required.');
+                    return;
+                  }
+                  const onboardingFinalCode = onboardingProject.code.trim().toUpperCase();
+                  if (onboardingFinalCode && getProjectCodesForCompany(onboardingCompany?._id).has(onboardingFinalCode)) {
+                    setErrorMsg(`Project with code '${onboardingFinalCode}' already exists under this company.`);
                     return;
                   }
                   setSubmitting(true);
@@ -4601,6 +4659,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       method: 'POST',
                       body: JSON.stringify({
                         ...onboardingProject,
+                        code: onboardingFinalCode,
                         companyId: onboardingCompany._id
                       })
                     });
@@ -4631,19 +4690,32 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     <Input
                       placeholder="e.g. Operations & Supply 2026"
                       value={onboardingProject.name}
-                      onChange={e => setOnboardingProject({ ...onboardingProject, name: e.target.value })}
+                      onChange={e => {
+                        const nextName = e.target.value;
+                        const existingCodes = getProjectCodesForCompany(onboardingCompany?._id);
+                        const prevDerived = deriveProjectCode(onboardingProject.name);
+                        const prevAuto = uniquifyProjectCode(prevDerived, existingCodes);
+                        const autoUntouched = !onboardingProject.code || onboardingProject.code === prevDerived || onboardingProject.code === prevAuto;
+                        setOnboardingProject({
+                          ...onboardingProject,
+                          name: nextName,
+                          code: autoUntouched ? uniquifyProjectCode(deriveProjectCode(nextName), existingCodes) : onboardingProject.code
+                        });
+                      }}
                       required
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <Label className="text-xs font-bold text-slate-700">Project Code *</Label>
+                      <Label className="text-xs font-bold text-slate-700">Project Code (Auto-generated)</Label>
                       <Input
                         placeholder="e.g. OPS_2026"
                         value={onboardingProject.code}
                         onChange={e => setOnboardingProject({ ...onboardingProject, code: e.target.value.toUpperCase() })}
-                        required
                       />
+                      {onboardingProject.code.trim() && getProjectCodesForCompany(onboardingCompany?._id).has(onboardingProject.code.trim().toUpperCase()) && (
+                        <p className="text-[11px] text-red-600 font-semibold mt-1">This project code is already used in this company. Please choose another.</p>
+                      )}
                     </div>
                     <div className="space-y-1">
                       <Label className="text-xs font-bold text-slate-700">Department *</Label>
