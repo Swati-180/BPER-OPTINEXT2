@@ -166,6 +166,91 @@ async function runTestSuite() {
     assert.strictEqual(mixedBulkRes.body.created, 0);
     assert.ok(mixedBulkRes.body.message.includes('already have a pending Project Admin invitation'), `Expected pending-led message, got: ${mixedBulkRes.body.message}`);
 
+    // Scoped uniqueness: same email may be invited for a different project (same company/role)
+    // and as Company Admin for a different company, but not twice for the same scope.
+    const projectBeta = await Project.create({
+      companyId: company._id,
+      name: 'Project Beta',
+      code: 'PB',
+      department: 'HR Operations',
+      createdBy: actorId
+    });
+    const otherCompany = await Company.create({ name: 'Other Co', code: 'OTH', createdBy: actorId });
+
+    const diffProjectRes = mockRes();
+    await createEnterpriseInvite({
+      user: actor,
+      body: {
+        name: 'Bulk One',
+        email: 'bulk.one@example.com',
+        role: 'project_admin',
+        companyId: String(company._id),
+        projectIds: [String(projectBeta._id)],
+        deliveryMethod: 'manual'
+      }
+    }, diffProjectRes);
+    assert.strictEqual(diffProjectRes.statusCode, 201, `Different-project invite must be allowed: ${diffProjectRes.body?.message}`);
+
+    const diffCompanyRes = mockRes();
+    await createEnterpriseInvite({
+      user: actor,
+      body: {
+        name: 'Solo Admin',
+        email: 'solo.admin@example.com',
+        role: 'company_admin',
+        companyId: String(otherCompany._id),
+        deliveryMethod: 'manual'
+      }
+    }, diffCompanyRes);
+    assert.strictEqual(diffCompanyRes.statusCode, 201, `Different-company invite must be allowed: ${diffCompanyRes.body?.message}`);
+
+    const sameScopeRes = mockRes();
+    await createEnterpriseInvite({
+      user: actor,
+      body: {
+        name: 'Bulk One',
+        email: 'bulk.one@example.com',
+        role: 'project_admin',
+        companyId: String(company._id),
+        projectIds: [String(project._id)],
+        deliveryMethod: 'manual'
+      }
+    }, sameScopeRes);
+    assert.strictEqual(sameScopeRes.statusCode, 409);
+    assert.ok(sameScopeRes.body.message.includes('pending Project Admin invitation for bulk.one@example.com already exists'), `Expected scoped 409 message, got: ${sameScopeRes.body.message}`);
+
+    // Expired scoped invite is reused (archived + reset) instead of a duplicate-key failure.
+    const expiredInvite = await EmployeeInvite.create({
+      name: 'Expired PA',
+      email: 'expired.pa@example.com',
+      role: 'project_admin',
+      companyId: company._id,
+      projectId: project._id,
+      projectIds: [project._id],
+      tokenHash: 'expired-token-hash',
+      expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      registrationStatus: 'not_registered',
+      deliveryStatus: 'link_copied',
+      uploadedBy: actorId
+    });
+    const expiredBulkRes = mockRes();
+    await createBulkEnterpriseInvites({
+      user: actor,
+      body: {
+        rows: [{ name: 'Expired PA', email: 'expired.pa@example.com' }],
+        role: 'project_admin',
+        companyId: String(company._id),
+        projectIds: [String(project._id)]
+      }
+    }, expiredBulkRes);
+    assert.strictEqual(expiredBulkRes.statusCode, 201, `Expired scoped invite must be reusable: ${expiredBulkRes.body?.message}`);
+    assert.strictEqual(expiredBulkRes.body.created, 1);
+    const reusedInvite = await EmployeeInvite.findById(expiredInvite._id);
+    assert.notStrictEqual(reusedInvite.tokenHash, 'expired-token-hash');
+    assert.ok(reusedInvite.lifecycleHistory.some(h => h.reason === 'reinvited'), 'Reused invite must archive prior lifecycle');
+    assert.ok(new Date(reusedInvite.expiresAt).getTime() > Date.now());
+    assert.strictEqual(await EmployeeInvite.countDocuments({ email: 'expired.pa@example.com' }), 1);
+
     // Non-super-admin cannot use the bulk endpoint.
     const forbiddenRes = mockRes();
     await createBulkEnterpriseInvites({

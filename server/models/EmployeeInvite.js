@@ -120,6 +120,17 @@ employeeInviteSchema.pre('save', function (next) {
   next();
 });
 
+// Scoped uniqueness: the same email may be invited again for a different company,
+// or (for project-scoped roles) a different project in the same company.
+employeeInviteSchema.index(
+  { email: 1, companyId: 1, role: 1 },
+  { unique: true, partialFilterExpression: { role: 'company_admin' }, name: 'uniq_company_admin_invite' }
+);
+employeeInviteSchema.index(
+  { email: 1, companyId: 1, projectId: 1, role: 1 },
+  { unique: true, partialFilterExpression: { role: { $in: ['project_admin', 'manager', 'employee'] } }, name: 'uniq_project_invite' }
+);
+
 // Helper static to hash tokens
 employeeInviteSchema.statics.hashToken = function (token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
