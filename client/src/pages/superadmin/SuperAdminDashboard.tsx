@@ -1926,17 +1926,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     className="border-slate-300 text-slate-700 hover:bg-slate-100 text-xs h-9 px-3.5 gap-2 font-semibold rounded-lg shadow-xs"
                   >
                     <UserCheck className="w-4 h-4 text-amber-600" />
-                    Invite Company Admin
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openAssignProjectAdminModal(companies[0]?._id, 'new', false)}
-                    disabled={companies.length === 0}
-                    className="border-indigo-200 bg-indigo-50/40 text-indigo-800 hover:bg-indigo-100/70 text-xs h-9 px-3.5 gap-2 font-semibold rounded-lg shadow-xs disabled:opacity-50"
-                  >
-                    <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                    Create Project Admin
+                    Invite Admin
                   </Button>
                   <Button
                     variant="outline"
@@ -2591,7 +2581,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     className="text-xs h-9 px-3.5 gap-1.5 font-bold border-slate-300 text-slate-700"
                   >
                     <UserPlus className="w-4 h-4 text-amber-600" />
-                    Invite Company Admin
+                    Invite Admin
                   </Button>
                   <Button
                     size="sm"
@@ -3379,7 +3369,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-2 font-bold rounded-lg shadow-sm"
                     >
                       <UserPlus className="w-4 h-4" />
-                      Invite Company Admin
+                      Invite Admin
                     </Button>
                   </div>
 
