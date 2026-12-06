@@ -4948,11 +4948,11 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 </div>
               </div>
             ) : inviteStage === 'role' ? (
-              <div key="invite-role-picker" className={`animate-in fade-in ${inviteSlideDirection === 'back' ? 'slide-in-from-left-4' : 'slide-in-from-right-4'} duration-300`}>
+              <div key="invite-role-picker" className={`animate-in fade-in ${inviteSlideDirection === 'back' ? 'slide-in-from-left-4' : 'slide-in-from-right-4'} invite-stage-slide`}>
                 {renderInviteRolePicker()}
               </div>
             ) : inviteMode === 'single' ? (
-              <form onSubmit={handleCreateEnterpriseInvite} className="space-y-4 animate-in fade-in slide-in-from-right-4 duration-300">
+              <form onSubmit={handleCreateEnterpriseInvite} className="space-y-4 animate-in fade-in slide-in-from-right-4 invite-stage-slide">
                 {renderInviteScopeFields()}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -5010,7 +5010,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 </div>
               </form>
             ) : (
-              <div className="space-y-4 animate-in fade-in slide-in-from-right-4 duration-300">
+              <div className="space-y-4 animate-in fade-in slide-in-from-right-4 invite-stage-slide">
                 {renderInviteScopeFields()}
 
                 <div className="space-y-2">
