@@ -138,8 +138,10 @@ MONGODB_URI=<your_mongodb_connection_string>
 JWT_SECRET=<your_strong_jwt_secret>
 PORT=5000
 NODE_ENV=development
-GMAIL_USER=<your_gmail@gmail.com>
-GMAIL_APP_PASSWORD=<your_gmail_app_password>
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=<your_gmail@gmail.com>
+SMTP_PASS=<your_gmail_app_password>
 FRONTEND_URL=http://localhost:3001
 ```
 
@@ -175,8 +177,8 @@ Frontend default URL: `http://localhost:3000`
 - `JWT_SECRET`: Secret key used to sign JWT tokens.
 - `PORT`: API port (default: `5000`).
 - `NODE_ENV`: Runtime mode.
-- `GMAIL_USER`: Gmail address used to send platform emails (WDT notifications, employee invites).
-- `GMAIL_APP_PASSWORD`: Gmail App Password for SMTP (requires 2-Step Verification on the Google account).
+- `SMTP_USER`: Gmail address used to send platform emails (WDT notifications, employee invites).
+- `SMTP_PASS`: Gmail App Password for SMTP (requires 2-Step Verification on the Google account). `SMTP_HOST` defaults to `smtp.gmail.com`.
 - `FRONTEND_URL`: Public frontend URL used in email links (default: `http://localhost:3001`).
 
 ### Client (`client/.env`)
@@ -246,8 +248,8 @@ Do not commit credentials or secrets to source control.
 | `NODE_ENV` | Yes | Set to `production` |
 | `CORS_ORIGIN` | Yes | Deployed frontend URL (e.g. `https://your-app.vercel.app`) |
 | `FRONTEND_URL` | Yes | Same frontend URL — used in email links |
-| `GMAIL_USER` | For email | Gmail sender address |
-| `GMAIL_APP_PASSWORD` | For email | Gmail App Password |
+| `SMTP_USER` | For email | Gmail sender address |
+| `SMTP_PASS` | For email | Gmail App Password |
 
 **Frontend** (Vercel / Azure Static Web Apps):
 

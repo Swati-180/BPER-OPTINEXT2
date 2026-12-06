@@ -712,14 +712,10 @@ async function runProjectAdminAccessControlTests() {
     // ─── Scenario 8: Secure Activation Workflow for Newly Created Project Admin ──
     console.log('[Scenario 8] Verifying secure activation workflow, resend, project sync, and single-use link...');
     // Ensure no SMTP configured initially to verify clear delivery failure reporting + fallback link
-    const prevEmailUser = process.env.EMAIL_USER;
-    const prevEmailPass = process.env.EMAIL_PASS;
-    const prevGmailUser = process.env.GMAIL_USER;
-    const prevGmailPass = process.env.GMAIL_APP_PASSWORD;
-    delete process.env.EMAIL_USER;
-    delete process.env.EMAIL_PASS;
-    delete process.env.GMAIL_USER;
-    delete process.env.GMAIL_APP_PASSWORD;
+    const prevSmtpUser = process.env.SMTP_USER;
+    const prevSmtpPass = process.env.SMTP_PASS;
+    delete process.env.SMTP_USER;
+    delete process.env.SMTP_PASS;
 
     const createNewPa = await requestJson(baseUrl, 'POST', `/api/companies/${comp1._id}/project-admins`, {
       token: superLogin.token,
@@ -945,9 +941,8 @@ async function runProjectAdminAccessControlTests() {
         return { messageId: 'test-msg-id-1', accepted: [mail.to], response: '250 OK' };
       }
     });
-    process.env.EMAIL_HOST = 'smtp.test.local';
-    process.env.EMAIL_USER = 'noreply@bper.test';
-    process.env.EMAIL_PASS = 'mock-app-pass';
+    process.env.SMTP_USER = 'noreply@bper.test';
+    process.env.SMTP_PASS = 'mock-app-pass';
 
     try {
       const smtpCreateRes = await requestJson(baseUrl, 'POST', `/api/companies/${comp1._id}/project-admins`, {
@@ -990,11 +985,8 @@ async function runProjectAdminAccessControlTests() {
       assert.strictEqual(smtpLogin.user.isProjectAdmin, true);
     } finally {
       nodemailer.createTransport = origCreateTransport;
-      if (prevEmailUser !== undefined) process.env.EMAIL_USER = prevEmailUser; else delete process.env.EMAIL_USER;
-      if (prevEmailPass !== undefined) process.env.EMAIL_PASS = prevEmailPass; else delete process.env.EMAIL_PASS;
-      if (prevGmailUser !== undefined) process.env.GMAIL_USER = prevGmailUser; else delete process.env.GMAIL_USER;
-      if (prevGmailPass !== undefined) process.env.GMAIL_APP_PASSWORD = prevGmailPass; else delete process.env.GMAIL_APP_PASSWORD;
-      delete process.env.EMAIL_HOST;
+      if (prevSmtpUser !== undefined) process.env.SMTP_USER = prevSmtpUser; else delete process.env.SMTP_USER;
+      if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass; else delete process.env.SMTP_PASS;
     }
 
     // ─── Scenario 11: Company Creation -> Project Creation -> Auto-Scoped PA ─

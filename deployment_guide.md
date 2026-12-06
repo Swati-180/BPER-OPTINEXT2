@@ -37,5 +37,5 @@ The backend uses:
 ## Security Notes
 
 - Never commit real credentials to source control.
-- Store `GMAIL_APP_PASSWORD`, `JWT_SECRET`, and `MONGODB_URI` as platform secrets.
+- Store `SMTP_PASS` (Gmail App Password), `JWT_SECRET`, and `MONGODB_URI` as platform secrets.
 - Use a dedicated Gmail account or Google Workspace sender for production email.

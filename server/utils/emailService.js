@@ -11,8 +11,9 @@
  *   2. Go to myaccount.google.com/apppasswords
  *   3. Create a new App Password → Name it "BPER Server" → copy the 16-char key
  *   4. In server/.env set:
- *        GMAIL_USER=your_gmail@gmail.com
- *        GMAIL_APP_PASSWORD=xxxx xxxx xxxx xxxx   (the 16-char key, spaces OK)
+ *        SMTP_HOST=smtp.gmail.com
+ *        SMTP_USER=your_gmail@gmail.com
+ *        SMTP_PASS=xxxx xxxx xxxx xxxx   (the 16-char key, spaces OK)
  */
 
 const nodemailer = require('nodemailer');
@@ -34,13 +35,12 @@ function stripWrappingQuotes(value) {
 }
 
 function getEmailCredentials() {
-  // Support generic SMTP standard variables first, with backwards compatibility for GMAIL_* vars
-  const host = stripWrappingQuotes(process.env.EMAIL_HOST) || (process.env.GMAIL_USER ? 'smtp.gmail.com' : null);
-  const port = parseInt(stripWrappingQuotes(process.env.EMAIL_PORT) || '587', 10);
-  const secure = stripWrappingQuotes(process.env.EMAIL_SECURE) === 'true' || port === 465;
-  const user = stripWrappingQuotes(process.env.EMAIL_USER || process.env.GMAIL_USER);
-  const pass = stripWrappingQuotes(process.env.EMAIL_PASS || process.env.GMAIL_APP_PASSWORD || '').replace(/\s/g, '');
-  const rawFrom = stripWrappingQuotes(process.env.EMAIL_FROM);
+  const host = stripWrappingQuotes(process.env.SMTP_HOST) || 'smtp.gmail.com';
+  const port = parseInt(stripWrappingQuotes(process.env.SMTP_PORT) || '587', 10);
+  const secure = port === 465;
+  const user = stripWrappingQuotes(process.env.SMTP_USER);
+  const pass = stripWrappingQuotes(process.env.SMTP_PASS || '').replace(/\s/g, '');
+  const rawFrom = stripWrappingQuotes(process.env.SMTP_FROM);
   const from = rawFrom || (user ? `"BPER Platform" <${user}>` : '"BPER Platform" <no-reply@bper.local>');
 
   return { host, port, secure, user, pass, from };
@@ -56,19 +56,12 @@ function getTransporter() {
 
   const signature = `${host}|${port}|${secure}|${user}|${pass.length}`;
   if (!_transporter || _transporterSignature !== signature) {
-    if (host) {
-      _transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure,
-        auth: { user, pass },
-      });
-    } else {
-      _transporter = nodemailer.createTransport({
-        service: 'gmail',
-        auth: { user, pass },
-      });
-    }
+    _transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      auth: { user, pass },
+    });
     _transporterSignature = signature;
   }
   return _transporter;
