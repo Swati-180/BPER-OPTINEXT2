@@ -14,13 +14,19 @@ const {
  * Create a new project under a company.
  * Requires Super Admin, Company Admin, or Project Admin with canCreateProjects: true.
  */
+function generateProjectCode(name) {
+  const tokens = String(name || '').toUpperCase().match(/[A-Z0-9]+/g) || [];
+  const parts = tokens.map(t => (/^\d+$/.test(t) ? t : t.slice(0, 3))).filter(Boolean);
+  return parts.join('_').slice(0, 30).replace(/_+$/, '') || 'PROJECT';
+}
+
 const createProject = async (req, res) => {
   try {
     const { companyId, name, code, department, description, projectAdmin } = req.body;
 
-    if (!companyId || !name || !code || !department) {
+    if (!companyId || !name || !department) {
       return res.status(400).json({
-        message: 'companyId, name, code, and department are required.'
+        message: 'companyId, name, and department are required.'
       });
     }
 
@@ -33,12 +39,22 @@ const createProject = async (req, res) => {
       return res.status(400).json({ message: 'Cannot create project under an inactive company.' });
     }
 
-    const normalizedCode = code.trim().toUpperCase();
-    const existing = await Project.findOne({ companyId, code: normalizedCode });
-    if (existing) {
-      return res.status(409).json({
-        message: `Project with code '${normalizedCode}' already exists under this company.`
-      });
+    let normalizedCode = String(code || '').trim().toUpperCase();
+    if (!normalizedCode) {
+      const baseCode = generateProjectCode(name);
+      normalizedCode = baseCode;
+      let suffix = 2;
+      while (await Project.findOne({ companyId, code: normalizedCode })) {
+        normalizedCode = `${baseCode}_${suffix}`;
+        suffix += 1;
+      }
+    } else {
+      const existing = await Project.findOne({ companyId, code: normalizedCode });
+      if (existing) {
+        return res.status(409).json({
+          message: `Project with code '${normalizedCode}' already exists under this company.`
+        });
+      }
     }
 
     const actorId = req.user.userId || req.user.id || req.user._id;

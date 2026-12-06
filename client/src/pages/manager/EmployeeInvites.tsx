@@ -10,7 +10,6 @@ interface Invite {
   _id: string;
   name: string;
   email: string;
-  employeeId?: string;
   status: 'pending' | 'sent' | 'registered' | 'failed';
   deliveryStatus?: 'pending' | 'email_sent' | 'link_copied' | 'manually_shared' | 'delivery_failed' | 'unknown';
   registrationStatus?: 'not_registered' | 'registered' | 'expired' | 'registration_failed';
@@ -26,49 +25,50 @@ interface Invite {
   errorMessage?: string;
 }
 
-type ParsedRow = { name: string; email: string; employeeId?: string; rowNum: number; error?: string };
+type ParsedRow = { name: string; email: string; rowNum: number; error?: string };
 
-const DELIVERY_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
-  pending: { label: 'Pending Dispatch', color: 'bg-slate-100 text-slate-700', icon: Clock },
-  email_sent: { label: 'Email Sent', color: 'bg-blue-100 text-blue-700', icon: Mail },
-  link_copied: { label: 'Link Copied', color: 'bg-indigo-100 text-indigo-700', icon: Copy },
-  manually_shared: { label: 'Manually Shared', color: 'bg-purple-100 text-purple-700', icon: CheckCircle },
-  delivery_failed: { label: 'Delivery Failed', color: 'bg-red-100 text-red-700', icon: XCircle },
-  unknown: { label: 'Direct / Legacy', color: 'bg-slate-100 text-slate-600', icon: Users },
+type BulkResult = {
+  created: number;
+  failed: number;
+  results: Array<{ _id: string; name: string; email: string; deliveryStatus: string; errorMessage?: string; inviteLink?: string }>;
+  invalidRows: Array<{ rowNum: number; email?: string; error: string }>;
 };
 
-const REGISTRATION_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
-  not_registered: { label: 'Awaiting Signup', color: 'bg-amber-100 text-amber-800', icon: Clock },
-  registered: { label: 'Registered', color: 'bg-emerald-100 text-emerald-800', icon: CheckCircle },
+const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
+  accepted: { label: 'Accepted', color: 'bg-emerald-100 text-emerald-800', icon: CheckCircle },
+  registration_failed: { label: 'Registration Failed', color: 'bg-red-100 text-red-800', icon: XCircle },
   expired: { label: 'Expired', color: 'bg-rose-100 text-rose-800', icon: AlertCircle },
-  registration_failed: { label: 'Reg. Failed', color: 'bg-red-100 text-red-800', icon: XCircle },
+  delivery_failed: { label: 'Delivery Failed', color: 'bg-red-100 text-red-700', icon: XCircle },
+  link_copied: { label: 'Link Copied', color: 'bg-indigo-100 text-indigo-700', icon: Copy },
+  awaiting_signup: { label: 'Awaiting Signup', color: 'bg-amber-100 text-amber-800', icon: Clock },
+  pending: { label: 'Pending Dispatch', color: 'bg-slate-100 text-slate-700', icon: Clock },
 };
 
-function DualStatusPills({ invite }: { invite: Invite }) {
-  // Normalize delivery status
-  const dKey = invite.deliveryStatus || (invite.sentAt ? 'email_sent' : (invite.status === 'failed' ? 'delivery_failed' : (invite.status === 'sent' ? 'email_sent' : (invite.status === 'registered' ? 'unknown' : 'pending'))));
-  const dConf = DELIVERY_CONFIG[dKey] || DELIVERY_CONFIG.pending;
-  const DIcon = dConf.icon;
-
-  // Normalize registration status
+// Show exactly one status, derived by lifecycle precedence:
+// accepted > registration failed > expired > delivery failed > link copied > awaiting signup > pending.
+function StatusPill({ invite }: { invite: Invite }) {
   const isReg = invite.registrationStatus === 'registered' || invite.status === 'registered';
   const isFailed = invite.registrationStatus === 'registration_failed';
   const isExpired = !isReg && !isFailed && (invite.registrationStatus === 'expired' || (invite.expiresAt ? new Date(invite.expiresAt) < new Date() : false));
-  const rKey = isReg ? 'registered' : (isFailed ? 'registration_failed' : (isExpired ? 'expired' : 'not_registered'));
-  const rConf = REGISTRATION_CONFIG[rKey] || REGISTRATION_CONFIG.not_registered;
-  const RIcon = rConf.icon;
+  const isDeliveryFailed = invite.deliveryStatus === 'delivery_failed' || invite.status === 'failed';
+  const isLinkCopied = invite.deliveryStatus === 'link_copied';
+  const isSent = invite.deliveryStatus === 'email_sent' || invite.deliveryStatus === 'manually_shared' || invite.status === 'sent' || Boolean(invite.sentAt);
+
+  const sKey = isReg ? 'accepted'
+    : isFailed ? 'registration_failed'
+    : isExpired ? 'expired'
+    : isDeliveryFailed ? 'delivery_failed'
+    : isLinkCopied ? 'link_copied'
+    : isSent ? 'awaiting_signup'
+    : 'pending';
+  const sConf = STATUS_CONFIG[sKey];
+  const SIcon = sConf.icon;
 
   return (
-    <div className="flex flex-col gap-1 items-start">
-      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${dConf.color}`}>
-        <DIcon size={10} />
-        {dConf.label}
-      </span>
-      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${rConf.color}`}>
-        <RIcon size={10} />
-        {rConf.label}
-      </span>
-    </div>
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${sConf.color}`}>
+      <SIcon size={10} />
+      {sConf.label}
+    </span>
   );
 }
 
@@ -76,7 +76,6 @@ export default function EmployeeInvites() {
   const [invites, setInvites] = useState<Invite[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>('all');
-  const [sendingAll, setSendingAll] = useState(false);
   const [sendAllResult, setSendAllResult] = useState<string | null>(null);
   const [tab, setTab] = useState<'status' | 'upload'>('status');
   const [copied, setCopied] = useState<string | null>(null);
@@ -87,8 +86,8 @@ export default function EmployeeInvites() {
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [invalidRows, setInvalidRows] = useState<ParsedRow[]>([]);
   const [previewDone, setPreviewDone] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [confirmResult, setConfirmResult] = useState<string | null>(null);
+  const [sendingInvites, setSendingInvites] = useState(false);
+  const [bulkResult, setBulkResult] = useState<BulkResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadInvites = async () => {
@@ -191,6 +190,9 @@ export default function EmployeeInvites() {
     return true;
   });
 
+  const bulkEmailedCount = bulkResult?.results.filter(r => r.deliveryStatus === 'email_sent').length || 0;
+  const bulkFallbackLinks = bulkResult?.results.filter(r => r.inviteLink) || [];
+
   const copyLink = async (link: string, id: string) => {
     try {
       await navigator.clipboard.writeText(link);
@@ -201,30 +203,6 @@ export default function EmployeeInvites() {
       await loadInvites();
     } catch (e) {
       console.error('Failed to copy link or record event', e);
-    }
-  };
-
-  const handleConfirmShared = async (id: string) => {
-    try {
-      await apiFetch(`/invite/${id}/confirm-shared`, { method: 'POST' });
-      await loadInvites();
-    } catch (e) {
-      alert('Failed to confirm manual share');
-    }
-  };
-
-  const handleSendAll = async () => {
-    setSendingAll(true);
-    setSendAllResult(null);
-    try {
-      const res = await apiFetch('/invite/send', { method: 'POST' });
-      const data = await res.json();
-      setSendAllResult(data.message || 'Done');
-      await loadInvites();
-    } catch (e) {
-      setSendAllResult('Failed to send invites.');
-    } finally {
-      setSendingAll(false);
     }
   };
 
@@ -258,12 +236,10 @@ export default function EmployeeInvites() {
     // Detect header layout if present
     let nameIdx = 0;
     let emailIdx = 1;
-    let empIdIdx = 2;
     if (hasHeader) {
       const headers = firstLine.split(',').map(s => s.trim().replace(/^"|"$/g, ''));
       nameIdx = headers.findIndex(h => h.includes('name'));
       emailIdx = headers.findIndex(h => h.includes('email'));
-      empIdIdx = headers.findIndex(h => h.includes('id') || h.includes('employee'));
       if (nameIdx === -1) nameIdx = 0;
       if (emailIdx === -1) emailIdx = 1;
     }
@@ -272,8 +248,7 @@ export default function EmployeeInvites() {
       const parts = line.split(',').map(s => s.trim().replace(/^"|"$/g, ''));
       const name = parts[nameIdx] || parts[0] || '';
       const email = parts[emailIdx] || parts[1] || '';
-      const employeeId = (empIdIdx !== -1 && parts[empIdIdx]) ? parts[empIdIdx] : (parts.length > 2 ? parts[2] : undefined);
-      return { name, email, employeeId, rowNum: startIdx + i + 1 };
+      return { name, email, rowNum: i + 1 };
     });
   };
 
@@ -288,33 +263,58 @@ export default function EmployeeInvites() {
       const data = await res.json();
       setParsedRows(data.valid || []);
       setInvalidRows(data.invalid || []);
+      setBulkResult(null);
       setPreviewDone(true);
     } catch (e) {
       alert('Preview failed');
     }
   };
 
-  const handleConfirm = async () => {
-    setConfirming(true);
-    setConfirmResult(null);
+  const handleSendInvites = async () => {
+    setSendingInvites(true);
+    setSendAllResult(null);
     try {
-      const res = await apiFetch('/invite/confirm', {
+      const res = await apiFetch('/invite/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: parsedRows })
+        body: JSON.stringify({ rows: parsedRows.map(({ name, email }) => ({ name, email })) })
       });
-      const data = await res.json();
-      setConfirmResult(data.message || 'Saved');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (Array.isArray(data.invalidRows) && data.invalidRows.length > 0) {
+          setBulkResult({
+            created: data.created || 0,
+            failed: data.failed || 0,
+            results: data.results || [],
+            invalidRows: data.invalidRows
+          });
+        }
+        setSendAllResult(data.message || 'Failed to send invitations.');
+        return;
+      }
+      const result: BulkResult = {
+        created: data.created || 0,
+        failed: data.failed || 0,
+        results: data.results || [],
+        invalidRows: data.invalidRows || []
+      };
+      setBulkResult(result);
+      const emailedCount = result.results.filter(r => r.deliveryStatus === 'email_sent').length;
+      const fallbackCount = result.results.filter(r => r.inviteLink).length;
       await loadInvites();
-      setTab('status');
-      setCsvText('');
-      setParsedRows([]);
-      setInvalidRows([]);
-      setPreviewDone(false);
+      if (fallbackCount === 0 && !(data.failed > 0) && result.invalidRows.length === 0) {
+        setSendAllResult(`${emailedCount} invitation email${emailedCount === 1 ? '' : 's'} sent successfully. Invitation links expire in ${data.expiresInDays || 7} days.`);
+        setTab('status');
+        setCsvText('');
+        setParsedRows([]);
+        setInvalidRows([]);
+        setPreviewDone(false);
+        setBulkResult(null);
+      }
     } catch (e) {
-      setConfirmResult('Failed to save invites');
+      setSendAllResult('Failed to send invitations.');
     } finally {
-      setConfirming(false);
+      setSendingInvites(false);
     }
   };
 
@@ -322,7 +322,11 @@ export default function EmployeeInvites() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => setCsvText(ev.target?.result as string || '');
+    reader.onload = (ev) => {
+      setCsvText(ev.target?.result as string || '');
+      setPreviewDone(false);
+      setBulkResult(null);
+    };
     reader.readAsText(file);
   };
 
@@ -333,7 +337,7 @@ export default function EmployeeInvites() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Employee Invites</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Upload employee lists, generate invite links, and track registration status.
+            Upload employee lists, email invitations, and track registration status.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -345,17 +349,6 @@ export default function EmployeeInvites() {
             <RefreshCw size={14} />
             Refresh
           </button>
-          {counts.pending > 0 && (
-            <button
-              type="button"
-              onClick={handleSendAll}
-              disabled={sendingAll}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60 transition-colors"
-            >
-              <Send size={14} />
-              {sendingAll ? 'Sending…' : `Send Invites (${counts.pending})`}
-            </button>
-          )}
         </div>
       </div>
 
@@ -421,7 +414,7 @@ export default function EmployeeInvites() {
                 className={`p-2 rounded-lg border transition-all ${filter === 'registered' ? 'bg-emerald-100/80 border-emerald-400 text-emerald-900 ring-1 ring-emerald-400' : 'bg-white border-slate-200/80 hover:border-emerald-300'}`}
               >
                 <div className="text-lg font-bold text-emerald-700 leading-tight">{counts.registered}</div>
-                <div className="text-[10px] font-bold text-emerald-800 tracking-tight">Registered</div>
+                <div className="text-[10px] font-bold text-emerald-800 tracking-tight">Accepted</div>
               </button>
 
               <button
@@ -525,12 +518,10 @@ export default function EmployeeInvites() {
               title="Employee Invitations Table"
               filename="employee-invitations-list"
               getData={() => filteredInvites.map(i => ({
-                'Employee ID': i.employeeId || '—',
                 'Name': i.name,
                 'Email': i.email,
                 'Delivery Status': i.deliveryStatus || 'pending',
                 'Registration Status': i.registrationStatus || 'not_registered',
-                'Invite Link': i.inviteLink,
                 'Date Created': i.createdAt ? new Date(i.createdAt).toISOString() : ''
               }))}
             />
@@ -542,35 +533,30 @@ export default function EmployeeInvites() {
               No invites {filter !== 'all' ? `with status "${filter}"` : ''} yet.
             </div>
           ) : (
-            <div className="bper-table-container border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
-              <table className="w-full text-left border-collapse min-w-[880px]">
+            <div className="bper-table-container mx-auto border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
+              <table className="w-full text-center border-collapse min-w-[600px] mx-auto">
                 <thead>
                   <tr className="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[120px]">Employee ID</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[160px]">Name</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[200px]">Email</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[120px]">Status</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[160px]">Invite Link</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[120px]">Date</th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[100px] sticky right-0 bg-slate-50 shadow-[-6px_0_10px_rgba(0,0,0,0.02)]">Actions</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[160px]">Name</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[200px]">Email</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px]">Status</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[120px]">Date</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[100px] sticky right-0 bg-slate-50 shadow-[-6px_0_10px_rgba(0,0,0,0.02)]">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredInvites.map(invite => (
                     <tr key={invite._id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="py-3 px-4 text-xs font-mono font-semibold text-slate-700">
-                        {invite.employeeId || '—'}
-                      </td>
-                      <td className="py-3 px-4 text-sm font-semibold text-slate-800">{invite.name}</td>
-                      <td className="py-3 px-4 text-sm text-slate-600">{invite.email}</td>
-                      <td className="py-3 px-4">
-                        <DualStatusPills invite={invite} />
+                      <td className="py-3 px-4 text-center text-sm font-semibold text-slate-800">{invite.name}</td>
+                      <td className="py-3 px-4 text-center text-sm text-slate-600">{invite.email}</td>
+                      <td className="py-3 px-4 text-center">
+                        <StatusPill invite={invite} />
                         {invite.errorMessage && (
                           <div
                             className={`text-[10px] mt-1 max-w-[220px] truncate ${
                               (invite.registrationStatus === 'registered' || invite.status === 'registered')
-                                ? 'text-slate-400 italic'
-                                : 'text-red-500 font-medium'
+                                ? 'text-slate-400 italic mx-auto'
+                                : 'text-red-500 font-medium mx-auto'
                             }`}
                             title={invite.errorMessage}
                           >
@@ -580,40 +566,12 @@ export default function EmployeeInvites() {
                           </div>
                         )}
                         {invite.registrationFailureReason && (
-                          <div className="text-[10px] text-red-600 font-semibold mt-1 max-w-[200px] truncate" title={invite.registrationFailureReason}>
+                          <div className="text-[10px] text-red-600 font-semibold mt-1 max-w-[200px] truncate mx-auto" title={invite.registrationFailureReason}>
                             ⚠ {invite.registrationFailureReason}
                           </div>
                         )}
                       </td>
-                      <td className="py-3 px-4">
-                        {invite.inviteLink ? (
-                          <div className="flex flex-col gap-1 items-start">
-                            <button
-                              type="button"
-                              onClick={() => copyLink(invite.inviteLink, invite._id)}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:border-blue-300 hover:text-blue-600 transition-colors"
-                            >
-                              {copied === invite._id ? (
-                                <><CheckCircle size={12} className="text-emerald-500" /> Copied!</>
-                              ) : (
-                                <><Copy size={12} /> Copy Link</>
-                              )}
-                            </button>
-                            {invite.deliveryStatus === 'link_copied' && invite.registrationStatus !== 'registered' && (
-                              <button
-                                type="button"
-                                onClick={() => handleConfirmShared(invite._id)}
-                                className="text-[10px] text-purple-600 hover:underline font-semibold"
-                              >
-                                Mark Shared ✓
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-slate-400">—</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-500">
+                      <td className="py-3 px-4 text-center text-xs text-slate-500">
                         {invite.registeredAt
                           ? `Registered ${new Date(invite.registeredAt).toLocaleDateString()}`
                           : invite.sentAt
@@ -623,7 +581,7 @@ export default function EmployeeInvites() {
                           : '—'
                         }
                       </td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 text-center">
                         {invite.status !== 'registered' && (
                           <button
                             type="button"
@@ -680,76 +638,123 @@ export default function EmployeeInvites() {
 
             <textarea
               value={csvText}
-              onChange={e => { setCsvText(e.target.value); setPreviewDone(false); }}
+              onChange={e => { setCsvText(e.target.value); setPreviewDone(false); setBulkResult(null); }}
               placeholder="John Smith, john.smith@company.com&#10;Jane Doe, jane.doe@company.com"
               rows={8}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-mono text-slate-700 outline-none focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100"
             />
 
-            <button
-              type="button"
-              onClick={handlePreview}
-              disabled={!csvText.trim()}
-              className="rounded-lg bg-slate-800 px-5 py-2.5 text-sm font-bold text-white hover:bg-slate-900 disabled:opacity-50 transition-colors"
-            >
-              Preview List
-            </button>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Please click <strong className="text-slate-700">Preview rows</strong> to verify the recipients’ names and emails before sending the invitations.
+            </p>
+            <div>
+              <button
+                type="button"
+                onClick={handlePreview}
+                disabled={!csvText.trim()}
+                className="rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors"
+              >
+                Preview rows
+              </button>
+            </div>
           </div>
 
           {/* Preview results */}
           {previewDone && (
             <div className="space-y-4">
-              {invalidRows.length > 0 && (
-                <div className="rounded-xl border border-red-200 bg-red-50 p-4">
-                  <h4 className="text-sm font-bold text-red-800 mb-2">
-                    {invalidRows.length} invalid {invalidRows.length === 1 ? 'row' : 'rows'} (will be skipped)
-                  </h4>
-                  <ul className="space-y-1">
-                    {invalidRows.map((r, i) => (
-                      <li key={i} className="text-xs text-red-700 flex items-center gap-2">
-                        <span className="font-bold">Row {r.rowNum}:</span>
-                        {r.name} / {r.email} — {r.error}
-                      </li>
-                    ))}
-                  </ul>
+              <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm">
+                <div className="px-5 py-3 bg-slate-50 border-b border-slate-100">
+                  <p className="text-sm font-bold text-slate-800">
+                    {parsedRows.length} ready to send • {invalidRows.length} invalid
+                  </p>
+                </div>
+                <div className="max-h-60 overflow-y-auto">
+                  <table className="w-full text-left">
+                    <thead>
+                      <tr className="text-slate-400 text-[11px] uppercase tracking-wide">
+                        <th className="py-2 px-5 font-semibold">Row</th>
+                        <th className="py-2 px-3 font-semibold">Name</th>
+                        <th className="py-2 px-3 font-semibold">Email</th>
+                        <th className="py-2 px-3 font-semibold">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {parsedRows.map((r, i) => (
+                        <tr key={`valid-${i}`}>
+                          <td className="py-2 px-5 text-xs text-slate-500">{r.rowNum}</td>
+                          <td className="py-2 px-3 text-sm font-semibold text-slate-800">{r.name}</td>
+                          <td className="py-2 px-3 text-sm text-slate-500 font-mono">{r.email}</td>
+                          <td className="py-2 px-3 text-xs font-bold text-emerald-700">Ready</td>
+                        </tr>
+                      ))}
+                      {invalidRows.map((r, i) => (
+                        <tr key={`invalid-${i}`}>
+                          <td className="py-2 px-5 text-xs text-slate-500">{r.rowNum}</td>
+                          <td className="py-2 px-3 text-sm font-semibold text-slate-800">{r.name || '—'}</td>
+                          <td className="py-2 px-3 text-sm text-slate-500 font-mono">{r.email || '—'}</td>
+                          <td className="py-2 px-3 text-xs font-semibold text-red-600">{r.error}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 font-medium">
+                  {parsedRows.length} ready to send
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSendInvites}
+                  disabled={sendingInvites || !previewDone || parsedRows.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-50 transition-colors"
+                >
+                  <Send size={14} />
+                  {sendingInvites ? 'Sending…' : 'Send invitations'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {bulkResult && (
+            <div className="space-y-2">
+              {bulkEmailedCount > 0 && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[11px] text-emerald-800 space-y-1">
+                  <p className="font-bold">
+                    {bulkEmailedCount} invitation email{bulkEmailedCount === 1 ? '' : 's'} sent successfully
+                  </p>
                 </div>
               )}
 
-              {parsedRows.length > 0 && (
-                <div className="rounded-xl border border-emerald-200 bg-white overflow-hidden shadow-sm">
-                  <div className="px-5 py-3 bg-emerald-50 border-b border-emerald-100 flex items-center justify-between">
-                    <h4 className="text-sm font-bold text-emerald-800">
-                      {parsedRows.length} valid {parsedRows.length === 1 ? 'row' : 'rows'} ready to save
-                    </h4>
-                    <button
-                      type="button"
-                      onClick={handleConfirm}
-                      disabled={confirming}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors"
-                    >
-                      {confirming ? 'Saving…' : 'Save & Generate Links'}
-                    </button>
+              {bulkFallbackLinks.length > 0 && (
+                <details className="border border-amber-200 bg-amber-50/60 rounded-lg p-3" open>
+                  <summary className="text-[11px] font-bold text-amber-900 cursor-pointer">Fallback links — copy and share manually</summary>
+                  <div className="max-h-28 overflow-y-auto space-y-1 pt-2">
+                    {bulkFallbackLinks.map(r => (
+                      <div key={r._id} className="flex items-center gap-2 text-[11px]">
+                        <span className="font-mono truncate flex-1">{r.email}: {r.inviteLink}</span>
+                        <button
+                          type="button"
+                          onClick={() => copyLink(r.inviteLink!, r._id)}
+                          className="h-6 px-2 text-[10px] rounded border border-slate-200 bg-white font-semibold hover:border-blue-300 hover:text-blue-600"
+                        >
+                          {copied === r._id ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                  <ul className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
-                    {parsedRows.map((r, i) => (
-                      <li key={i} className="px-5 py-2.5 text-sm flex items-center gap-4">
-                        <CheckCircle size={14} className="text-emerald-500 shrink-0" />
-                        {r.employeeId && (
-                          <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                            {r.employeeId}
-                          </span>
-                        )}
-                        <span className="font-semibold text-slate-800 w-40 truncate">{r.name}</span>
-                        <span className="text-slate-500">{r.email}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                </details>
               )}
 
-              {confirmResult && (
-                <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-800">
-                  {confirmResult}
+              {bulkResult.invalidRows.length > 0 && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-[11px] text-red-700">
+                  <p className="font-bold">Skipped rows</p>
+                  <ul className="mt-1 space-y-0.5">
+                    {bulkResult.invalidRows.map((row, i) => (
+                      <li key={i}>Row {row.rowNum}{row.email ? ` (${row.email})` : ''}: {row.error}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>

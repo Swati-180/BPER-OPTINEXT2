@@ -294,8 +294,8 @@ async function runMilestone3Tests() {
     });
     await runMiddleware(resolveTenantScope({ required: true }), reqInvA, resInvA);
     await confirmInvites(reqInvA, resInvA);
-    assert.strictEqual(resInvA.statusCode, 200);
-    assert.strictEqual(resInvA.data.saved.length, 1);
+    assert.strictEqual(resInvA.statusCode, 201);
+    assert.strictEqual(resInvA.data.results.length, 1);
 
     const createdInvite = await EmployeeInvite.findOne({ email: 'hire_alpha@bper.test' });
     assert.ok(createdInvite);
@@ -304,7 +304,7 @@ async function runMilestone3Tests() {
     console.log('✓ 3a. Employee invitation successfully created with company & project scoping.');
 
     // 3b. Register via invite and verify automatic UserProjectMembership assignment
-    const rawInviteToken = resInvA.data.saved[0].inviteToken;
+    const rawInviteToken = resInvA.data.results[0].inviteLink.split('/register/')[1];
     const { req: reqReg, res: resReg } = createMockReqRes({
       params: { token: rawInviteToken },
       body: { password: 'strongpassword123' }

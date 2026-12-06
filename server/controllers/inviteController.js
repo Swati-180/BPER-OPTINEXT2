@@ -1614,54 +1614,257 @@ const uploadInviteList = async (req, res) => {
     if (!Array.isArray(rows) || rows.length === 0) return res.status(400).json({ message: 'rows array is required' });
     const valid = [];
     const invalid = [];
-    for (const [i, row] of rows.entries()) {
+    const seenEmails = new Set();
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    rows.forEach((row, i) => {
       const name = String(row.name || '').trim();
       const email = String(row.email || '').trim().toLowerCase();
       const rowNum = i + 1;
       if (!name || !email) {
-        invalid.push({ ...row, rowNum, error: 'Name and email are required' });
+        invalid.push({ name, email, rowNum, error: 'Name and email are required' });
+      } else if (!emailPattern.test(email)) {
+        invalid.push({ name, email, rowNum, error: 'A valid email address is required.' });
+      } else if (seenEmails.has(email)) {
+        invalid.push({ name, email, rowNum, error: 'Duplicate email in this CSV.' });
       } else {
+        seenEmails.add(email);
         valid.push({ name, email, rowNum });
       }
-    }
+    });
     return res.json({ valid, invalid, total: rows.length });
   } catch (err) {
     return res.status(500).json({ message: err.message });
   }
 };
 
-const confirmInvites = async (req, res) => {
+// Bulk employee invites for Company/Project Admins and Managers, mirroring
+// createBulkEnterpriseInvites: scoped duplicate handling, scoped reuse of
+// expired/revoked invites, per-row email delivery, bulk-shaped response.
+const sendInvites = async (req, res) => {
   try {
-    const { rows } = req.body;
+    const { rows } = req.body || {};
     if (!Array.isArray(rows) || rows.length === 0) return res.status(400).json({ message: 'rows array is required' });
-    const saved = [];
-    for (const row of rows) {
+
+    const companyId = req.tenantScope?.companyId || req.tenant?.companyId || null;
+    const projectId = req.tenantScope?.projectId || req.tenant?.projectId || null;
+    if (!companyId) {
+      return res.status(400).json({ message: 'Tenant company context is required to send invitations.' });
+    }
+
+    const actorId = req.user?.userId || req.user?.id || req.user?._id || null;
+    const cleanRole = 'employee';
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const seenEmails = new Set();
+    const invalidRows = [];
+    const validRows = [];
+    rows.forEach((row, index) => {
+      const rowNum = index + 1;
+      const name = String(row?.name || '').trim();
+      const email = String(row?.email || '').trim().toLowerCase();
+      if (!name || !email) {
+        invalidRows.push({ rowNum, email, error: 'Name and email are required' });
+      } else if (!emailPattern.test(email)) {
+        invalidRows.push({ rowNum, email, error: 'A valid email address is required.' });
+      } else if (seenEmails.has(email)) {
+        invalidRows.push({ rowNum, email, error: 'Duplicate email in this CSV.' });
+      } else {
+        seenEmails.add(email);
+        validRows.push({ rowNum, name, email });
+      }
+    });
+
+    const scopedQuery = { companyId, role: cleanRole };
+    if (projectId) {
+      scopedQuery.$or = [{ projectId }, { projectIds: projectId }];
+    }
+    const existingDocs = validRows.length > 0
+      ? await EmployeeInvite.find({
+          ...scopedQuery,
+          email: { $in: validRows.map(r => r.email) }
+        }).sort({ createdAt: -1 })
+      : [];
+    const scopedExistingByEmail = new Map();
+    existingDocs.forEach(doc => {
+      if (!scopedExistingByEmail.has(doc.email)) scopedExistingByEmail.set(doc.email, doc);
+    });
+    const livePendingEmails = new Set(
+      existingDocs
+        .filter(inv => inv.registrationStatus === 'not_registered' && (!inv.expiresAt || new Date(inv.expiresAt) > new Date()) && inv.status !== 'revoked')
+        .map(inv => inv.email)
+    );
+
+    const acceptedRows = [];
+    const pendingDuplicateEmails = [];
+    validRows.forEach(row => {
+      if (livePendingEmails.has(row.email)) {
+        pendingDuplicateEmails.push(row.email);
+        invalidRows.push({ rowNum: row.rowNum, email: row.email, error: 'A pending invitation already exists for this email.' });
+      } else {
+        acceptedRows.push(row);
+      }
+    });
+
+    if (acceptedRows.length === 0) {
+      let statusCode = 400;
+      let message = 'No valid invitation rows were supplied.';
+      if (pendingDuplicateEmails.length > 0) {
+        const emailList = pendingDuplicateEmails.slice(0, 3).join(', ')
+          + (pendingDuplicateEmails.length > 3 ? ` and ${pendingDuplicateEmails.length - 3} more` : '');
+        if (pendingDuplicateEmails.length === invalidRows.length) {
+          statusCode = 409;
+          message = `A pending Employee invitation already exists for ${emailList}. Resend or revoke it from Access & Invitations.`;
+        } else {
+          message = `No invitations were created: ${pendingDuplicateEmails.length} row(s) already have a pending Employee invitation (${emailList}); the remaining rows were invalid.`;
+        }
+      }
+      return res.status(statusCode).json({
+        message,
+        created: 0,
+        failed: invalidRows.length,
+        results: [],
+        invalidRows
+      });
+    }
+
+    const [companyDoc, projectDoc] = await Promise.all([
+      Company.findById(companyId).select('name'),
+      projectId ? Project.findById(projectId).select('name code') : null
+    ]);
+    const projectIds = projectId ? [projectId] : [];
+    const projectNames = projectDoc ? [`${projectDoc.name} (${projectDoc.code})`] : [];
+    const expiryDays = await getInviteExpiryDays();
+
+    const results = [];
+    let emailSentCount = 0;
+    for (const row of acceptedRows) {
       const rawToken = generateSecureToken();
-      let inv;
+      const tokenHash = hashToken(rawToken);
+      const expiresAt = buildExpiryDate(expiryDays);
+      const inviteLink = `${FRONTEND_URL}/register/${rawToken}`;
+      let deliveryStatus = 'link_copied';
+      let errorMessage = '';
+
+      if (isEmailConfigured()) {
+        try {
+          const emailRes = await sendInviteEmail({
+            email: row.email,
+            name: row.name,
+            inviteLink,
+            companyName: companyDoc?.name || '',
+            projectNames,
+            role: cleanRole,
+            expiryDays
+          });
+          if (emailRes.sent) {
+            deliveryStatus = 'email_sent';
+            emailSentCount++;
+          } else {
+            deliveryStatus = 'delivery_failed';
+            errorMessage = emailRes.reason || 'Email delivery failed';
+          }
+        } catch (mailErr) {
+          deliveryStatus = 'delivery_failed';
+          errorMessage = mailErr.message;
+        }
+      }
+
+      const historyEvent = {
+        channel: deliveryStatus === 'email_sent' ? 'email' : 'manual_copy',
+        event: deliveryStatus === 'email_sent' ? 'sent' : (deliveryStatus === 'delivery_failed' ? 'failed' : 'copied'),
+        timestamp: new Date(),
+        errorMessage,
+        adminId: actorId
+      };
+      const inviteFields = {
+        companyId,
+        projectId: projectId || null,
+        projectIds,
+        name: row.name,
+        email: row.email,
+        role: cleanRole,
+        tokenHash,
+        expiresAt,
+        deliveryStatus,
+        registrationStatus: 'not_registered',
+        errorMessage,
+        uploadedBy: actorId,
+        sentAt: deliveryStatus === 'email_sent' ? new Date() : null,
+        linkCopiedAt: deliveryStatus === 'link_copied' ? new Date() : null
+      };
+      let invite;
       try {
-        inv = await EmployeeInvite.create({
-          name: row.name,
-          email: row.email,
-          tokenHash: hashToken(rawToken),
-          companyId: req.tenantScope?.companyId || req.tenant?.companyId || null,
-          projectId: req.tenantScope?.projectId || req.tenant?.projectId || null,
-          uploadedBy: req.user?.id || null
-        });
+        const existingScoped = scopedExistingByEmail.get(row.email);
+        if (existingScoped) {
+          resetExistingInvite(existingScoped, inviteFields, historyEvent);
+          await existingScoped.save();
+          invite = existingScoped;
+        } else {
+          invite = await EmployeeInvite.create({
+            ...inviteFields,
+            deliveryHistory: [historyEvent]
+          });
+        }
       } catch (saveErr) {
-        if (saveErr.code === 11000) continue;
+        if (saveErr.code === 11000) {
+          console.error('Duplicate invite key (employee bulk row):', row.email, saveErr.keyPattern, saveErr.keyValue);
+          if (deliveryStatus === 'email_sent') emailSentCount--;
+          invalidRows.push({ rowNum: row.rowNum, email: row.email, error: 'A pending invitation already exists for this email.' });
+          continue;
+        }
         throw saveErr;
       }
-      saved.push({ _id: inv._id, email: inv.email, inviteToken: rawToken, inviteLink: `${FRONTEND_URL}/register/${rawToken}` });
+
+      results.push({
+        _id: invite._id,
+        name: invite.name,
+        email: invite.email,
+        deliveryStatus,
+        errorMessage,
+        expiresAt: invite.expiresAt,
+        ...(deliveryStatus === 'email_sent' ? {} : { inviteLink })
+      });
     }
-    return res.json({ saved, count: saved.length });
+
+    await AuditLog.create({
+      actor: {
+        userId: actorId,
+        name: req.user?.name || req.user?.email || 'Admin',
+        email: req.user?.email || 'admin@bper.test'
+      },
+      action: 'BULK_INVITATIONS_CREATED',
+      targetType: 'EmployeeInvite',
+      targetId: String(companyId),
+      description: `Bulk created ${results.length} employee invitation(s) for ${companyDoc?.name || companyId} (${emailSentCount} emailed).`,
+      metadata: {
+        newValue: {
+          companyId: String(companyId),
+          projectIds,
+          role: cleanRole,
+          created: results.length,
+          emailSent: emailSentCount
+        }
+      }
+    });
+
+    return res.status(201).json({
+      message: `Created ${results.length} invitation(s)${emailSentCount > 0 ? `; ${emailSentCount} emailed` : ''}.`,
+      created: results.length,
+      failed: invalidRows.length,
+      expiresInDays: expiryDays,
+      results,
+      invalidRows
+    });
   } catch (err) {
+    console.error('sendInvites error:', err);
+    if (err.code === 11000) {
+      return res.status(409).json({ message: 'A pending invitation already exists for one of the supplied emails. Resend or revoke it from Access & Invitations.' });
+    }
     return res.status(500).json({ message: err.message });
   }
 };
 
-const sendInvites = async (req, res) => {
-  return res.json({ message: 'Invitations processed.' });
-};
+// Backwards-compatible alias: the legacy confirm endpoint now sends immediately.
+const confirmInvites = async (req, res) => sendInvites(req, res);
 
 const resendInvite = async (req, res) => {
   return resendEnterpriseInvite(req, res);
