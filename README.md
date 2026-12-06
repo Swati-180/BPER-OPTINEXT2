@@ -194,17 +194,24 @@ npm run seed
 
 Quick sign-in credentials:
 
-1. Name: QG Admin  
+1. Name: Super Administrator  
+   Email: superadmin@bper.test  
+   Password: Password123!  
+   Role: super_admin (super admin portal access)
+
+2. Name: QG Admin  
    Email: admin@BPER.com  
    Password: Admin@123  
    Role: admin (manager portal access)
 
-2. Name: QG Employee  
+3. Name: QG Employee  
    Email: employee@bper.com  
    Password: Employee@123  
    Role: employee
 
-Use seeded accounts only for local development/testing.
+The same super admin account is seeded automatically when the app falls back
+to an in-memory database after the primary MongoDB connection fails (non-production
+only). Use seeded accounts only for local development/testing.
 
 ## API Surface (High Level)
 
