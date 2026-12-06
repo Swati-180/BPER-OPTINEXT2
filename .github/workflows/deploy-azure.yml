@@ -68,7 +68,8 @@ jobs:
                 "SMTP_HOST=smtp.gmail.com" \
                 "SMTP_PORT=587" \
                 "SMTP_USER=${{ secrets.GMAIL_USER }}" \
-                "SMTP_PASS=${{ secrets.GMAIL_APP_PASSWORD }}"
+                "SMTP_PASS=${{ secrets.GMAIL_APP_PASSWORD }}" \
+                "SMTP_FROM=BPER Platform <${{ secrets.GMAIL_USER }}>"
             echo "Routing 100% traffic to latest revision..."
             az containerapp ingress traffic set \
               -n $CONTAINER_APP_NAME \
@@ -96,7 +97,8 @@ jobs:
                 "SMTP_HOST=smtp.gmail.com" \
                 "SMTP_PORT=587" \
                 "SMTP_USER=${{ secrets.GMAIL_USER }}" \
-                "SMTP_PASS=${{ secrets.GMAIL_APP_PASSWORD }}"
+                "SMTP_PASS=${{ secrets.GMAIL_APP_PASSWORD }}" \
+                "SMTP_FROM=BPER Platform <${{ secrets.GMAIL_USER }}>"
           fi
 
       - name: Save ACA URL
