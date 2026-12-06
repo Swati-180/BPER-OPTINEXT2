@@ -207,6 +207,10 @@
     animation-timing-function: var(--motion-ease-standard) !important;
   }
 
+  .animate-in.invite-stage-slide {
+    animation-duration: 600ms !important;
+  }
+
   /* Replace circular spinner behavior with smooth top-to-bottom loading motion */
   .animate-spin {
     animation: app-loading-vertical var(--motion-duration-loading) var(--motion-ease-standard) infinite !important;

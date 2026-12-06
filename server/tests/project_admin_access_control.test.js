@@ -179,6 +179,16 @@ async function runProjectAdminAccessControlTests() {
       isActive: true
     });
 
+    const comp2Emp = await User.create({
+      name: 'Beta Only Employee',
+      email: 'only@beta.test',
+      password: pw,
+      role: 'employee',
+      employeeId: 'EMP-BETA-ONLY',
+      department: 'Operations',
+      isActive: true
+    });
+
     const comp1 = await Company.create({
       name: 'Acme Corp',
       code: 'ACME',
@@ -234,6 +244,14 @@ async function runProjectAdminAccessControlTests() {
       userId: comp1Admin._id,
       role: 'company_admin',
       canCreateProjects: true,
+      isActive: true,
+      createdBy: superAdmin._id
+    });
+
+    await CompanyMembership.create({
+      companyId: comp2._id,
+      userId: comp2Emp._id,
+      role: 'member',
       isActive: true,
       createdBy: superAdmin._id
     });
@@ -611,6 +629,15 @@ async function runProjectAdminAccessControlTests() {
     });
     assert.strictEqual(crossCompReq.status, 403, 'Company 1 Project Admin must NOT access Company 2 project');
 
+    // PA candidate list must be scoped to the requested company and include all of its users (incl. employees)
+    const comp1CandidatesRes = await requestJson(baseUrl, 'GET', `/api/companies/${comp1._id}/project-admins`, { token: superLogin.token });
+    assert.strictEqual(comp1CandidatesRes.status, 200);
+    const comp1CandidateEmails = comp1CandidatesRes.body.candidateUsers.map(u => u.email);
+    assert.ok(comp1CandidateEmails.includes('bob@acme.test'), 'Company 1 candidates must include its employee users');
+    assert.ok(comp1CandidateEmails.includes('alice@acme.test'), 'Company 1 candidates must include Alice');
+    assert.ok(!comp1CandidateEmails.includes('only@beta.test'), 'Company 1 candidates must exclude Company 2-only users');
+    assert.ok(!comp1CandidateEmails.includes('super@bper.test'), 'Platform super admin must not be a company candidate');
+
     // ─── Scenario 6: Partial & Full Revocation Take Effect Immediately ───────
     console.log('[Scenario 6] Testing immediate effect of partial revocation (Project A) & full revocation...');
     const removeProjARes = await requestJson(baseUrl, 'PUT', `/api/companies/${comp1._id}/project-admins/${empExisting._id}/projects`, {
@@ -712,14 +739,10 @@ async function runProjectAdminAccessControlTests() {
     // ─── Scenario 8: Secure Activation Workflow for Newly Created Project Admin ──
     console.log('[Scenario 8] Verifying secure activation workflow, resend, project sync, and single-use link...');
     // Ensure no SMTP configured initially to verify clear delivery failure reporting + fallback link
-    const prevEmailUser = process.env.EMAIL_USER;
-    const prevEmailPass = process.env.EMAIL_PASS;
-    const prevGmailUser = process.env.GMAIL_USER;
-    const prevGmailPass = process.env.GMAIL_APP_PASSWORD;
-    delete process.env.EMAIL_USER;
-    delete process.env.EMAIL_PASS;
-    delete process.env.GMAIL_USER;
-    delete process.env.GMAIL_APP_PASSWORD;
+    const prevSmtpUser = process.env.SMTP_USER;
+    const prevSmtpPass = process.env.SMTP_PASS;
+    delete process.env.SMTP_USER;
+    delete process.env.SMTP_PASS;
 
     const createNewPa = await requestJson(baseUrl, 'POST', `/api/companies/${comp1._id}/project-admins`, {
       token: superLogin.token,
@@ -738,7 +761,11 @@ async function runProjectAdminAccessControlTests() {
     assert.strictEqual(createNewPa.body.activation.status, 'pending_activation');
     assert.strictEqual(createNewPa.body.activation.emailSent, false);
     assert.strictEqual(createNewPa.body.activation.deliveryStatus, 'link_copied');
-    assert.ok(createNewPa.body.message.includes('72-hour single-use activation link generated'), 'Must clearly report generated 72-hour single-use activation link');
+    const activationDays = createNewPa.body.activation.expiresInDays || 7;
+    assert.ok(
+      createNewPa.body.message.includes(`${activationDays}-day single-use activation link generated`),
+      'Must clearly report the configured single-use activation link lifetime'
+    );
     assert.ok(createNewPa.body.activation.activationLink, 'Copyable single-use activation link must be provided');
 
     const newPaUserId = createNewPa.body.projectAdmin.user._id;
@@ -941,9 +968,8 @@ async function runProjectAdminAccessControlTests() {
         return { messageId: 'test-msg-id-1', accepted: [mail.to], response: '250 OK' };
       }
     });
-    process.env.EMAIL_HOST = 'smtp.test.local';
-    process.env.EMAIL_USER = 'noreply@bper.test';
-    process.env.EMAIL_PASS = 'mock-app-pass';
+    process.env.SMTP_USER = 'noreply@bper.test';
+    process.env.SMTP_PASS = 'mock-app-pass';
 
     try {
       const smtpCreateRes = await requestJson(baseUrl, 'POST', `/api/companies/${comp1._id}/project-admins`, {
@@ -986,11 +1012,8 @@ async function runProjectAdminAccessControlTests() {
       assert.strictEqual(smtpLogin.user.isProjectAdmin, true);
     } finally {
       nodemailer.createTransport = origCreateTransport;
-      if (prevEmailUser !== undefined) process.env.EMAIL_USER = prevEmailUser; else delete process.env.EMAIL_USER;
-      if (prevEmailPass !== undefined) process.env.EMAIL_PASS = prevEmailPass; else delete process.env.EMAIL_PASS;
-      if (prevGmailUser !== undefined) process.env.GMAIL_USER = prevGmailUser; else delete process.env.GMAIL_USER;
-      if (prevGmailPass !== undefined) process.env.GMAIL_APP_PASSWORD = prevGmailPass; else delete process.env.GMAIL_APP_PASSWORD;
-      delete process.env.EMAIL_HOST;
+      if (prevSmtpUser !== undefined) process.env.SMTP_USER = prevSmtpUser; else delete process.env.SMTP_USER;
+      if (prevSmtpPass !== undefined) process.env.SMTP_PASS = prevSmtpPass; else delete process.env.SMTP_PASS;
     }
 
     // ─── Scenario 11: Company Creation -> Project Creation -> Auto-Scoped PA ─

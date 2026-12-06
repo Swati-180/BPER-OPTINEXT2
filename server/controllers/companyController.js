@@ -10,6 +10,11 @@ const AuditLog = require('../models/AuditLog');
 const WDTSubmission = require('../models/WDTSubmission');
 const SystemConfig = require('../models/SystemConfig');
 const { isEmailConfigured, sendInviteEmail } = require('../utils/emailService');
+const {
+  getInviteExpiryDays,
+  buildExpiryDate,
+  formatExpiryLabel
+} = require('../utils/inviteExpiry');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3001';
 
@@ -715,13 +720,15 @@ function sanitizeProjectAdminUser(userDoc) {
 }
 
 /**
- * Helper: Generate or refresh a secure, single-use, 72h expiring activation invite
- * for a newly created Project Admin account and send an activation email (no plain-text password).
+ * Helper: Generate or refresh a secure, single-use activation invite with the
+ * configured lifetime for a newly created Project Admin account and send an
+ * activation email (no plain-text password).
  */
 async function createOrRefreshProjectAdminActivationInvite({ company, targetUser, projects, actorId }) {
   const rawToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = hashInviteToken(rawToken);
-  const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
+  const expiryDays = await getInviteExpiryDays();
+  const expiresAt = buildExpiryDate(expiryDays);
   const activationLink = `${FRONTEND_URL}/register/${rawToken}`;
   const projectIds = projects.map(p => p._id);
   const projectNames = projects.map(p => `${p.name} (${p.code})`);
@@ -737,7 +744,8 @@ async function createOrRefreshProjectAdminActivationInvite({ company, targetUser
         inviteLink: activationLink,
         companyName: company.name,
         projectNames,
-        role: 'project_admin'
+        role: 'project_admin',
+        expiryDays
       });
       if (emailRes.sent) {
         deliveryStatus = 'email_sent';
@@ -825,6 +833,7 @@ async function createOrRefreshProjectAdminActivationInvite({ company, targetUser
     deliveryStatus,
     deliveryError: errorMessage,
     expiresAt: invite.expiresAt,
+    expiresInDays: expiryDays,
     activationLink: deliveryStatus === 'email_sent' ? null : activationLink
   };
 }
@@ -902,6 +911,14 @@ const listCompanyProjectAdmins = async (req, res) => {
       return res.status(404).json({ message: 'Company not found.' });
     }
 
+    const [allCompanyMemberships, allCompanyProjectMemberships] = await Promise.all([
+      CompanyMembership.find({ companyId }).select('userId').lean(),
+      UserProjectMembership.find({ companyId }).select('userId').lean()
+    ]);
+    const companyUserIds = [...new Set(
+      [...allCompanyMemberships, ...allCompanyProjectMemberships].map(m => String(m.userId)).filter(Boolean)
+    )];
+
     const [companyProjects, compMemberships, projMemberships, candidateUsers] = await Promise.all([
       Project.find({
         companyId,
@@ -921,7 +938,7 @@ const listCompanyProjectAdmins = async (req, res) => {
         .sort({ createdAt: -1 })
         .lean(),
       User.find({
-        role: { $in: ['admin', 'manager'] },
+        _id: { $in: companyUserIds },
         isVacant: { $ne: true },
         isArchivedDemo: { $ne: true },
         isRosterOnly: { $ne: true },
@@ -1294,7 +1311,7 @@ async function assignProjectAdminInternal({
     if (activation.emailSent) {
       responseMessage = `Created Project Admin "${targetUser.name}", assigned ${projectIds.length} project(s), and sent the activation email to ${targetUser.email}.`;
     } else {
-      responseMessage = `Created Project Admin "${targetUser.name}" and assigned ${projectIds.length} project(s). Secure 72-hour single-use activation link generated — copy and share it with the user.`;
+      responseMessage = `Created Project Admin "${targetUser.name}" and assigned ${projectIds.length} project(s). Secure ${formatExpiryLabel(activation.expiresInDays)} single-use activation link generated — copy and share it with the user.`;
     }
   } else {
     responseMessage = `Assigned ${projectIds.length} project(s) to existing user "${targetUser.name}" (account and global role preserved).`;
@@ -1705,7 +1722,7 @@ const resendProjectAdminActivation = async (req, res) => {
 
     const message = activation.emailSent
       ? `Activation email sent to ${targetUser.email}. Previous activation links are now invalid.`
-      : `New 72-hour single-use activation link generated for ${targetUser.email} (previous links invalidated). Copy and share the link below.`;
+      : `New ${formatExpiryLabel(activation.expiresInDays)} single-use activation link generated for ${targetUser.email} (previous links invalidated). Copy and share the link below.`;
 
     return res.json({
       message,

@@ -84,12 +84,11 @@ async function run() {
   console.log(`✔ Mock live SMTP daemon running on 127.0.0.1:${smtpPort}`);
 
   // Set process.env to point to our mock SMTP server
-  process.env.EMAIL_HOST = '127.0.0.1';
-  process.env.EMAIL_PORT = String(smtpPort);
-  process.env.EMAIL_SECURE = 'false';
-  process.env.EMAIL_USER = 'test-mailer@bper.local';
-  process.env.EMAIL_PASS = 'mock-password-123';
-  process.env.EMAIL_FROM = '"BPER Automation" <no-reply@bper.local>';
+  process.env.SMTP_HOST = '127.0.0.1';
+  process.env.SMTP_PORT = String(smtpPort);
+  process.env.SMTP_USER = 'test-mailer@bper.local';
+  process.env.SMTP_PASS = 'mock-password-123';
+  process.env.SMTP_FROM = '"BPER Automation" <no-reply@bper.local>';
   process.env.FRONTEND_URL = 'http://localhost:3001';
 
   // Verify emailService recognizes configuration

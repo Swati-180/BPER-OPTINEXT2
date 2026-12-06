@@ -5,12 +5,24 @@ const Fitment = require('./models/Fitment');
 const WDTSubmission = require('./models/WDTSubmission');
 const Taxonomy = require('./models/Taxonomy');
 const ProcessAnalysis = require('./models/ProcessAnalysis');
+const SystemConfig = require('./models/SystemConfig');
 const bcrypt = require('bcryptjs');
 const mockProcessData = require('./utils/mockProcessData');
 
 dotenv.config({ path: './.env' });
 
 const users = [
+  {
+    name: 'Super Administrator',
+    email: 'superadmin@bper.test',
+    password: 'Password123!',
+    role: 'super_admin',
+    designation: 'Super Administrator',
+    band: 'EXEC',
+    department: 'Executive Governance',
+    isActive: true,
+    formAccessGranted: true
+  },
   {
     name: 'QG Admin',
     email: 'admin@BPER.com',
@@ -237,6 +249,21 @@ async function seed() {
       await User.create(u);
     }
     console.log('Inserted Seed Users');
+
+    // Mark the one-time super admin bootstrap as already completed so the
+    // seeded super admin is reflected in SystemConfig (notably on the
+    // in-memory fallback path, where no bootstrap endpoint is called).
+    await SystemConfig.findOneAndUpdate(
+      { key: 'super_admin_bootstrap_state' },
+      {
+        $set: {
+          key: 'super_admin_bootstrap_state',
+          bootstrapCompleted: true,
+          completedAt: new Date()
+        }
+      },
+      { upsert: true, new: true }
+    );
 
     // Load 6x6 data to extract real processes for seeding submissions
     // [WDT Submissions seeding has been disabled to prevent legacy data pollution]

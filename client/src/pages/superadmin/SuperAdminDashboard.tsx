@@ -30,7 +30,6 @@ import {
   Settings,
   LayoutDashboard,
   Shield,
-  KeyRound,
   FileText,
   Clock,
   Sparkles,
@@ -46,14 +45,16 @@ import {
   Trash2,
   Eye,
   Edit2,
-  Link2
+  Link2,
+  Upload,
+  Download
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useNavigate } from 'react-router-dom';
 import { saveTenantContext } from '../../lib/authStorage';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, exportToCSV } from '../../lib/api';
 import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 interface Company {
@@ -265,14 +266,25 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [loading, setLoading] = useState(true);
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [loadingInvites, setLoadingInvites] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [inviteExpiryDays, setInviteExpiryDays] = useState(7);
+  const [inviteExpiryDraft, setInviteExpiryDraft] = useState('7');
+  const [savingExpiry, setSavingExpiry] = useState(false);
+  const [errorMsg, setErrorMsgState] = useState('');
+  const [successMsg, setSuccessMsgState] = useState('');
+  // Mutually exclusive: setting a non-empty error clears any stale success toast and vice versa.
+  const setErrorMsg = (msg: string) => {
+    if (msg) setSuccessMsgState('');
+    setErrorMsgState(msg);
+  };
+  const setSuccessMsg = (msg: string) => {
+    if (msg) setErrorMsgState('');
+    setSuccessMsgState(msg);
+  };
   const [lastUpdated, setLastUpdated] = useState<string>('');
 
   // Modals state
   const [showCreateCompanyModal, setShowCreateCompanyModal] = useState(false);
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
-  const [showAssignAdminModal, setShowAssignAdminModal] = useState(false);
   const [modalTargetCompanyId, setModalTargetCompanyId] = useState<string>('');
   const [isGlobalModalAction, setIsGlobalModalAction] = useState<boolean>(false);
   const [returnToModalAfterAction, setReturnToModalAfterAction] = useState<boolean>(false);
@@ -295,7 +307,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     errorMessage?: string;
     deliveryMethod: 'email' | 'manual' | '';
     email: string;
+    role?: string;
+    companyName?: string;
+    projectNames?: string[];
   } | null>(null);
+  const [inviteReturnToProjectsView, setInviteReturnToProjectsView] = useState(false);
+  const [onboardingInvitePending, setOnboardingInvitePending] = useState(false);
 
   // Replace Admin Modal state
   const [showReplaceAdminModal, setShowReplaceAdminModal] = useState(false);
@@ -307,7 +324,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [projectAdminModalMode, setProjectAdminModalMode] = useState<'assign' | 'edit'>('assign');
   const [paCompanyLocked, setPaCompanyLocked] = useState(false);
   const [paAssignmentSource, setPaAssignmentSource] = useState<'existing' | 'new'>('existing');
-  const [paSetupMethod, setPaSetupMethod] = useState<'invite' | 'temp_password'>('invite');
   const [paModalCompanyId, setPaModalCompanyId] = useState<string>('');
   const [paModalProjects, setPaModalProjects] = useState<Project[]>([]);
   const [paModalCandidates, setPaModalCandidates] = useState<CandidateUser[]>([]);
@@ -329,18 +345,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     activationLink?: string | null;
     expiresAt?: string | null;
   } | null>(null);
-  const [paTempPasswordResult, setPaTempPasswordResult] = useState<{
-    userId: string;
-    name: string;
-    email: string;
-    temporaryPassword: string;
-    message: string;
-  } | null>(null);
-
   // Create Project -> optional Project Admin assignment state
   const [createProjAssignPa, setCreateProjAssignPa] = useState(false);
   const [createProjPaSource, setCreateProjPaSource] = useState<'existing' | 'new'>('new');
-  const [createProjPaSetupMethod, setCreateProjPaSetupMethod] = useState<'invite' | 'temp_password'>('invite');
   const [createProjPaUserId, setCreateProjPaUserId] = useState('');
   const [createProjPaName, setCreateProjPaName] = useState('');
   const [createProjPaEmail, setCreateProjPaEmail] = useState('');
@@ -352,7 +359,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   // Forms state
   const [newCompany, setNewCompany] = useState({ name: '', code: '', description: '', domain: '' });
   const [newProject, setNewProject] = useState({ name: '', code: '', department: 'Finance & Accounting', description: '' });
-  const [newAdmin, setNewAdmin] = useState({ email: '', name: '', canCreateProjects: true });
   const [newInvite, setNewInvite] = useState({
     name: '',
     email: '',
@@ -361,10 +367,210 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     projectId: '',
     projectIds: [] as string[],
     department: '',
-    deliveryMethod: 'manual' as 'email' | 'manual' | ''
+    deliveryMethod: 'email' as 'email' | 'manual' | ''
   });
   const [submitting, setSubmitting] = useState(false);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+
+  // Bulk invitation state (super admin, CSV upload)
+  const [inviteMode, setInviteMode] = useState<'single' | 'bulk'>('single');
+  const [inviteStage, setInviteStage] = useState<'role' | 'form'>('role');
+  const [inviteSlideDirection, setInviteSlideDirection] = useState<'forward' | 'back'>('forward');
+  const [bulkCsvText, setBulkCsvText] = useState('');
+  const [bulkRows, setBulkRows] = useState<Array<{ name: string; email: string; rowNum: number }>>([]);
+  const [bulkInvalidRows, setBulkInvalidRows] = useState<Array<{ rowNum: number; error: string }>>([]);
+  const [bulkPreviewed, setBulkPreviewed] = useState(false);
+  const [bulkResult, setBulkResult] = useState<{
+    created: number;
+    failed: number;
+    results: Array<{ email: string; deliveryStatus: string; inviteLink?: string; errorMessage?: string }>;
+    invalidRows: Array<{ rowNum: number; email?: string; error: string }>;
+  } | null>(null);
+  const [submittingBulk, setSubmittingBulk] = useState(false);
+
+  const expiryLabel = `${inviteExpiryDays}-day`;
+
+  const openInviteModal = (preset: {
+    mode?: 'single' | 'bulk';
+    role?: string;
+    companyId?: string;
+    projectIds?: string[];
+    fromOnboarding?: boolean;
+    startAtForm?: boolean;
+  } = {}) => {
+    const effectiveRole = preset.role || (preset.mode === 'bulk' ? 'project_admin' : newInvite.role);
+    setInviteMode(effectiveRole === 'project_admin' ? (preset.mode || 'single') : 'single');
+    setInviteStage(preset.fromOnboarding || preset.startAtForm ? 'form' : 'role');
+    setInviteSlideDirection('forward');
+    setGeneratedInviteLink(null);
+    setInviteResultOutcome(null);
+    setBulkResult(null);
+    setBulkPreviewed(false);
+    if (preset.fromOnboarding) setOnboardingInvitePending(true);
+    setNewInvite(prev => ({
+      ...prev,
+      role: effectiveRole,
+      companyId: preset.companyId ?? prev.companyId,
+      projectIds: preset.projectIds ?? (preset.companyId && preset.companyId !== prev.companyId ? [] : prev.projectIds),
+      projectId: '',
+      deliveryMethod: 'email' as 'email' | 'manual' | ''
+    }));
+    setShowInviteModal(true);
+  };
+
+  const openCompanyAdminInviteModal = (companyId?: string, opts?: { returnToProjectsView?: boolean; startAtForm?: boolean }) => {
+    if (opts?.returnToProjectsView) setShowProjectsViewModal(false);
+    setInviteReturnToProjectsView(Boolean(opts?.returnToProjectsView));
+    openInviteModal({
+      mode: 'single',
+      role: 'company_admin',
+      companyId: companyId || companies[0]?._id || '',
+      projectIds: [],
+      startAtForm: opts?.startAtForm
+    });
+  };
+
+  const goToInviteForm = () => {
+    setInviteSlideDirection('forward');
+    setInviteStage('form');
+  };
+
+  const goToInviteRolePicker = () => {
+    setInviteSlideDirection('back');
+    setInviteStage('role');
+  };
+
+  const closeInviteModal = () => {
+    setShowInviteModal(false);
+    setInviteStage('role');
+    setInviteSlideDirection('forward');
+    setGeneratedInviteLink(null);
+    setInviteResultOutcome(null);
+    setOnboardingInvitePending(false);
+    if (inviteReturnToProjectsView) {
+      setShowProjectsViewModal(true);
+      setInviteReturnToProjectsView(false);
+    }
+  };
+
+  const renderInviteRolePicker = () => (
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        <Label className="text-xs font-bold text-slate-700">Role to assign *</Label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {[
+            { value: 'company_admin', label: 'Company Admin', desc: 'Manage company settings, projects, and members. Invite one person at a time.', Icon: Building2 },
+            { value: 'project_admin', label: 'Project Admin', desc: 'Manage assigned projects and their teams. Invite one person, or many via CSV.', Icon: ShieldCheck }
+          ].map(option => {
+            const selected = newInvite.role === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => {
+                  setNewInvite({ ...newInvite, role: option.value, projectIds: [], projectId: '' });
+                  if (option.value === 'company_admin') {
+                    setInviteMode('single');
+                    setBulkResult(null);
+                    setBulkPreviewed(false);
+                    setBulkRows([]);
+                    setBulkInvalidRows([]);
+                  }
+                }}
+                className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${selected ? 'border-blue-500 bg-blue-50/70' : 'border-slate-200 hover:bg-slate-50'}`}
+              >
+                <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                  <option.Icon className="w-3.5 h-3.5 text-[#165BAA]" />
+                  {option.label}
+                </span>
+                <span className="block text-[11px] text-slate-500 mt-0.5 leading-snug">{option.desc}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+        <Button type="button" variant="outline" onClick={closeInviteModal} className="text-xs h-9">
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          onClick={goToInviteForm}
+          disabled={!newInvite.role}
+          className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-1.5 font-semibold disabled:opacity-50"
+        >
+          Continue
+          <ChevronRight className="w-3.5 h-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
+
+  const renderInviteScopeFields = () => (
+    <div className="space-y-4">
+      <div className="space-y-1">
+        <Label className="text-xs font-bold text-slate-700">Assign company *</Label>
+        <select
+          value={newInvite.companyId || companies[0]?._id || ''}
+          onChange={e => {
+            const val = e.target.value;
+            if (val === '__create_new__') {
+              setReturnToModalAfterCompany('invite-modal');
+              setShowInviteModal(false);
+              setShowCreateCompanyModal(true);
+              return;
+            }
+            setNewInvite({ ...newInvite, companyId: val, projectIds: [], projectId: '' });
+          }}
+          className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
+        >
+          {companies.length === 0 && <option value="">-- No companies yet --</option>}
+          {companies.map(c => (
+            <option key={c._id} value={c._id}>{c.name} ({c.code})</option>
+          ))}
+          <option value="__create_new__">+ Create new company</option>
+        </select>
+      </div>
+
+      {newInvite.role === 'project_admin' && (
+        <div className="space-y-1.5">
+          <Label className="text-xs font-bold text-slate-700">
+            Assign projects * ({newInvite.projectIds.length} selected)
+          </Label>
+          {inviteCompanyProjects.length === 0 ? (
+            <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-[11px] text-amber-800">
+              No projects found under the selected company. Create a project first before inviting a Project Admin.
+            </div>
+          ) : (
+            <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/40">
+              {inviteCompanyProjects.map(proj => {
+                const checked = newInvite.projectIds.includes(proj._id);
+                return (
+                  <label key={proj._id} className="flex items-center gap-2.5 px-3 py-2 text-xs cursor-pointer hover:bg-white">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => setNewInvite({
+                        ...newInvite,
+                        projectIds: checked
+                          ? newInvite.projectIds.filter(id => id !== proj._id)
+                          : [...newInvite.projectIds, proj._id]
+                      })}
+                      className="rounded border-slate-300 text-[#165BAA]"
+                    />
+                    <span className="font-semibold text-slate-800">{proj.name}</span>
+                    <span className="text-[10px] font-mono text-slate-500">{proj.code}</span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
 
   const token =
     localStorage.getItem('bper.auth.token') ||
@@ -377,6 +583,16 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     fetchInitialData();
     fetchUsersList();
     fetchPlatformInvites();
+    apiFetch('/config/assumptions')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        const days = Number(data?.inviteSettings?.expiryDays);
+        if (Number.isInteger(days) && days >= 1 && days <= 365) {
+          setInviteExpiryDays(days);
+          setInviteExpiryDraft(String(days));
+        }
+      })
+      .catch(() => { /* Keep the 7-day default when configuration is unavailable. */ });
   }, []);
 
   const fetchInitialData = async () => {
@@ -465,6 +681,148 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     }
   };
 
+  const saveInviteExpiry = async () => {
+    const days = Number(inviteExpiryDraft);
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      setErrorMsg('Invite expiry must be a whole number between 1 and 365 days.');
+      return;
+    }
+    setSavingExpiry(true);
+    setErrorMsg('');
+    try {
+      const res = await apiFetch('/config/assumptions', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inviteSettings: { expiryDays: days } })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Failed to update invite expiry.');
+      setInviteExpiryDays(days);
+      setSuccessMsg(`Invite links now expire after ${days} days (applies to newly created and resent links).`);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to update invite expiry.');
+    } finally {
+      setSavingExpiry(false);
+    }
+  };
+
+  const parseBulkCsv = (text: string) => {
+    const lines = text.trim().split(/\r?\n/).filter(Boolean);
+    if (lines.length === 0) return { rows: [], invalidRows: [] as Array<{ rowNum: number; error: string }> };
+    const headers = lines[0].toLowerCase().split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+    const hasHeader = headers.some(h => h.includes('email'));
+    const nameIdx = hasHeader ? Math.max(0, headers.findIndex(h => h.includes('name'))) : 0;
+    const emailIdx = hasHeader ? Math.max(0, headers.findIndex(h => h.includes('email'))) : 1;
+    const bodyLines = hasHeader ? lines.slice(1) : lines;
+    const rows: Array<{ name: string; email: string; rowNum: number }> = [];
+    const invalidRows: Array<{ rowNum: number; error: string }> = [];
+    const seen = new Set<string>();
+
+    bodyLines.forEach((line, index) => {
+      const parts = line.split(',').map(p => p.trim().replace(/^"|"$/g, ''));
+      const rowNum = index + 1;
+      const email = String(parts[emailIdx] || '').toLowerCase();
+      const name = String(parts[nameIdx] || '').trim() || email.split('@')[0];
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        invalidRows.push({ rowNum, error: 'A valid email address is required.' });
+      } else if (seen.has(email)) {
+        invalidRows.push({ rowNum, error: 'Duplicate email address in CSV.' });
+      } else {
+        seen.add(email);
+        rows.push({ name, email, rowNum });
+      }
+    });
+    return { rows, invalidRows };
+  };
+
+  const previewBulkCsv = () => {
+    const parsed = parseBulkCsv(bulkCsvText);
+    setBulkRows(parsed.rows);
+    setBulkInvalidRows(parsed.invalidRows);
+    setBulkPreviewed(true);
+    setBulkResult(null);
+  };
+
+  const handleBulkFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setBulkCsvText(String(reader.result || ''));
+      setBulkPreviewed(false);
+      setBulkResult(null);
+    };
+    reader.readAsText(file);
+    event.target.value = '';
+  };
+
+  const downloadBulkTemplate = () => {
+    exportToCSV(
+      [{ name: 'Jane Doe', email: 'jane.doe@example.com' }],
+      'admin-invite-template',
+      ['name', 'email']
+    );
+  };
+
+  const handleBulkSubmit = async () => {
+    const parsed = bulkPreviewed
+      ? { rows: bulkRows, invalidRows: bulkInvalidRows }
+      : parseBulkCsv(bulkCsvText);
+    if (!parsed.rows.length) {
+      setErrorMsg('No valid email rows found in the CSV.');
+      return;
+    }
+    const effectiveCompanyId = newInvite.companyId || companies[0]?._id;
+    if (!effectiveCompanyId) {
+      setErrorMsg('Please select a company for these invitations.');
+      return;
+    }
+    setSubmittingBulk(true);
+    setErrorMsg('');
+    try {
+      const res = await apiFetch('/invite/create-bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rows: parsed.rows.map(({ name, email }) => ({ name, email })),
+          role: newInvite.role,
+          companyId: effectiveCompanyId,
+          projectIds: newInvite.projectIds
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (Array.isArray(data.invalidRows) && data.invalidRows.length > 0) {
+          setBulkResult({
+            created: data.created || 0,
+            failed: data.failed || 0,
+            results: data.results || [],
+            invalidRows: data.invalidRows
+          });
+        }
+        throw new Error(data.message || 'Failed to create bulk invitations.');
+      }
+      setBulkResult({
+        created: data.created || 0,
+        failed: data.failed || 0,
+        results: data.results || [],
+        invalidRows: data.invalidRows || []
+      });
+      await fetchPlatformInvites();
+      const results = data.results || [];
+      const emailedCount = results.filter(r => r.deliveryStatus === 'email_sent').length;
+      const fallbackCount = results.filter(r => r.inviteLink).length;
+      if (fallbackCount === 0 && !(data.failed > 0) && (data.invalidRows || []).length === 0) {
+        setSuccessMsg(`${emailedCount} invitation email${emailedCount === 1 ? '' : 's'} sent successfully. Invitation links expire in ${inviteExpiryDays} days.`);
+        closeInviteModal();
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to create bulk invitations.');
+    } finally {
+      setSubmittingBulk(false);
+    }
+  };
+
   const fetchCompanyProjectAdmins = async (companyId: string) => {
     setLoadingProjectAdmins(true);
     try {
@@ -518,7 +876,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
   const openCompanyDetailsPage = (company: Company, initialTab: 'overview' | 'projects' | 'admins' | 'project-admins' | 'users' | 'invitations' | 'settings' = 'overview') => {
     setPaActivationResult(null);
-    setPaTempPasswordResult(null);
     setDetailedCompany(company);
     selectCompany(company);
     setActiveTab('company-details');
@@ -601,17 +958,14 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
           setModalTargetCompanyId(data.company._id);
           setShowCreateProjectModal(true);
         } else if (targetModal === 'assign-admin') {
-          setIsGlobalModalAction(true);
-          setModalTargetCompanyId(data.company._id);
-          setShowAssignAdminModal(true);
+          openCompanyAdminInviteModal(data.company._id, { startAtForm: true });
         } else if (targetModal === 'assign-pa') {
           setPaCompanyLocked(false);
           setPaModalCompanyId(data.company._id);
           setPaSelectedProjectIds([]);
           setShowProjectAdminModal(true);
         } else if (targetModal === 'invite-modal') {
-          setNewInvite(prev => ({ ...prev, companyId: data.company._id, projectIds: [], projectId: '' }));
-          setShowInviteModal(true);
+          openInviteModal({ mode: inviteMode, companyId: data.company._id, startAtForm: true });
         }
         return;
       }
@@ -665,8 +1019,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       return;
     }
     if (createProjAssignPa) {
-      if (createProjPaSource === 'existing' && !createProjPaUserId && !createProjPaEmail.trim()) {
-        setErrorMsg('Select an existing user or enter their email address for Project Admin assignment.');
+      if (createProjPaSource === 'existing' && !createProjPaUserId) {
+        setErrorMsg('Select an existing user for Project Admin assignment.');
         return;
       }
       if (createProjPaSource === 'new' && (!createProjPaName.trim() || !createProjPaEmail.trim())) {
@@ -686,13 +1040,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       if (createProjAssignPa) {
         requestBody.projectAdmin = createProjPaSource === 'existing'
           ? {
-            ...(createProjPaUserId ? { userId: createProjPaUserId } : { email: createProjPaEmail.trim() }),
+            userId: createProjPaUserId,
             accountSetupMethod: 'invite'
           }
           : {
             name: createProjPaName.trim(),
             email: createProjPaEmail.trim(),
-            accountSetupMethod: createProjPaSetupMethod
+            accountSetupMethod: 'invite'
           };
       }
 
@@ -704,18 +1058,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       if (!res.ok) throw new Error(data.message || 'Failed to create project');
 
       const assignData = data.projectAdminAssignment;
-      if (assignData?.temporaryPassword) {
-        setPaActivationResult(null);
-        setPaTempPasswordResult({
-          userId: assignData.projectAdmin?.user?._id || '',
-          name: assignData.projectAdmin?.user?.name || createProjPaName.trim(),
-          email: assignData.projectAdmin?.user?.email || createProjPaEmail.trim(),
-          temporaryPassword: assignData.temporaryPassword,
-          message: assignData.message
-        });
-        setSuccessMsg(data.message);
-      } else if (assignData?.activation) {
-        setPaTempPasswordResult(null);
+      if (assignData?.activation) {
         setPaActivationResult({
           userId: assignData.projectAdmin?.user?._id || '',
           name: assignData.projectAdmin?.user?.name || createProjPaName.trim(),
@@ -736,73 +1079,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       setCreateProjPaUserId('');
       setCreateProjPaName('');
       setCreateProjPaEmail('');
-      setCreateProjPaSetupMethod('invite');
 
       // Refresh current company view and return to manage modal if triggered from there
       await selectCompany(targetComp);
       await fetchInitialData();
       fetchUsersList();
       fetchPlatformInvites();
-      if (returnToModalAfterAction) {
-        setShowProjectsViewModal(true);
-      }
-    } catch (err: any) {
-      setErrorMsg(err.message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // Invite Company Admin Workflow (Form step 4 & 5)
-  const handleInviteCompanyAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const effectiveCompanyId = isGlobalModalAction ? modalTargetCompanyId : (selectedCompany?._id || modalTargetCompanyId);
-    const targetComp = companies.find(c => c._id === effectiveCompanyId) || selectedCompany;
-    if (!targetComp || !effectiveCompanyId) {
-      setErrorMsg('Please select a company for this administrator.');
-      return;
-    }
-    if (!newAdmin.email || !newAdmin.name) {
-      setErrorMsg('Admin Name and Email are required.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      // 1. Issue Enterprise Invitation for Company Admin
-      const inviteRes = await apiFetch('/invite/create', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: newAdmin.name,
-          email: newAdmin.email,
-          role: 'company_admin',
-          companyId: effectiveCompanyId,
-          deliveryMethod: 'manual'
-        })
-      });
-
-      const inviteData = await inviteRes.json();
-      if (!inviteRes.ok) {
-        // If account already exists or duplicate active invite, fallback to direct membership assignment if authorized
-        if (inviteRes.status === 409) {
-          throw new Error(inviteData.message || 'Pending invitation or active membership already exists.');
-        }
-        throw new Error(inviteData.message || 'Failed to invite company administrator');
-      }
-
-      setSuccessMsg(`Invitation issued for Company Admin "${newAdmin.name}" (${targetComp.name})!`);
-      setShowAssignAdminModal(false);
-      setNewAdmin({ email: '', name: '', canCreateProjects: true });
-
-      // Show generated invitation link if available
-      if (inviteData.invite?.inviteLink) {
-        setGeneratedInviteLink(inviteData.invite.inviteLink);
-        setShowInviteModal(true);
-      }
-
-      await selectCompany(targetComp);
-      await fetchInitialData();
-      await fetchPlatformInvites();
-
       if (returnToModalAfterAction) {
         setShowProjectsViewModal(true);
       }
@@ -930,10 +1212,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       setErrorMsg('Name, email, and role are required for invitation.');
       return;
     }
-    if (!newInvite.deliveryMethod) {
-      setErrorMsg('Please select a delivery method (Email Invitation or Manual Link).');
-      return;
-    }
     if (!newInvite.companyId && companies.length > 0) {
       newInvite.companyId = companies[0]._id;
     }
@@ -956,35 +1234,42 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       const delStatus = data.deliveryStatus || data.invite?.deliveryStatus;
       const errMsg = data.errorMessage || data.invite?.errorMessage;
 
+      const companyName = companies.find(c => c._id === newInvite.companyId)?.name || '';
+      const projectNames = newInvite.role === 'project_admin'
+        ? inviteCompanyProjects.filter(p => newInvite.projectIds.includes(p._id)).map(p => `${p.name} (${p.code})`)
+        : [];
       setInviteResultOutcome({
         deliveryStatus: delStatus,
         errorMessage: errMsg,
-        deliveryMethod: newInvite.deliveryMethod,
-        email: newInvite.email
+        deliveryMethod: 'email',
+        email: newInvite.email,
+        role: newInvite.role,
+        companyName,
+        projectNames
       });
 
-      if (newInvite.deliveryMethod === 'email' && delStatus === 'email_sent') {
-        setSuccessMsg(`Invitation successfully dispatched to ${newInvite.email}!`);
+      if (delStatus === 'email_sent') {
+        setSuccessMsg(`Invitation sent to ${newInvite.email}!`);
       } else {
-        setSuccessMsg(`72-hour single-use activation link generated for ${newInvite.email}. Copy and share it below.`);
+        setSuccessMsg(`Invitation created for ${newInvite.email}, but the email could not be sent.`);
       }
 
-      if (data.invite?.inviteLink) {
-        setGeneratedInviteLink(data.invite.inviteLink);
-      } else {
-        setShowInviteModal(false);
+      setGeneratedInviteLink(delStatus === 'email_sent' ? null : (data.invite?.inviteLink || data.inviteLink || null));
+
+      if (onboardingInvitePending) {
+        setOnboardingAdminsCreated(prev => [...prev, newInvite.name]);
+        setOnboardingStep(3);
+        setOnboardingInvitePending(false);
       }
 
-      setNewInvite({
+      setNewInvite(prev => ({
+        ...prev,
         name: '',
         email: '',
-        role: 'company_admin',
-        companyId: companies[0]?._id || '',
         projectId: '',
-        projectIds: [],
         department: '',
-        deliveryMethod: 'manual' as 'email' | 'manual' | ''
-      });
+        deliveryMethod: 'email' as 'email' | 'manual' | ''
+      }));
       fetchPlatformInvites();
     } catch (err: any) {
       setErrorMsg(err.message);
@@ -1034,7 +1319,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     setPaCompanyLocked(lockCompany);
     setPaModalCompanyId(targetCid);
     setPaAssignmentSource(defaultSource);
-    setPaSetupMethod('invite');
     setPaSelectedUserId('');
     setPaEmail('');
     setPaName('');
@@ -1050,7 +1334,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     setPaCompanyLocked(true);
     setPaModalCompanyId(detailedCompany?._id || '');
     setPaAssignmentSource('existing');
-    setPaSetupMethod('invite');
     setPaSelectedUserId(pa.user._id);
     setPaEmail(pa.user.email);
     setPaName(pa.user.name);
@@ -1088,8 +1371,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       return;
     }
 
-    if (projectAdminModalMode === 'assign' && paAssignmentSource === 'existing' && !paSelectedUserId && !paEmail.trim()) {
-      setErrorMsg('Select an existing user or enter their email address.');
+    if (projectAdminModalMode === 'assign' && paAssignmentSource === 'existing' && !paSelectedUserId) {
+      setErrorMsg('Select an existing user for Project Admin assignment.');
       return;
     }
     if (projectAdminModalMode === 'assign' && paAssignmentSource === 'new' && (!paEmail.trim() || !paName.trim())) {
@@ -1118,11 +1401,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         const payload: any = {
           projectIds: paSelectedProjectIds,
           canCreateProjects: paCanCreateProjects,
-          accountSetupMethod: paAssignmentSource === 'new' ? paSetupMethod : 'invite'
+          accountSetupMethod: 'invite'
         };
         if (paAssignmentSource === 'existing') {
-          if (paSelectedUserId) payload.userId = paSelectedUserId;
-          else payload.email = paEmail.trim();
+          payload.userId = paSelectedUserId;
         } else {
           payload.email = paEmail.trim();
           payload.name = paName.trim();
@@ -1136,18 +1418,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to save Project Admin access');
 
-      if (data.temporaryPassword) {
-        setPaActivationResult(null);
-        setPaTempPasswordResult({
-          userId: data.projectAdmin?.user?._id || '',
-          name: data.projectAdmin?.user?.name || paName.trim(),
-          email: data.projectAdmin?.user?.email || paEmail.trim(),
-          temporaryPassword: data.temporaryPassword,
-          message: data.message
-        });
-        setSuccessMsg(data.message);
-      } else if (data.activation) {
-        setPaTempPasswordResult(null);
+      if (data.activation) {
         setPaActivationResult({
           userId: data.projectAdmin?.user?._id || '',
           name: data.projectAdmin?.user?.name || paName.trim(),
@@ -1160,7 +1431,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         setSuccessMsg(data.message);
       } else {
         setPaActivationResult(null);
-        setPaTempPasswordResult(null);
         setSuccessMsg(data.message || 'Project Admin access saved successfully.');
       }
 
@@ -1189,7 +1459,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         method: 'POST'
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Failed to regenerate activation link');
+      if (!res.ok) throw new Error(data.message || 'Failed to resend invitation email');
 
       setPaActivationResult({
         userId: pa.user._id,
@@ -1255,7 +1525,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   };
 
   const handleRevokeInvite = async (inviteId: string) => {
-    if (!window.confirm('Are you sure you want to revoke this invitation? The link will become immediately invalid.')) return;
+    if (!window.confirm('Are you sure you want to revoke this invitation? They will no longer be able to accept it.')) return;
     try {
       const res = await apiFetch(`/invite/${inviteId}/revoke`, { method: 'POST' });
       if (!res.ok) {
@@ -1269,7 +1539,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     }
   };
 
-  const handleResendInvite = async (inviteId: string, deliveryMethod: 'email' | 'manual' = 'manual') => {
+  const handleResendInvite = async (inviteId: string, deliveryMethod: 'email' | 'manual' = 'email', email = '', role?: string, companyName?: string, projectNames?: string[]) => {
     try {
       const res = await apiFetch(`/invite/${inviteId}/resend`, {
         method: 'POST',
@@ -1280,24 +1550,26 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
       const delStatus = data.deliveryStatus || data.invite?.deliveryStatus;
       const errMsg = data.errorMessage || data.invite?.errorMessage;
+      const recipientEmail = data.invite?.email || email;
 
       setInviteResultOutcome({
         deliveryStatus: delStatus,
         errorMessage: errMsg,
         deliveryMethod,
-        email: data.invite?.email || ''
+        email: recipientEmail,
+        role,
+        companyName,
+        projectNames
       });
 
       if (deliveryMethod === 'email' && delStatus === 'email_sent') {
-        setSuccessMsg(`Invitation resent and dispatched via email!`);
+        setSuccessMsg(`Invitation resent to ${recipientEmail}!`);
       } else {
-        setSuccessMsg(`New 72-hour single-use activation link generated! Copy and share it below.`);
+        setSuccessMsg(`Invitation recreated for ${recipientEmail}, but the email could not be sent.`);
       }
 
-      if (data.invite?.inviteLink) {
-        setGeneratedInviteLink(data.invite.inviteLink);
-        setShowInviteModal(true);
-      }
+      setGeneratedInviteLink(delStatus === 'email_sent' ? null : (data.invite?.inviteLink || data.inviteLink || null));
+      setShowInviteModal(true);
       fetchPlatformInvites();
     } catch (err: any) {
       setErrorMsg(err.message);
@@ -1541,63 +1813,27 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
           </div>
         </header>
 
-        {/* Global Notifications */}
-        {errorMsg && (
-          <div className="bg-red-50 border-b border-red-200 px-8 py-3 text-xs text-red-800 flex items-center justify-between animate-fadeIn shrink-0">
-            <span className="flex items-center gap-2 font-medium">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-              {errorMsg}
-            </span>
-            <button onClick={() => setErrorMsg('')} className="text-red-500 hover:text-red-800 font-bold ml-4">✕</button>
-          </div>
-        )}
-        {successMsg && (
-          <div className="bg-emerald-50 border-b border-emerald-200 px-8 py-3 text-xs text-emerald-800 flex items-center justify-between animate-fadeIn shrink-0">
-            <span className="flex items-center gap-2 font-medium">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              {successMsg}
-            </span>
-            <button onClick={() => setSuccessMsg('')} className="text-emerald-500 hover:text-emerald-800 font-bold ml-4">✕</button>
-          </div>
-        )}
-        {paTempPasswordResult && (
-          <div className="bg-indigo-50 border-b border-indigo-200 px-8 py-4 text-xs text-indigo-950 animate-fadeIn shrink-0 space-y-2">
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-start gap-2.5">
-                <KeyRound className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-bold text-indigo-950">
-                    One-Time Temporary Password Generated for {paTempPasswordResult.name} ({paTempPasswordResult.email})
-                  </p>
-                  <p className="text-[11px] text-indigo-800 mt-0.5">
-                    Share this password securely now. It is never emailed or stored in plain text and will NOT be displayed again once dismissed. The user must change it on first login.
-                  </p>
-                </div>
+        {/* Global Notifications — floating toasts above modals (z-50) so errors set inside a modal stay visible */}
+        {(errorMsg || successMsg) && (
+          <div className="fixed bottom-4 right-4 z-[70] flex flex-col gap-2 pointer-events-none">
+            {errorMsg && (
+              <div className="pointer-events-auto w-full max-w-md bg-red-50 border border-red-200 rounded-xl shadow-lg px-4 py-3 text-xs text-red-800 flex items-center justify-between animate-fadeIn">
+                <span className="flex items-center gap-2 font-medium">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                  {errorMsg}
+                </span>
+                <button onClick={() => setErrorMsg('')} className="text-red-500 hover:text-red-800 font-bold ml-4">✕</button>
               </div>
-              <button
-                type="button"
-                onClick={() => setPaTempPasswordResult(null)}
-                className="text-indigo-500 hover:text-indigo-900 font-bold"
-                title="Dismiss temporary password notice"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 pl-6">
-              <code className="px-3 py-1.5 rounded-lg bg-white border border-indigo-300 font-mono text-sm font-black tracking-wider text-slate-900 select-all">
-                {paTempPasswordResult.temporaryPassword}
-              </code>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => copyToClipboard(paTempPasswordResult.temporaryPassword, `temp-pw-${paTempPasswordResult.userId}`)}
-                className="h-8 text-xs px-3 gap-1.5 bg-white border-indigo-300 text-indigo-900 hover:bg-indigo-100 font-semibold"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                {copiedInviteId === `temp-pw-${paTempPasswordResult.userId}` ? 'Password Copied!' : 'Copy Password'}
-              </Button>
-            </div>
+            )}
+            {successMsg && (
+              <div className="pointer-events-auto w-full max-w-md bg-emerald-50 border border-emerald-200 rounded-xl shadow-lg px-4 py-3 text-xs text-emerald-800 flex items-center justify-between animate-fadeIn">
+                <span className="flex items-center gap-2 font-medium">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  {successMsg}
+                </span>
+                <button onClick={() => setSuccessMsg('')} className="text-emerald-500 hover:text-emerald-800 font-bold ml-4">✕</button>
+              </div>
+            )}
           </div>
         )}
         {paActivationResult && activeTab !== 'company-details' && (
@@ -1610,7 +1846,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               <button type="button" onClick={() => setPaActivationResult(null)} className="font-bold opacity-70 hover:opacity-100">✕</button>
             </div>
             {paActivationResult.activationLink && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2"><span className="text-[11px] font-bold shrink-0">Fallback link</span>
                 <input
                   type="text"
                   readOnly
@@ -1625,7 +1861,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   className="h-8 text-[11px] px-2.5 gap-1 bg-white border-blue-300 text-blue-900 hover:bg-blue-100 font-semibold"
                 >
                   <Copy className="w-3 h-3" />
-                  {copiedInviteId === `global-pa-${paActivationResult.userId}` ? 'Copied!' : 'Copy Activation Link'}
+                  {copiedInviteId === `global-pa-${paActivationResult.userId}` ? 'Copied!' : 'Copy fallback link'}
                 </Button>
               </div>
             )}
@@ -1684,26 +1920,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      setIsGlobalModalAction(true);
-                      setReturnToModalAfterAction(false);
-                      setModalTargetCompanyId('');
-                      setNewAdmin({ email: '', name: '', canCreateProjects: true });
-                      setShowAssignAdminModal(true);
+                      openCompanyAdminInviteModal('')
                     }}
                     className="border-slate-300 text-slate-700 hover:bg-slate-100 text-xs h-9 px-3.5 gap-2 font-semibold rounded-lg shadow-xs"
                   >
                     <UserCheck className="w-4 h-4 text-amber-600" />
-                    Invite Company Admin
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openAssignProjectAdminModal(companies[0]?._id, 'new', false)}
-                    disabled={companies.length === 0}
-                    className="border-indigo-200 bg-indigo-50/40 text-indigo-800 hover:bg-indigo-100/70 text-xs h-9 px-3.5 gap-2 font-semibold rounded-lg shadow-xs disabled:opacity-50"
-                  >
-                    <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                    Create Project Admin
+                    Invite Admin
                   </Button>
                   <Button
                     variant="outline"
@@ -2133,7 +2355,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                               setCreateProjPaUserId('');
                               setCreateProjPaName('');
                               setCreateProjPaEmail('');
-                              setCreateProjPaSetupMethod('invite');
                               setShowCreateProjectModal(true);
                             }}
                             className="text-xs h-8 px-3 gap-1 font-semibold"
@@ -2353,16 +2574,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      setIsGlobalModalAction(false);
-                      setReturnToModalAfterAction(false);
-                      setModalTargetCompanyId(detailedCompany._id);
-                      setNewAdmin({ email: '', name: '', canCreateProjects: true });
-                      setShowAssignAdminModal(true);
+                      openCompanyAdminInviteModal(detailedCompany._id)
                     }}
                     className="text-xs h-9 px-3.5 gap-1.5 font-bold border-slate-300 text-slate-700"
                   >
                     <UserPlus className="w-4 h-4 text-amber-600" />
-                    Invite Company Admin
+                    Invite Admin
                   </Button>
                   <Button
                     size="sm"
@@ -2447,7 +2664,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         setCreateProjPaUserId('');
                         setCreateProjPaName('');
                         setCreateProjPaEmail('');
-                        setCreateProjPaSetupMethod('invite');
                         setShowCreateProjectModal(true);
                       }}
                       className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-8 px-3 gap-1 font-semibold"
@@ -2505,10 +2721,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     <Button
                       size="sm"
                       onClick={() => {
-                        setIsGlobalModalAction(false);
-                        setReturnToModalAfterAction(false);
-                        setModalTargetCompanyId(detailedCompany._id);
-                        setShowAssignAdminModal(true);
+                        openCompanyAdminInviteModal(detailedCompany._id)
                       }}
                       className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-8 px-3 gap-1 font-semibold"
                     >
@@ -2617,7 +2830,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                 <p className="font-bold">{paActivationResult.message}</p>
                                 {paActivationResult.expiresAt && (
                                   <p className="text-[11px] opacity-80 mt-0.5">
-                                    Single-use activation link expires on {new Date(paActivationResult.expiresAt).toLocaleString()}.
+                                    Invitation expires on {new Date(paActivationResult.expiresAt).toLocaleString()}.
                                   </p>
                                 )}
                               </div>
@@ -2631,7 +2844,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                             </button>
                           </div>
                           {paActivationResult.activationLink && (
-                            <div className="flex items-center gap-2 pl-6">
+                            <div className="flex items-center gap-2 pl-6"><span className="text-[11px] font-bold shrink-0">Fallback link</span>
                               <input
                                 type="text"
                                 readOnly
@@ -2646,7 +2859,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                 className="h-8 text-[11px] px-2.5 gap-1 bg-white border-blue-300 text-blue-900 hover:bg-blue-100 font-semibold"
                               >
                                 <Copy className="w-3 h-3" />
-                                {copiedInviteId === `pa-${paActivationResult.userId}` ? 'Copied!' : 'Copy Link'}
+                                {copiedInviteId === `pa-${paActivationResult.userId}` ? 'Copied!' : 'Copy fallback link'}
                               </Button>
                             </div>
                           )}
@@ -2702,7 +2915,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                     }`}>
                                     {pa.pendingActivation.deliveryStatus === 'email_sent'
                                       ? `Activation email dispatched${pa.pendingActivation.sentAt ? ` on ${new Date(pa.pendingActivation.sentAt).toLocaleString()}` : ''} — awaiting password setup.`
-                                      : `72-hour single-use activation link pending setup${pa.pendingActivation.expiresAt ? ` (expires ${new Date(pa.pendingActivation.expiresAt).toLocaleDateString()})` : ''} — generate a fresh link to copy & share anytime.`}
+                                      : `Invitation pending setup${pa.pendingActivation.expiresAt ? ` (expires ${new Date(pa.pendingActivation.expiresAt).toLocaleDateString()})` : ''} — resend anytime.`}
                                   </p>
                                 )}
                               </div>
@@ -2749,7 +2962,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                 className="text-xs h-8 px-3 font-semibold text-blue-700 border-blue-200 bg-blue-50/50 hover:bg-blue-100 gap-1"
                               >
                                 <RefreshCw className={`w-3.5 h-3.5 ${resendingActivationUserId === pa.user._id ? 'animate-spin' : ''}`} />
-                                {resendingActivationUserId === pa.user._id ? 'Generating...' : 'Regenerate Activation Link'}
+                                {resendingActivationUserId === pa.user._id ? 'Sending...' : 'Resend Invitation'}
                               </Button>
                             )}
                             <Button
@@ -2827,18 +3040,31 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         <div key={inv._id} className="p-4 flex items-center justify-between text-xs hover:bg-slate-50">
                           <div>
                             <p className="font-bold text-slate-900">{inv.name} ({inv.email})</p>
-                            <p className="text-slate-500">Role: {inv.role} • Status: {inv.status}</p>
+                            <p className="text-slate-500">Role: {inv.role.replace(/_/g, ' ')} • Status: {inv.status} • {inv.deliveryStatus === 'email_sent' ? 'Emailed' : inv.deliveryStatus === 'delivery_failed' ? 'Email failed' : 'Fallback link ready'} • Expires: {inv.expiresAt ? new Date(inv.expiresAt).toLocaleDateString() : '—'}</p>
                           </div>
-                          {inv.inviteLink && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => copyToClipboard(inv.inviteLink!, inv._id)}
-                              className="text-xs h-7 px-2.5 gap-1"
-                            >
-                              Copy Link
-                            </Button>
-                          )}
+                          <div className="flex items-center gap-2 shrink-0">
+                            {inv.status !== 'accepted' && inv.status !== 'revoked' && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleResendInvite(inv._id, 'email', inv.email, inv.role, inv.company?.name || '', inv.project ? [`${inv.project.name} (${inv.project.code})`] : [])}
+                                className="text-xs h-7 px-2.5 gap-1 border-slate-300 font-semibold text-blue-600 hover:bg-blue-50"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                Resend Email
+                              </Button>
+                            )}
+                            {inv.inviteLink && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => copyToClipboard(inv.inviteLink!, inv._id)}
+                                className="text-xs h-7 px-2.5 gap-1"
+                              >
+                                Copy fallback link
+                              </Button>
+                            )}
+                          </div>
                         </div>
                       ))}
                   </div>
@@ -2875,7 +3101,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200">
                 <div>
                   <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Access & Invitations</h1>
-                  <p className="text-xs text-slate-500 mt-0.5">Manage governance accounts, company administrators, project administrators, and activation links</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Manage governance accounts, company administrators, project administrators, and administrator invitations</p>
                 </div>
 
                 <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
@@ -3135,16 +3361,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     <Button
                       size="sm"
                       onClick={() => {
-                        setIsGlobalModalAction(true);
-                        setReturnToModalAfterAction(false);
-                        setModalTargetCompanyId('');
-                        setNewAdmin({ email: '', name: '', canCreateProjects: true });
-                        setShowAssignAdminModal(true);
+                        openCompanyAdminInviteModal('')
                       }}
                       className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-2 font-bold rounded-lg shadow-sm"
                     >
                       <UserPlus className="w-4 h-4" />
-                      Invite Company Admin
+                      Invite Admin
                     </Button>
                   </div>
 
@@ -3263,20 +3485,54 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 <div className="space-y-6">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
-                      <h1 className="text-xl font-extrabold text-slate-900">Onboarding & Activation Links</h1>
-                      <p className="text-xs text-slate-500 mt-0.5">Generate 72-hour single-use activation links for Company Admins and Project Admins (ready for future email API integration)</p>
+                      <h1 className="text-xl font-extrabold text-slate-900">Administrator invitations</h1>
+                      <p className="text-xs text-slate-500 mt-0.5">Send email invitations to Company Admins and Project Admins, one at a time or in bulk via CSV. Links expire after {inviteExpiryDays} days.</p>
                     </div>
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setShowInviteModal(true);
-                        setGeneratedInviteLink(null);
-                      }}
-                      className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-2 font-bold rounded-lg shadow-sm"
-                    >
-                      <UserPlus className="w-4 h-4" />
-                      Generate Activation Link
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                        <Clock className="w-4 h-4 text-slate-400 shrink-0" />
+                        <div className="leading-tight">
+                          <Label htmlFor="invite-expiry-days" className="block text-[11px] font-bold text-slate-700">Invitation expiry</Label>
+                          <span className="block text-[10px] text-slate-400">New and resent invitations</span>
+                        </div>
+                        <Input
+                          id="invite-expiry-days"
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={inviteExpiryDraft}
+                          onChange={e => setInviteExpiryDraft(e.target.value)}
+                          className="h-7 w-16 text-xs px-2"
+                        />
+                        <span className="text-[11px] text-slate-500">days</span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={savingExpiry || inviteExpiryDraft === String(inviteExpiryDays)}
+                          onClick={saveInviteExpiry}
+                          className="h-7 px-2.5 text-[11px] font-semibold"
+                        >
+                          {savingExpiry ? 'Saving…' : 'Save'}
+                        </Button>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openInviteModal({ mode: 'bulk' })}
+                        className="bg-white text-xs h-9 px-4 gap-2 font-bold rounded-lg shadow-sm border-slate-300 text-slate-700 hover:bg-slate-50"
+                      >
+                        <Upload className="w-4 h-4" />
+                        Invite by CSV
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => openInviteModal({ mode: 'single' })}
+                        className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-2 font-bold rounded-lg shadow-sm"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        Invite administrator
+                      </Button>
+                    </div>
                   </div>
 
                   {/* Invitation Stats Bar */}
@@ -3286,7 +3542,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       <p className="text-xl font-black text-slate-900 mt-1">{platformInvites.length}</p>
                     </div>
                     <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-                      <span className="text-[11px] font-bold text-slate-400 uppercase">Pending Activation</span>
+                      <span className="text-[11px] font-bold text-slate-400 uppercase">Awaiting Acceptance</span>
                       <p className="text-xl font-black text-amber-600 mt-1">
                         {platformInvites.filter(i => i.registrationStatus === 'not_registered' && i.status !== 'revoked').length}
                       </p>
@@ -3415,12 +3671,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                         ? 'bg-slate-100 text-slate-600 border-slate-200'
                                         : 'bg-amber-50 text-amber-700 border-amber-200'
                                     }`}>
-                                    {isAccepted ? 'Accepted' : isRevoked ? 'Revoked' : isExpired ? 'Expired' : 'Pending Activation'}
+                                    {isAccepted ? 'Accepted' : isRevoked ? 'Revoked' : isExpired ? 'Expired' : 'Awaiting Acceptance'}
                                   </span>
                                 </div>
                                 <div className="flex items-center gap-3 text-slate-500 text-[11px]">
                                   {inv.company && <span>Company: <strong>{inv.company.name}</strong></span>}
                                   {inv.project && <span>Project: <strong>{inv.project.name}</strong></span>}
+                                  <span>{inv.deliveryStatus === 'email_sent' ? 'Emailed' : inv.deliveryStatus === 'delivery_failed' ? 'Email failed' : inv.deliveryStatus === 'link_copied' ? 'Fallback link ready' : 'Not sent yet'}</span>
                                   <span>Invited: {new Date(inv.createdAt).toLocaleDateString()}</span>
                                   <span>Expires: {new Date(inv.expiresAt).toLocaleDateString()}</span>
                                 </div>
@@ -3435,18 +3692,18 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                     className="text-xs h-7 px-2.5 gap-1 border-slate-300 font-semibold"
                                   >
                                     {copiedInviteId === inv._id ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                                    {copiedInviteId === inv._id ? 'Copied' : 'Copy Link'}
+                                    {copiedInviteId === inv._id ? 'Copied' : 'Copy fallback link'}
                                   </Button>
                                 )}
                                 {!isAccepted && !isRevoked && (
                                   <Button
                                     size="sm"
                                     variant="outline"
-                                    onClick={() => handleResendInvite(inv._id, 'manual')}
+                                    onClick={() => handleResendInvite(inv._id, 'email', inv.email, inv.role, inv.company?.name || '', inv.project ? [`${inv.project.name} (${inv.project.code})`] : [])}
                                     className="text-xs h-7 px-2.5 gap-1 border-slate-300 font-semibold text-blue-600 hover:bg-blue-50"
                                   >
                                     <RefreshCw className="w-3 h-3" />
-                                    Regenerate Link
+                                    Resend Email
                                   </Button>
                                 )}
                                 {!isAccepted && !isRevoked && (
@@ -3563,9 +3820,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   const targetModal = returnToModalAfterCompany;
                   setReturnToModalAfterCompany(null);
                   if (targetModal === 'create-project') setShowCreateProjectModal(true);
-                  else if (targetModal === 'assign-admin') setShowAssignAdminModal(true);
+                  else if (targetModal === 'assign-admin') openCompanyAdminInviteModal(modalTargetCompanyId || undefined, { startAtForm: true });
                   else if (targetModal === 'assign-pa') setShowProjectAdminModal(true);
-                  else if (targetModal === 'invite-modal') setShowInviteModal(true);
+                  else if (targetModal === 'invite-modal') openInviteModal({ mode: inviteMode, startAtForm: true });
                 }}
                 className="text-slate-400 hover:text-slate-600"
               >
@@ -3616,9 +3873,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     const targetModal = returnToModalAfterCompany;
                     setReturnToModalAfterCompany(null);
                     if (targetModal === 'create-project') setShowCreateProjectModal(true);
-                    else if (targetModal === 'assign-admin') setShowAssignAdminModal(true);
+                    else if (targetModal === 'assign-admin') openCompanyAdminInviteModal(modalTargetCompanyId || undefined, { startAtForm: true });
                     else if (targetModal === 'assign-pa') setShowProjectAdminModal(true);
-                    else if (targetModal === 'invite-modal') setShowInviteModal(true);
+                    else if (targetModal === 'invite-modal') openInviteModal({ mode: inviteMode, startAtForm: true });
                   }}
                   className="text-xs h-9"
                 >
@@ -3798,7 +4055,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                           <option value="">
                             {isGlobalModalAction && (!modalTargetCompanyId || modalTargetCompanyId === '__create_new__')
                               ? '-- Select a Target Company above first --'
-                              : '-- Select governance user (or enter email below) --'}
+                              : '-- Select an existing user --'}
                           </option>
                           {createProjPaCandidates.map(u => (
                             <option key={u._id} value={u._id}>
@@ -3806,13 +4063,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                             </option>
                           ))}
                         </select>
-                        {!createProjPaUserId && (
-                          <Input
-                            type="email"
-                            placeholder="Or enter existing user's work email"
-                            value={createProjPaEmail}
-                            onChange={e => setCreateProjPaEmail(e.target.value)}
-                          />
+                        {createProjPaCandidates.length === 0 && !(isGlobalModalAction && (!modalTargetCompanyId || modalTargetCompanyId === '__create_new__')) && (
+                          <p className="text-[11px] text-slate-400">No existing users found for this company.</p>
                         )}
                       </div>
                     ) : (
@@ -3830,27 +4082,11 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                             onChange={e => setCreateProjPaEmail(e.target.value)}
                           />
                         </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <label className={`p-2 rounded-lg border text-[11px] cursor-pointer flex items-center gap-2 ${createProjPaSetupMethod === 'invite' ? 'border-blue-500 bg-blue-50 text-blue-900 font-bold' : 'border-slate-200 bg-white text-slate-600'
-                            }`}>
-                            <input
-                              type="radio"
-                              name="createProjPaSetupMethod"
-                              checked={createProjPaSetupMethod === 'invite'}
-                              onChange={() => setCreateProjPaSetupMethod('invite')}
-                            />
-                            <span>72h Activation Link</span>
-                          </label>
-                          <label className={`p-2 rounded-lg border text-[11px] cursor-pointer flex items-center gap-2 ${createProjPaSetupMethod === 'temp_password' ? 'border-indigo-500 bg-indigo-50 text-indigo-900 font-bold' : 'border-slate-200 bg-white text-slate-600'
-                            }`}>
-                            <input
-                              type="radio"
-                              name="createProjPaSetupMethod"
-                              checked={createProjPaSetupMethod === 'temp_password'}
-                              onChange={() => setCreateProjPaSetupMethod('temp_password')}
-                            />
-                            <span>Generate Temp Password</span>
-                          </label>
+                        <div className="p-2.5 rounded-lg border border-blue-200 bg-blue-50/70 text-[11px] text-blue-900 flex items-start gap-2">
+                          <Mail className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
+                          <p className="leading-relaxed">
+                            We’ll email a secure sign-in link that expires in {inviteExpiryDays} days so the Project Admin can set their own password. If email isn’t available, you’ll get a fallback link to copy and share.
+                          </p>
                         </div>
                       </div>
                     )}
@@ -3876,132 +4112,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold disabled:opacity-50"
                 >
                   {submitting ? 'Creating...' : 'Create Project'}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 3: Invite Company Admin */}
-      {showAssignAdminModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 animate-fadeIn max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900">
-                  {isGlobalModalAction
-                    ? (modalTargetCompanyId ? `Invite Company Admin for ${companies.find(c => c._id === modalTargetCompanyId)?.name || 'Selected Company'}` : 'Invite Company Administrator')
-                    : `Invite Company Admin for ${selectedCompany?.name || 'Company'}`}
-                </h3>
-                <p className="text-xs text-slate-500">Generates a secure 72-hour single-use activation link ready to copy and share (email API ready for future integration).</p>
-              </div>
-              <button
-                onClick={() => {
-                  setShowAssignAdminModal(false);
-                  if (returnToModalAfterAction) setShowProjectsViewModal(true);
-                }}
-                className="text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <form onSubmit={handleInviteCompanyAdmin} className="space-y-4 py-4">
-              {/* Company Selection Dropdown for Global Action */}
-              {isGlobalModalAction ? (
-                <div className="space-y-1 bg-amber-50/50 p-3 rounded-xl border border-amber-100">
-                  <Label className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                    <span>Target Company *</span>
-                    <span className="text-[10px] text-amber-700 font-semibold uppercase tracking-wider">Required</span>
-                  </Label>
-                  <select
-                    id="admin-target-company-select"
-                    value={modalTargetCompanyId}
-                    onChange={e => {
-                      const val = e.target.value;
-                      if (val === '__create_new__') {
-                        setReturnToModalAfterCompany('assign-admin');
-                        setShowAssignAdminModal(false);
-                        setShowCreateCompanyModal(true);
-                        return;
-                      }
-                      setModalTargetCompanyId(val);
-                    }}
-                    required
-                    className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal rounded-lg border border-slate-300 bg-white text-slate-800 font-medium focus:ring-2 focus:ring-[#165BAA] focus:outline-none"
-                  >
-                    <option value="" disabled>-- Select a company --</option>
-                    {companies.map(c => (
-                      <option key={c._id} value={c._id}>
-                        {c.name} ({c.code})
-                      </option>
-                    ))}
-                    <option value="__create_new__">+ Create New Company</option>
-                  </select>
-                  {modalTargetCompanyId && (
-                    <p className="text-[11px] text-amber-800 font-semibold mt-1">
-                      Targeting: {companies.find(c => c._id === modalTargetCompanyId)?.name}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
-                  <span>Target Company:</span>
-                  <span className="font-bold text-slate-900">
-                    {companies.find(c => c._id === (modalTargetCompanyId || selectedCompany?._id))?.name || selectedCompany?.name}
-                  </span>
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <Label className="text-xs font-bold text-slate-700">Admin Full Name *</Label>
-                <Input
-                  placeholder="e.g. Sarah Jenkins"
-                  value={newAdmin.name}
-                  onChange={e => setNewAdmin({ ...newAdmin, name: e.target.value })}
-                  required
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs font-bold text-slate-700">Admin Email Address *</Label>
-                <Input
-                  type="email"
-                  placeholder="e.g. sjenkins@company.com"
-                  value={newAdmin.email}
-                  onChange={e => setNewAdmin({ ...newAdmin, email: e.target.value })}
-                  required
-                />
-              </div>
-              <div className="flex items-center gap-2 pt-2">
-                <input
-                  type="checkbox"
-                  id="canCreateProjects"
-                  checked={newAdmin.canCreateProjects}
-                  onChange={e => setNewAdmin({ ...newAdmin, canCreateProjects: e.target.checked })}
-                  className="rounded border-slate-300 text-[#165BAA] focus:ring-[#165BAA]"
-                />
-                <label htmlFor="canCreateProjects" className="text-xs font-semibold text-slate-700 cursor-pointer">
-                  Allow this administrator to create new projects
-                </label>
-              </div>
-              <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setShowAssignAdminModal(false);
-                    if (returnToModalAfterAction) setShowProjectsViewModal(true);
-                  }}
-                  className="text-xs h-9"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={submitting || (isGlobalModalAction && !modalTargetCompanyId)}
-                  className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold disabled:opacity-50"
-                >
-                  {submitting ? 'Generating Link...' : 'Generate Activation Link'}
                 </Button>
               </div>
             </form>
@@ -4098,11 +4208,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    setIsGlobalModalAction(false);
-                    setReturnToModalAfterAction(true);
-                    setModalTargetCompanyId(selectedCompany._id);
-                    setShowProjectsViewModal(false);
-                    setShowAssignAdminModal(true);
+                    openCompanyAdminInviteModal(selectedCompany._id, { returnToProjectsView: true })
                   }}
                   className="text-xs h-8 px-3 gap-1 font-semibold border-slate-300"
                 >
@@ -4435,79 +4541,25 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
             {/* STEP 2: Invite First Company Admin */}
             {onboardingStep === 2 && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!onboardingAdmin.name || !onboardingAdmin.email) {
-                    setErrorMsg('Admin Name and Email are required.');
-                    return;
-                  }
-                  setSubmitting(true);
-                  try {
-                    const res = await apiFetch('/invite/create', {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        name: onboardingAdmin.name,
-                        email: onboardingAdmin.email,
-                        role: 'company_admin',
-                        companyId: onboardingCompany._id,
-                        deliveryMethod: 'manual'
-                      })
-                    });
-                    const data = await res.json();
-                    if (!res.ok) throw new Error(data.message || 'Failed to invite admin');
-                    setOnboardingAdminsCreated([...onboardingAdminsCreated, onboardingAdmin.name]);
-                    setSuccessMsg(`Invitation created for ${onboardingAdmin.name}!`);
-                    await fetchInitialData();
-                    await fetchPlatformInvites();
-                    setOnboardingStep(3);
-                  } catch (err: any) {
-                    setErrorMsg(err.message);
-                  } finally {
-                    setSubmitting(false);
-                  }
-                }}
-                className="space-y-4 py-2"
-              >
+              <div className="space-y-4 py-2">
                 <div>
                   <h3 className="text-base font-extrabold text-slate-900">Invite Company Administrator</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Issue an onboarding invitation to manage projects and workforce for <strong className="text-slate-800">{onboardingCompany.name}</strong>.
+                    Send an email invitation to manage projects and workforce for <strong className="text-slate-800">{onboardingCompany?.name}</strong>.
                   </p>
                 </div>
 
-                <div className="space-y-3">
-                  <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-700">Admin Full Name *</Label>
-                    <Input
-                      placeholder="e.g. Alexander Vance"
-                      value={onboardingAdmin.name}
-                      onChange={e => setOnboardingAdmin({ ...onboardingAdmin, name: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-700">Admin Email Address *</Label>
-                    <Input
-                      type="email"
-                      placeholder="e.g. avance@company.com"
-                      value={onboardingAdmin.email}
-                      onChange={e => setOnboardingAdmin({ ...onboardingAdmin, email: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="flex items-center gap-2 pt-1">
-                    <input
-                      type="checkbox"
-                      id="onbCanCreateProjects"
-                      checked={onboardingAdmin.canCreateProjects}
-                      onChange={e => setOnboardingAdmin({ ...onboardingAdmin, canCreateProjects: e.target.checked })}
-                      className="rounded border-slate-300 text-[#165BAA]"
-                    />
-                    <label htmlFor="onbCanCreateProjects" className="text-xs font-medium text-slate-700 cursor-pointer">
-                      Grant project creation privileges
-                    </label>
-                  </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5 text-xs text-slate-600">
+                  <p className="flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-[#165BAA]" />
+                    We’ll email a secure sign-in link that expires in {inviteExpiryDays} days.
+                  </p>
+                  <p>The new Company Admin will set their own password on first sign-in.</p>
+                  {onboardingAdminsCreated.length > 0 && (
+                    <p className="text-emerald-700 font-semibold">
+                      Invited: {onboardingAdminsCreated.join(', ')}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between pt-4 border-t border-slate-100">
@@ -4521,18 +4573,20 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     Skip this step
                   </Button>
                   <Button
-                    type="submit"
-                    disabled={submitting}
+                    type="button"
+                    size="sm"
+                    onClick={() => openInviteModal({ mode: 'single', role: 'company_admin', companyId: onboardingCompany?._id || '', projectIds: [], fromOnboarding: true })}
                     className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-1.5 font-bold rounded-lg shadow-sm"
                   >
-                    {submitting ? 'Inviting...' : 'Invite & Continue'}
+                    <Mail className="w-4 h-4" />
+                    Invite Company Administrator
                     <ChevronRight className="w-4 h-4" />
                   </Button>
                 </div>
-              </form>
+              </div>
             )}
 
-            {/* STEP 3: Create First Project */}
+                        {/* STEP 3: Create First Project */}
             {onboardingStep === 3 && (
               <form
                 onSubmit={async (e) => {
@@ -4692,93 +4746,147 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         </div>
       )}
 
-      {/* MODAL 8: Invite New User Modal & Manual Link Display */}
+      {/* MODAL 8: Invite Administrators (email-first) */}
       {showInviteModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-200 animate-fadeIn space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 border border-slate-200 animate-fadeIn space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  {generatedInviteLink ? '72-Hour Activation Link Ready' : 'Invite Platform Administrator'}
+                  {inviteResultOutcome
+                    ? (inviteResultOutcome.deliveryStatus === 'email_sent' ? 'Invitation sent' : 'Invitation created')
+                    : 'Invite administrators'}
                 </h3>
-                <p className="text-xs text-slate-500">
-                  {generatedInviteLink
-                    ? 'Copy and share this secure single-use 72-hour activation link with the recipient.'
-                    : 'Generate a single-use 72-hour activation link for a Company Admin or Project Admin.'}
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {inviteResultOutcome
+                    ? (inviteResultOutcome.deliveryStatus === 'email_sent'
+                        ? `We emailed a secure sign-in link to ${inviteResultOutcome.email}. It expires in ${inviteExpiryDays} days.`
+                        : 'We created the invitation, but the email could not be sent. Use the fallback link below if needed.')
+                    : `Send a secure email invitation that expires in ${inviteExpiryDays} days.`}
                 </p>
               </div>
-              <button
-                onClick={() => {
-                  setShowInviteModal(false);
-                  setGeneratedInviteLink(null);
-                }}
-                className="text-slate-400 hover:text-slate-600"
-              >
+              <button onClick={closeInviteModal} className="text-slate-400 hover:text-slate-600">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {generatedInviteLink ? (
-              <div className="space-y-4 py-2">
-                {inviteResultOutcome?.deliveryMethod === 'email' && inviteResultOutcome.deliveryStatus === 'email_sent' ? (
-                  <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-200 text-xs text-emerald-800 space-y-1">
-                    <p className="font-bold flex items-center gap-1.5 text-emerald-900">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      Invitation Dispatched via Email
-                    </p>
-                    <p className="text-[11px] text-emerald-700">
-                      An official onboarding email has been delivered to <strong>{inviteResultOutcome.email}</strong>. The secure link expires in 72 hours.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="p-4 bg-blue-50 rounded-xl border border-blue-200 text-xs text-blue-900 space-y-1">
-                    <p className="font-bold flex items-center gap-1.5 text-blue-950">
-                      <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                      72-Hour Single-Use Activation Link Ready
-                    </p>
-                    <p className="text-[11px] text-blue-800">
-                      Copy and share this single-use link below so the recipient can create their password (valid for 72 hours; email dispatch will automate once the official email API is integrated).
-                    </p>
-                  </div>
-                )}
+            {!inviteResultOutcome && inviteStage === 'form' && newInvite.role === 'project_admin' && (
+              <div className="flex gap-2 rounded-lg bg-slate-100 p-1">
+                {(['single', 'bulk'] as const).map(mode => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      setInviteSlideDirection('forward');
+                      setInviteMode(mode);
+                      setBulkResult(null);
+                    }}
+                    className={`flex-1 rounded-md px-3 py-1.5 text-xs font-bold transition-colors ${inviteMode === mode
+                      ? 'bg-white text-[#165BAA] shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700'}`}
+                  >
+                    {mode === 'single' ? 'One person' : 'Many people (CSV)'}
+                  </button>
+                ))}
+              </div>
+            )}
 
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-bold text-slate-700">Single-Use Activation Link</Label>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      readOnly
-                      value={generatedInviteLink}
-                      className="text-xs font-mono bg-slate-50 text-slate-800 select-all"
-                    />
-                    <Button
-                      size="sm"
-                      onClick={() => copyToClipboard(generatedInviteLink, 'manual_modal')}
-                      className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-3 gap-1 shrink-0 font-semibold"
-                    >
-                      {copiedInviteId === 'manual_modal' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copiedInviteId === 'manual_modal' ? 'Copied' : 'Copy'}
-                    </Button>
-                  </div>
+            {!inviteResultOutcome && inviteStage === 'form' && !onboardingInvitePending && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Role: <strong className="text-slate-800">{newInvite.role === 'company_admin' ? 'Company Admin' : 'Project Admin'}</strong>
+                </span>
+                <Button type="button" variant="outline" size="sm" onClick={goToInviteRolePicker} className="text-[11px] h-7 px-2.5 gap-1.5 font-semibold">
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Change role
+                </Button>
+              </div>
+            )}
+
+            {inviteResultOutcome ? (
+              <div className="space-y-4 py-2">
+                <div className={`p-4 rounded-xl border text-xs space-y-1.5 ${inviteResultOutcome.deliveryStatus === 'email_sent'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
+                  <p className="font-bold flex items-center gap-1.5 text-sm">
+                    {inviteResultOutcome.deliveryStatus === 'email_sent'
+                      ? <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      : <AlertTriangle className="w-4 h-4 text-amber-600" />}
+                    {inviteResultOutcome.deliveryStatus === 'email_sent' ? 'Invitation sent' : 'Invitation created — email not sent'}
+                  </p>
+                  <p className="text-[11px] leading-relaxed">
+                    {inviteResultOutcome.deliveryStatus === 'email_sent'
+                      ? <>We emailed a secure sign-in link to <strong>{inviteResultOutcome.email}</strong>. It expires in {inviteExpiryDays} days.</>
+                      : <>The email to <strong>{inviteResultOutcome.email}</strong> could not be sent{inviteResultOutcome.errorMessage ? `: ${inviteResultOutcome.errorMessage}` : ''}. The invitation is still valid — use the fallback link below.</>}
+                  </p>
+                  {(inviteResultOutcome.role || inviteResultOutcome.companyName || (inviteResultOutcome.projectNames && inviteResultOutcome.projectNames.length > 0)) && (
+                    <p className="text-[11px] leading-relaxed">
+                      {inviteResultOutcome.role && (
+                        <><span className="font-semibold">Role:</span> {inviteResultOutcome.role === 'company_admin' ? 'Company Admin' : inviteResultOutcome.role === 'project_admin' ? 'Project Admin' : inviteResultOutcome.role.replace(/_/g, ' ')} </>
+                      )}
+                      {inviteResultOutcome.companyName && (
+                        <><span className="font-semibold">Company:</span> {inviteResultOutcome.companyName} </>
+                      )}
+                      {inviteResultOutcome.projectNames && inviteResultOutcome.projectNames.length > 0 && (
+                        <><span className="font-semibold">Projects:</span> {inviteResultOutcome.projectNames.join(', ')}</>
+                      )}
+                    </p>
+                  )}
                 </div>
 
-                <div className="flex justify-end pt-3 border-t border-slate-100">
+                {inviteResultOutcome.deliveryStatus !== 'email_sent' && generatedInviteLink && (
+                  <details className="border border-amber-200 bg-amber-50/60 rounded-xl p-3">
+                    <summary className="text-xs font-bold text-amber-900 cursor-pointer">Fallback link — copy and share manually</summary>
+                    <div className="flex items-center gap-2 mt-3">
+                      <Input readOnly value={generatedInviteLink} className="text-xs font-mono bg-white text-slate-800 select-all" />
+                      <Button
+                        size="sm"
+                        onClick={() => copyToClipboard(generatedInviteLink, 'manual_modal')}
+                        className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-3 gap-1 shrink-0 font-semibold"
+                      >
+                        {copiedInviteId === 'manual_modal' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedInviteId === 'manual_modal' ? 'Copied' : 'Copy'}
+                      </Button>
+                    </div>
+                    <p className="text-[11px] text-amber-800 mt-2">
+                      Share this only if email delivery is unavailable. The link is single-use and expires in {inviteExpiryDays} days.
+                    </p>
+                  </details>
+                )}
+
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                   <Button
+                    type="button"
+                    variant="outline"
                     onClick={() => {
-                      setShowInviteModal(false);
-                      setGeneratedInviteLink(null);
                       setInviteResultOutcome(null);
+                      setGeneratedInviteLink(null);
+                      setInviteStage('role');
+                      setInviteSlideDirection('forward');
                     }}
+                    className="text-xs h-9 px-4 font-semibold"
+                  >
+                    Invite another
+                  </Button>
+                  <Button
+                    onClick={closeInviteModal}
                     className="bg-slate-900 hover:bg-slate-800 text-white text-xs h-9 px-4 font-semibold"
                   >
                     Done
                   </Button>
                 </div>
               </div>
-            ) : (
-              <form onSubmit={handleCreateEnterpriseInvite} className="space-y-4">
+            ) : inviteStage === 'role' ? (
+              <div key="invite-role-picker" className={`animate-in fade-in ${inviteSlideDirection === 'back' ? 'slide-in-from-left-4' : 'slide-in-from-right-4'} invite-stage-slide`}>
+                {renderInviteRolePicker()}
+              </div>
+            ) : inviteMode === 'single' ? (
+              <form onSubmit={handleCreateEnterpriseInvite} className="space-y-4 animate-in fade-in slide-in-from-right-4 invite-stage-slide">
+                {renderInviteScopeFields()}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-700">Full Name *</Label>
+                    <Label className="text-xs font-bold text-slate-700">Full name *</Label>
                     <Input
                       placeholder="e.g. Sarah Jenkins"
                       value={newInvite.name}
@@ -4787,7 +4895,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-700">Email Address *</Label>
+                    <Label className="text-xs font-bold text-slate-700">Email address *</Label>
                     <Input
                       type="email"
                       placeholder="e.g. sjenkins@company.com"
@@ -4795,91 +4903,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       onChange={e => setNewInvite({ ...newInvite, email: e.target.value })}
                       required
                     />
+                    <p className="text-[11px] text-slate-400">We’ll email this person a secure sign-in link.</p>
                   </div>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-700">Role to Assign *</Label>
-                    <select
-                      value={newInvite.role}
-                      onChange={e => setNewInvite({ ...newInvite, role: e.target.value, projectIds: [], projectId: '' })}
-                      className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
-                    >
-                      <option value="company_admin">Company Admin</option>
-                      <option value="project_admin">Project Admin</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-700">Assign Company *</Label>
-                    <select
-                      value={newInvite.companyId || (companies[0]?._id || '')}
-                      onChange={e => {
-                        const val = e.target.value;
-                        if (val === '__create_new__') {
-                          setReturnToModalAfterCompany('invite-modal');
-                          setShowInviteModal(false);
-                          setShowCreateCompanyModal(true);
-                          return;
-                        }
-                        setNewInvite({ ...newInvite, companyId: val, projectIds: [], projectId: '' });
-                      }}
-                      className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
-                    >
-                      {companies.map(c => (
-                        <option key={c._id} value={c._id}>{c.name} ({c.code})</option>
-                      ))}
-                      <option value="__create_new__">+ Create New Company</option>
-                    </select>
-                  </div>
-                </div>
-
-                {newInvite.role === 'project_admin' && (
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-bold text-slate-700">
-                      Assign Specific Projects * ({newInvite.projectIds.length} selected)
-                    </Label>
-                    {inviteCompanyProjects.length === 0 ? (
-                      <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-[11px] text-amber-800">
-                        No projects found under the selected company. Create a project first before inviting a Project Admin.
-                      </div>
-                    ) : (
-                      <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/40">
-                        {inviteCompanyProjects.map(proj => {
-                          const checked = newInvite.projectIds.includes(proj._id);
-                          return (
-                            <label
-                              key={proj._id}
-                              className={`flex items-center justify-between px-3 py-2 text-xs cursor-pointer transition-colors ${checked ? 'bg-blue-50/70' : 'hover:bg-white'
-                                }`}
-                            >
-                              <div className="flex items-center gap-2.5">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => {
-                                    const next = checked
-                                      ? newInvite.projectIds.filter(id => id !== proj._id)
-                                      : [...newInvite.projectIds, proj._id];
-                                    setNewInvite({ ...newInvite, projectIds: next });
-                                  }}
-                                  className="rounded border-slate-300 text-[#165BAA] focus:ring-blue-500"
-                                />
-                                <span className="font-semibold text-slate-800">{proj.name}</span>
-                              </div>
-                              <span className="text-[10px] font-mono text-slate-500">{proj.code}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 {newInvite.role !== 'company_admin' && (
                   <div className="space-y-1">
-                    <Label className="text-xs font-bold text-slate-700">Department / Operational Area</Label>
+                    <Label className="text-xs font-bold text-slate-700">Department / operational area</Label>
                     <Input
                       placeholder="e.g. Finance & Accounting"
                       value={newInvite.department}
@@ -4888,40 +4918,178 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </div>
                 )}
 
-                <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/70 text-xs text-blue-900">
-                  <p className="font-bold flex items-center gap-1.5">
-                    <Link2 className="w-3.5 h-3.5 text-blue-600" />
-                    72-Hour Single-Use Activation Link
-                  </p>
-                  <p className="text-[11px] text-blue-800 mt-0.5">
-                    Generates a secure single-use link to copy and share with the recipient (email API ready for future integration).
+                <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/70 text-xs text-blue-900 flex items-start gap-2">
+                  <Mail className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                  <p className="text-[11px] leading-relaxed">
+                    We’ll email a secure sign-in link that expires in {inviteExpiryDays} days. If email delivery is unavailable, you’ll get a fallback link to copy and share.
                   </p>
                 </div>
 
                 <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setShowInviteModal(false)}
-                    className="text-xs h-9"
-                  >
+                  <Button type="button" variant="outline" onClick={closeInviteModal} className="text-xs h-9">
                     Cancel
                   </Button>
                   <Button
                     type="submit"
-                    disabled={submitting}
-                    className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold"
+                    disabled={submitting || (newInvite.role === 'project_admin' && newInvite.projectIds.length === 0)}
+                    className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold disabled:opacity-50"
                   >
-                    {submitting ? 'Generating...' : 'Generate Activation Link'}
+                    {submitting ? 'Sending...' : 'Send invitation'}
                   </Button>
                 </div>
               </form>
+            ) : (
+              <div className="space-y-4 animate-in fade-in slide-in-from-right-4 invite-stage-slide">
+                {renderInviteScopeFields()}
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-bold text-slate-700">CSV of recipients (name, email)</Label>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={downloadBulkTemplate}
+                      className="h-7 px-2 text-[11px] gap-1"
+                    >
+                      <Download className="w-3 h-3" /> Sample CSV
+                    </Button>
+                  </div>
+                  <textarea
+                    value={bulkCsvText}
+                    onChange={e => { setBulkCsvText(e.target.value); setBulkPreviewed(false); setBulkResult(null); }}
+                    placeholder={'name,email\nJane Doe,jane.doe@example.com'}
+                    rows={5}
+                    className="w-full rounded-lg border border-slate-300 p-2.5 font-mono text-[11px] text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
+                  />
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Please click <strong className="text-slate-700">Preview rows</strong> to verify the recipients’ names and emails before sending the invitations.
+                  </p>
+                  <div className="space-y-2">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" /> Choose CSV file
+                      <input type="file" accept=".csv,.txt" onChange={handleBulkFileUpload} className="hidden" />
+                    </label>
+                    <div>
+                      <Button type="button" size="sm" variant="outline" onClick={previewBulkCsv} className="h-7 px-2 text-[11px]">
+                        Preview rows
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+
+                {bulkPreviewed && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-700">
+                    <p className="font-bold">
+                      {bulkRows.length} ready to send • {bulkInvalidRows.length} invalid
+                    </p>
+                    <div className="max-h-40 overflow-y-auto mt-2">
+                      <table className="w-full text-left">
+                        <thead>
+                          <tr className="text-slate-400">
+                            <th className="py-1 pr-2 font-semibold">Row</th>
+                            <th className="py-1 pr-2 font-semibold">Name</th>
+                            <th className="py-1 pr-2 font-semibold">Email</th>
+                            <th className="py-1 font-semibold">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {bulkRows.map(row => (
+                            <tr key={row.rowNum} className="border-t border-slate-200">
+                              <td className="py-1 pr-2">{row.rowNum}</td>
+                              <td className="py-1 pr-2">{row.name}</td>
+                              <td className="py-1 pr-2 font-mono">{row.email}</td>
+                              <td className="py-1 text-emerald-700 font-semibold">Ready</td>
+                            </tr>
+                          ))}
+                          {bulkInvalidRows.map(row => (
+                            <tr key={`invalid-${row.rowNum}`} className="border-t border-slate-200 text-red-600">
+                              <td className="py-1 pr-2">{row.rowNum}</td>
+                              <td className="py-1 pr-2" colSpan={2}>—</td>
+                              <td className="py-1 font-semibold">{row.error}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {bulkResult && (() => {
+                  const emailed = bulkResult.results.filter(r => r.deliveryStatus === 'email_sent');
+                  const fallbackLinks = bulkResult.results.filter(r => r.inviteLink);
+                  return (
+                    <div className="space-y-2">
+                      {emailed.length > 0 && (
+                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[11px] text-emerald-800 space-y-1">
+                          <p className="font-bold">
+                            {emailed.length} invitation email{emailed.length === 1 ? '' : 's'} sent successfully
+                          </p>
+                          <p>Invitation links expire in {inviteExpiryDays} days.</p>
+                        </div>
+                      )}
+
+                      {fallbackLinks.length > 0 && (
+                        <details className="border border-amber-200 bg-amber-50/60 rounded-lg p-3">
+                          <summary className="text-[11px] font-bold text-amber-900 cursor-pointer">Fallback links — copy and share manually</summary>
+                          <div className="max-h-28 overflow-y-auto space-y-1 pt-2">
+                            {fallbackLinks.map(r => (
+                              <div key={r.email} className="flex items-center gap-2 text-[11px]">
+                                <span className="font-mono truncate flex-1">{r.email}: {r.inviteLink}</span>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-6 px-2 text-[10px]"
+                                  onClick={() => copyToClipboard(r.inviteLink!, `bulk-${r.email}`)}
+                                >
+                                  {copiedInviteId === `bulk-${r.email}` ? 'Copied' : 'Copy'}
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
+
+                      {bulkResult.invalidRows.length > 0 && (
+                        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-[11px] text-red-700">
+                          <p className="font-bold">Skipped rows</p>
+                          <ul className="mt-1 space-y-0.5">
+                            {bulkResult.invalidRows.map(row => (
+                              <li key={row.rowNum}>Row {row.rowNum}{row.email ? ` (${row.email})` : ''}: {row.error}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <div className="flex items-center justify-between gap-2 pt-4 border-t border-slate-100">
+                  <span className="text-[11px] text-slate-500 font-medium">
+                    {bulkPreviewed ? `${bulkRows.length} ready to send` : 'Add rows, preview, then send'}
+                  </span>
+                  <div className="flex gap-2">
+                    <Button type="button" variant="outline" onClick={closeInviteModal} className="text-xs h-9">
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      disabled={submittingBulk || !bulkPreviewed || bulkRows.length === 0 || (newInvite.role === 'project_admin' && newInvite.projectIds.length === 0)}
+                      onClick={handleBulkSubmit}
+                      className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold disabled:opacity-50"
+                    >
+                      {submittingBulk ? 'Sending...' : 'Send invitations'}
+                    </Button>
+                  </div>
+                </div>
+              </div>
             )}
           </div>
         </div>
       )}
 
-      {/* MODAL 9: Assign / Edit Project Admin Modal */}
+            {/* MODAL 9: Assign / Edit Project Admin Modal */}
       {showProjectAdminModal && (paModalCompanyId || detailedCompany) && (() => {
         const modalCompanyObj = companies.find(c => c._id === (paModalCompanyId || detailedCompany?._id)) || detailedCompany;
         const modalProjList = paModalProjects.length > 0 || paModalCompanyId !== detailedCompany?._id ? paModalProjects : companyProjects;
@@ -4977,6 +5145,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         }}
                         className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
                       >
+                        {companies.length === 0 && <option value="">-- No companies yet --</option>}
                         {companies.map(c => (
                           <option key={c._id} value={c._id}>{c.name} ({c.code})</option>
                         ))}
@@ -5027,13 +5196,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     {paAssignmentSource === 'existing' ? (
                       <div className="space-y-2.5">
                         <div className="space-y-1">
-                          <Label className="text-xs font-bold text-slate-700">Select Governance Account</Label>
+                          <Label className="text-xs font-bold text-slate-700">Select User Account</Label>
                           <select
                             value={paSelectedUserId}
                             onChange={e => handleSelectPaCandidate(e.target.value)}
                             className="w-full min-h-[38px] h-10 px-3 py-2 text-xs leading-normal border border-slate-300 rounded-lg bg-white text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
                           >
-                            <option value="">-- Choose an existing user (or enter email below) --</option>
+                            <option value="">-- Choose an existing user --</option>
                             {modalCandList.map(u => (
                               <option key={u._id} value={u._id}>
                                 {u.name} ({u.email}) — {u.role}
@@ -5041,16 +5210,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                             ))}
                           </select>
                         </div>
-                        {!paSelectedUserId && (
-                          <div className="space-y-1">
-                            <Label className="text-xs font-bold text-slate-700">Or Enter Existing User Email</Label>
-                            <Input
-                              type="email"
-                              placeholder="user@company.com"
-                              value={paEmail}
-                              onChange={e => setPaEmail(e.target.value)}
-                            />
-                          </div>
+                        {modalCandList.length === 0 && (
+                          <p className="text-[11px] text-slate-400">No existing users found for this company.</p>
                         )}
                         <p className="text-[11px] text-slate-500">
                           Existing accounts are preserved without duplicating records or changing their global role or access to other projects.
@@ -5083,49 +5244,18 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         <div className="space-y-2 pt-1">
                           <Label className="text-xs font-bold text-slate-700 block">Account Setup Option *</Label>
                           <div className="grid grid-cols-1 gap-2.5">
-                            <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${paSetupMethod === 'invite'
-                              ? 'border-blue-500 bg-blue-50/70'
-                              : 'border-slate-200 hover:bg-slate-50'
-                              }`}>
-                              <input
-                                type="radio"
-                                name="paSetupMethod"
-                                checked={paSetupMethod === 'invite'}
-                                onChange={() => setPaSetupMethod('invite')}
-                                className="mt-0.5 text-blue-600"
-                              />
+                            <label className="p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 border-blue-500 bg-blue-50/70">
                               <div>
                                 <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                                   <Mail className="w-3.5 h-3.5 text-blue-600" />
-                                  Option A: Generate 72-Hour Activation Link
+                                  Email invitation
                                 </span>
                                 <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                                  Generates a secure, single-use activation link (72h expiry) that you can copy and share so the user creates their own password. Email delivery hooks remain ready for future official email API integration.
+                                  We’ll email a secure sign-in link that expires in {inviteExpiryDays} days so the user can set their own password. If email isn’t available, you’ll get a fallback link to copy and share.
                                 </p>
                               </div>
                             </label>
 
-                            <label className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${paSetupMethod === 'temp_password'
-                              ? 'border-indigo-500 bg-indigo-50/70'
-                              : 'border-slate-200 hover:bg-slate-50'
-                              }`}>
-                              <input
-                                type="radio"
-                                name="paSetupMethod"
-                                checked={paSetupMethod === 'temp_password'}
-                                onChange={() => setPaSetupMethod('temp_password')}
-                                className="mt-0.5 text-indigo-600"
-                              />
-                              <div>
-                                <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                                  <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
-                                  Option B: Generate Temporary Password
-                                </span>
-                                <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                                  Automatically generates a strong 16-character temporary password displayed once with Copy Password. User must change it on first login. Never emailed or stored in plain text.
-                                </p>
-                              </div>
-                            </label>
                           </div>
                         </div>
                       </div>
