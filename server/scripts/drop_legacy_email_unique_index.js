@@ -4,8 +4,11 @@
  * One-time migration for employee_invites uniqueness scoping.
  *
  * Historically the deployed DB carries a global unique index on `email` alone
- * (email_1), so an email could only ever have one invite document. Invite
- * uniqueness is now scoped (see server/models/EmployeeInvite.js):
+ * (email_1), so an email could only ever have one invite document. It may also
+ * carry a legacy unique index on the obsolete plaintext `inviteToken` field
+ * (inviteToken_1): current invites store only tokenHash, so their absent
+ * inviteToken is indexed as null and collides after the first such document.
+ * Invite uniqueness is now scoped (see server/models/EmployeeInvite.js):
  *   - company_admin:            unique (email, companyId, role)
  *   - project-scoped roles:     unique (email, companyId, projectId, role)
  *
@@ -14,8 +17,8 @@
  *   2. Ensure the scoped compound indexes exist (created explicitly by name/spec;
  *      EmployeeInvite.createIndexes() is avoided because its plain { email: 1 }
  *      spec conflicts with the legacy unique index of the same name).
- *   3. Drop the legacy unique `email_1` index — only when it is still a
- *      single-field unique index on { email: 1 }. Absent/non-unique is a skip.
+ *   3. Drop legacy unique indexes (`email_1`, `inviteToken_1`) — only when
+ *      still single-field unique on their field. Absent/non-unique is a skip.
  *   4. Verify final indexes and print a summary.
  *
  * Safe ordering: compound indexes are created BEFORE the legacy index is
@@ -41,12 +44,19 @@ const EmployeeInvite = require('../models/EmployeeInvite');
 
 const DRY_RUN = process.argv.includes('--dry-run');
 const COMPOUND_INDEX_NAMES = ['uniq_company_admin_invite', 'uniq_project_invite'];
-const LEGACY_INDEX_NAME = 'email_1';
+const LEGACY_INDEXES = [
+  { name: 'email_1', field: 'email' },
+  { name: 'inviteToken_1', field: 'inviteToken' }
+];
 
-function isSingleEmailKey(index) {
+function isSingleFieldKey(index, field) {
   const key = index.key || {};
   const fields = Object.keys(key);
-  return fields.length === 1 && fields[0] === 'email' && key.email === 1;
+  return fields.length === 1 && fields[0] === field && key[field] === 1;
+}
+
+function findLegacyIndex(indexes, legacy) {
+  return indexes.find(idx => idx.name === legacy.name && isSingleFieldKey(idx, legacy.field));
 }
 
 async function findScopedDuplicates(collection) {
@@ -105,11 +115,13 @@ async function main() {
       if (missing.length > 0) {
         console.log(`Would create indexes: ${missing.join(', ')}`);
       }
-      const legacy = indexes.find(idx => idx.name === LEGACY_INDEX_NAME && isSingleEmailKey(idx));
-      if (legacy && legacy.unique) {
-        console.log(`Would drop legacy unique index "${LEGACY_INDEX_NAME}".`);
-      } else {
-        console.log(`Legacy index "${LEGACY_INDEX_NAME}" is absent or non-unique — nothing to drop.`);
+      for (const legacyDef of LEGACY_INDEXES) {
+        const legacy = findLegacyIndex(indexes, legacyDef);
+        if (legacy && legacy.unique) {
+          console.log(`Would drop legacy unique index "${legacyDef.name}".`);
+        } else {
+          console.log(`Legacy index "${legacyDef.name}" is absent or non-unique — nothing to drop.`);
+        }
       }
       printIndexSummary('Current indexes:', indexes);
       return;
@@ -133,23 +145,27 @@ async function main() {
     }
     console.log('Scoped compound indexes present.');
 
-    // 3. Drop the legacy global-unique email index (guarded + idempotent)
-    const legacy = indexes.find(idx => idx.name === LEGACY_INDEX_NAME && isSingleEmailKey(idx));
-    if (legacy && legacy.unique) {
-      await collection.dropIndex(LEGACY_INDEX_NAME);
-      console.log(`Dropped legacy unique index "${LEGACY_INDEX_NAME}".`);
-    } else if (legacy) {
-      console.log(`Index "${LEGACY_INDEX_NAME}" exists but is non-unique — skipping drop (already migrated).`);
-    } else {
-      console.log(`Index "${LEGACY_INDEX_NAME}" not present — skipping drop (already migrated).`);
+    // 3. Drop legacy unique indexes (guarded + idempotent)
+    for (const legacyDef of LEGACY_INDEXES) {
+      const legacy = findLegacyIndex(indexes, legacyDef);
+      if (legacy && legacy.unique) {
+        await collection.dropIndex(legacyDef.name);
+        console.log(`Dropped legacy unique index "${legacyDef.name}".`);
+      } else if (legacy) {
+        console.log(`Index "${legacyDef.name}" exists but is non-unique — skipping drop (already migrated).`);
+      } else {
+        console.log(`Index "${legacyDef.name}" not present — skipping drop (already migrated).`);
+      }
     }
 
     // 4. Verify final state
     indexes = await collection.listIndexes().toArray();
-    const stillUniqueSingleEmail = indexes.some(idx => isSingleEmailKey(idx) && idx.unique);
+    const stillLegacyUnique = LEGACY_INDEXES.some(def =>
+      indexes.some(idx => idx.name === def.name && isSingleFieldKey(idx, def.field) && idx.unique)
+    );
     const compoundsPresent = COMPOUND_INDEX_NAMES.every(name => indexes.some(idx => idx.name === name));
     printIndexSummary('Final indexes:', indexes);
-    if (stillUniqueSingleEmail || !compoundsPresent) {
+    if (stillLegacyUnique || !compoundsPresent) {
       console.error('\nVerification FAILED.');
       process.exitCode = 4;
       return;
