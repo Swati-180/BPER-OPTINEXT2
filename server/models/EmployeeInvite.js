@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const crypto = require('crypto');
+const { buildExpiryDate } = require('../utils/inviteExpiry');
 
 const deliveryHistorySchema = new mongoose.Schema({
   channel: { type: String, enum: ['email', 'manual_copy', 'manual_share_confirm'], required: true },
@@ -52,7 +53,7 @@ const employeeInviteSchema = new mongoose.Schema({
 
   // Secure token storage: only cryptographic tokenHash is stored
   tokenHash: { type: String, default: null, index: true },
-  expiresAt: { type: Date, default: () => new Date(Date.now() + 72 * 60 * 60 * 1000) }, // Default 72 hours
+  expiresAt: { type: Date, default: () => buildExpiryDate() }, // Configurable, default 7 days
 
   // Email Ownership Verification for New User Registrations (Phase 2 & Security Gate)
   emailVerificationTokenHash: { type: String, default: null, index: true },

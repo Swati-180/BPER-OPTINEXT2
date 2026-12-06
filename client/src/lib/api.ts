@@ -563,6 +563,9 @@ export interface OrganizationAssumptions {
     screeningThresholdHours: number;
     screeningKeywords: string[];
   };
+  inviteSettings?: {
+    expiryDays: number;
+  };
   processCategoryMappings?: ProcessCategoryMapping[];
   unmappedProcesses?: string[];
   isDefault: boolean;
@@ -579,6 +582,9 @@ export interface UpdateAssumptionsPayload {
     standardMonthlyHours?: number;
     screeningThresholdHours?: number;
     screeningKeywords?: string[];
+  };
+  inviteSettings?: {
+    expiryDays?: number;
   };
   processCategoryMappings?: ProcessCategoryMapping[];
   unmappedProcesses?: string[];

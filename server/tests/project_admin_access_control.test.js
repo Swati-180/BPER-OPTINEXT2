@@ -738,7 +738,11 @@ async function runProjectAdminAccessControlTests() {
     assert.strictEqual(createNewPa.body.activation.status, 'pending_activation');
     assert.strictEqual(createNewPa.body.activation.emailSent, false);
     assert.strictEqual(createNewPa.body.activation.deliveryStatus, 'link_copied');
-    assert.ok(createNewPa.body.message.includes('72-hour single-use activation link generated'), 'Must clearly report generated 72-hour single-use activation link');
+    const activationDays = createNewPa.body.activation.expiresInDays || 7;
+    assert.ok(
+      createNewPa.body.message.includes(`${activationDays}-day single-use activation link generated`),
+      'Must clearly report the configured single-use activation link lifetime'
+    );
     assert.ok(createNewPa.body.activation.activationLink, 'Copyable single-use activation link must be provided');
 
     const newPaUserId = createNewPa.body.projectAdmin.user._id;

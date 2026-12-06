@@ -8,6 +8,11 @@ const CompanyMembership = require('../models/CompanyMembership');
 const UserProjectMembership = require('../models/UserProjectMembership');
 const AuditLog = require('../models/AuditLog');
 const { isEmailConfigured, sendInviteEmail } = require('../utils/emailService');
+const {
+  getInviteExpiryDays,
+  buildExpiryDate,
+  formatExpiryLabel
+} = require('../utils/inviteExpiry');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3001';
 
@@ -220,7 +225,8 @@ const createEnterpriseInvite = async (req, res) => {
     // Generate secure cryptographic token
     const rawToken = generateSecureToken();
     const tokenSha256 = hashToken(rawToken);
-    const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000); // 72 hours
+    const expiryDays = await getInviteExpiryDays();
+    const expiresAt = buildExpiryDate(expiryDays);
     const inviteLink = `${FRONTEND_URL}/register/${rawToken}`;
 
     let deliveryStatus = 'pending';
@@ -237,7 +243,8 @@ const createEnterpriseInvite = async (req, res) => {
             inviteLink,
             companyName: compDoc?.name,
             projectNames: resolvedProjectDocs.map(p => `${p.name} (${p.code})`),
-            role: cleanRole
+            role: cleanRole,
+            expiryDays
           });
           if (emailRes.sent) {
             deliveryStatus = 'email_sent';
@@ -303,15 +310,16 @@ const createEnterpriseInvite = async (req, res) => {
     });
 
     // Determine clear response status message based on actual delivery outcome
+    const expiryLabel = formatExpiryLabel(expiryDays);
     let responseMessage = 'Activation link generated successfully.';
     if (deliveryMethod === 'email') {
       if (deliveryStatus === 'email_sent') {
         responseMessage = `Invitation created and email successfully dispatched to ${cleanEmail}.`;
       } else {
-        responseMessage = '72-hour single-use activation link generated. Copy and share it with the user.';
+        responseMessage = `${expiryLabel} single-use activation link generated. Copy and share it with the user.`;
       }
     } else {
-      responseMessage = '72-hour single-use activation link generated. Copy and share it with the user.';
+      responseMessage = `${expiryLabel} single-use activation link generated. Copy and share it with the user.`;
     }
 
     return res.status(201).json({
@@ -320,6 +328,7 @@ const createEnterpriseInvite = async (req, res) => {
       errorMessage,
       inviteToken: rawToken,
       inviteLink: `${FRONTEND_URL}/register/${rawToken}`,
+      expiresInDays: expiryDays,
       invite: {
         _id: newInvite._id,
         name: newInvite.name,
@@ -650,10 +659,11 @@ const resendEnterpriseInvite = async (req, res) => {
       reason: 'resend'
     });
 
-    // Issue fresh token and reset expiry to 72 hours
+    // Issue fresh token and reset expiry using the configured invite lifetime
     const freshToken = generateSecureToken();
     const freshHash = hashToken(freshToken);
-    const freshExpiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
+    const expiryDays = await getInviteExpiryDays();
+    const freshExpiresAt = buildExpiryDate(expiryDays);
     const freshLink = `${FRONTEND_URL}/register/${freshToken}`;
 
     invite.tokenHash = freshHash;
@@ -677,7 +687,8 @@ const resendEnterpriseInvite = async (req, res) => {
             inviteLink: freshLink,
             companyName: compDoc?.name,
             projectNames: pDocs.map(p => `${p.name} (${p.code})`),
-            role: invite.role
+            role: invite.role,
+            expiryDays
           });
           if (emailRes.sent) {
             deliveryStatus = 'email_sent';
@@ -723,15 +734,16 @@ const resendEnterpriseInvite = async (req, res) => {
       description: `Resent invitation for ${invite.email} (${deliveryMethod}).`
     });
 
+    const expiryLabel = formatExpiryLabel(expiryDays);
     let resendMessage = 'Activation link regenerated successfully.';
     if (deliveryMethod === 'email') {
       if (deliveryStatus === 'email_sent') {
         resendMessage = `Invitation resent and email successfully dispatched to ${invite.email}.`;
       } else {
-        resendMessage = 'New 72-hour single-use activation link generated. Copy and share it with the user.';
+        resendMessage = `New ${expiryLabel} single-use activation link generated. Copy and share it with the user.`;
       }
     } else {
-      resendMessage = 'New 72-hour single-use activation link generated. Copy and share it with the user.';
+      resendMessage = `New ${expiryLabel} single-use activation link generated. Copy and share it with the user.`;
     }
 
     return res.json({
@@ -740,6 +752,7 @@ const resendEnterpriseInvite = async (req, res) => {
       errorMessage: invite.errorMessage,
       inviteToken: freshToken,
       inviteLink: freshLink,
+      expiresInDays: expiryDays,
       invite: {
         _id: invite._id,
         inviteLink: freshLink,
@@ -814,6 +827,7 @@ const getInviteByToken = async (req, res) => {
       project: invite.projectId || assignedProjectsList[0] || null,
       projects: assignedProjectsList,
       expiresAt: invite.expiresAt,
+      expiresInDays: await getInviteExpiryDays(),
       isExistingAccount,
       isEmailVerified: Boolean(invite.isEmailVerified),
       hasVerificationCodeIssued: Boolean(invite.emailVerificationTokenHash && !invite.isEmailVerified),

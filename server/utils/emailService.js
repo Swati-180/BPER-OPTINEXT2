@@ -16,6 +16,7 @@
  */
 
 const nodemailer = require('nodemailer');
+const { normalizeExpiryDays } = require('./inviteExpiry');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3001';
 
@@ -240,6 +241,7 @@ async function sendInviteEmail(invite) {
     if (!transporter) return { sent: false, reason: 'SMTP Transporter unavailable' };
 
     const { from } = getEmailCredentials();
+    const expiryDays = normalizeExpiryDays(invite.expiryDays);
     const isProjectAdminInvite = String(invite.role || '').toLowerCase() === 'project_admin';
     const isCompanyAdminInvite = String(invite.role || '').toLowerCase() === 'company_admin';
     const roleLabel = isProjectAdminInvite
@@ -291,7 +293,7 @@ async function sendInviteEmail(invite) {
             : "You've been invited to register on the BPER Platform by your administrator."}</p>
         ${scopeHtml}
         <p style="font-size:14px;color:#4b5563;line-height:1.65;margin-bottom:24px;">
-          Click the button below to set your own password and activate your account. This link is <strong>single-use</strong> and expires in <strong>72 hours</strong>.
+          Click the button below to set your own password and activate your account. This link is <strong>single-use</strong> and expires in <strong>${expiryDays} day${expiryDays === 1 ? '' : 's'}</strong>.
         </p>
         ${cta(invite.inviteLink, ctaLabel)}
         <p style="font-size:12px;color:#94a3b8;margin-top:24px;">Or copy this link: <a href="${invite.inviteLink}" style="color:#1a56a4;">${invite.inviteLink}</a></p>

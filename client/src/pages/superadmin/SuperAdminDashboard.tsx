@@ -265,6 +265,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [loading, setLoading] = useState(true);
   const [loadingProjects, setLoadingProjects] = useState(false);
   const [loadingInvites, setLoadingInvites] = useState(false);
+  const [inviteExpiryDays, setInviteExpiryDays] = useState(7);
+  const [inviteExpiryDraft, setInviteExpiryDraft] = useState('7');
+  const [savingExpiry, setSavingExpiry] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [lastUpdated, setLastUpdated] = useState<string>('');
@@ -366,6 +369,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [submitting, setSubmitting] = useState(false);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
 
+  const [submittingBulk, setSubmittingBulk] = useState(false);
+
+  const expiryLabel = `${inviteExpiryDays}-day`;
+
   const token =
     localStorage.getItem('bper.auth.token') ||
     localStorage.getItem('token') ||
@@ -377,6 +384,16 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     fetchInitialData();
     fetchUsersList();
     fetchPlatformInvites();
+    apiFetch('/config/assumptions')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        const days = Number(data?.inviteSettings?.expiryDays);
+        if (Number.isInteger(days) && days >= 1 && days <= 365) {
+          setInviteExpiryDays(days);
+          setInviteExpiryDraft(String(days));
+        }
+      })
+      .catch(() => { /* Keep the 7-day default when configuration is unavailable. */ });
   }, []);
 
   const fetchInitialData = async () => {
@@ -462,6 +479,31 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       console.error('Error fetching platform invites:', err);
     } finally {
       setLoadingInvites(false);
+    }
+  };
+
+  const saveInviteExpiry = async () => {
+    const days = Number(inviteExpiryDraft);
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      setErrorMsg('Invite expiry must be a whole number between 1 and 365 days.');
+      return;
+    }
+    setSavingExpiry(true);
+    setErrorMsg('');
+    try {
+      const res = await apiFetch('/config/assumptions', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inviteSettings: { expiryDays: days } })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Failed to update invite expiry.');
+      setInviteExpiryDays(days);
+      setSuccessMsg(`Invite links now expire after ${days} days (applies to newly created and resent links).`);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to update invite expiry.');
+    } finally {
+      setSavingExpiry(false);
     }
   };
 
@@ -966,7 +1008,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       if (newInvite.deliveryMethod === 'email' && delStatus === 'email_sent') {
         setSuccessMsg(`Invitation successfully dispatched to ${newInvite.email}!`);
       } else {
-        setSuccessMsg(`72-hour single-use activation link generated for ${newInvite.email}. Copy and share it below.`);
+        setSuccessMsg(`${expiryLabel} single-use activation link generated for ${newInvite.email}. Copy and share it below.`);
       }
 
       if (data.invite?.inviteLink) {
@@ -1291,7 +1333,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       if (deliveryMethod === 'email' && delStatus === 'email_sent') {
         setSuccessMsg(`Invitation resent and dispatched via email!`);
       } else {
-        setSuccessMsg(`New 72-hour single-use activation link generated! Copy and share it below.`);
+        setSuccessMsg(`New ${expiryLabel} single-use activation link generated! Copy and share it below.`);
       }
 
       if (data.invite?.inviteLink) {
@@ -2702,7 +2744,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                     }`}>
                                     {pa.pendingActivation.deliveryStatus === 'email_sent'
                                       ? `Activation email dispatched${pa.pendingActivation.sentAt ? ` on ${new Date(pa.pendingActivation.sentAt).toLocaleString()}` : ''} — awaiting password setup.`
-                                      : `72-hour single-use activation link pending setup${pa.pendingActivation.expiresAt ? ` (expires ${new Date(pa.pendingActivation.expiresAt).toLocaleDateString()})` : ''} — generate a fresh link to copy & share anytime.`}
+                                      : `${expiryLabel} single-use activation link pending setup${pa.pendingActivation.expiresAt ? ` (expires ${new Date(pa.pendingActivation.expiresAt).toLocaleDateString()})` : ''} — generate a fresh link to copy & share anytime.`}
                                   </p>
                                 )}
                               </div>
@@ -3264,19 +3306,44 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
                       <h1 className="text-xl font-extrabold text-slate-900">Onboarding & Activation Links</h1>
-                      <p className="text-xs text-slate-500 mt-0.5">Generate 72-hour single-use activation links for Company Admins and Project Admins (ready for future email API integration)</p>
+                      <p className="text-xs text-slate-500 mt-0.5">Generate {expiryLabel} single-use activation links for Company Admins and Project Admins, one at a time or in bulk via CSV.</p>
                     </div>
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setShowInviteModal(true);
-                        setGeneratedInviteLink(null);
-                      }}
-                      className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-2 font-bold rounded-lg shadow-sm"
-                    >
-                      <UserPlus className="w-4 h-4" />
-                      Generate Activation Link
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
+                        <Clock className="w-3.5 h-3.5 text-slate-400" />
+                        <Label htmlFor="invite-expiry-days" className="text-[11px] text-slate-500">Link expires after</Label>
+                        <Input
+                          id="invite-expiry-days"
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={inviteExpiryDraft}
+                          onChange={e => setInviteExpiryDraft(e.target.value)}
+                          className="h-7 w-16 text-xs px-2"
+                        />
+                        <span className="text-[11px] text-slate-500">days</span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={savingExpiry || inviteExpiryDraft === String(inviteExpiryDays)}
+                          onClick={saveInviteExpiry}
+                          className="h-7 px-2.5 text-[11px] font-semibold"
+                        >
+                          {savingExpiry ? 'Saving…' : 'Save'}
+                        </Button>
+                      </div>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setShowInviteModal(true);
+                          setGeneratedInviteLink(null);
+                        }}
+                        className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-2 font-bold rounded-lg shadow-sm"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        Generate Activation Link
+                      </Button>
+                    </div>
                   </div>
 
                   {/* Invitation Stats Bar */}
@@ -3894,7 +3961,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     ? (modalTargetCompanyId ? `Invite Company Admin for ${companies.find(c => c._id === modalTargetCompanyId)?.name || 'Selected Company'}` : 'Invite Company Administrator')
                     : `Invite Company Admin for ${selectedCompany?.name || 'Company'}`}
                 </h3>
-                <p className="text-xs text-slate-500">Generates a secure 72-hour single-use activation link ready to copy and share (email API ready for future integration).</p>
+                <p className="text-xs text-slate-500">Generates a secure {expiryLabel} single-use activation link ready to copy and share.</p>
               </div>
               <button
                 onClick={() => {
@@ -4699,12 +4766,12 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  {generatedInviteLink ? '72-Hour Activation Link Ready' : 'Invite Platform Administrator'}
+                  {generatedInviteLink ? `${expiryLabel} Activation Link Ready` : 'Invite Platform Administrator'}
                 </h3>
                 <p className="text-xs text-slate-500">
                   {generatedInviteLink
-                    ? 'Copy and share this secure single-use 72-hour activation link with the recipient.'
-                    : 'Generate a single-use 72-hour activation link for a Company Admin or Project Admin.'}
+                    ? `Copy and share this secure single-use ${expiryLabel} activation link with the recipient.`
+                    : `Generate a single-use ${expiryLabel} activation link for a Company Admin or Project Admin.`}
                 </p>
               </div>
               <button
@@ -4727,17 +4794,17 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       Invitation Dispatched via Email
                     </p>
                     <p className="text-[11px] text-emerald-700">
-                      An official onboarding email has been delivered to <strong>{inviteResultOutcome.email}</strong>. The secure link expires in 72 hours.
+                      An official onboarding email has been delivered to <strong>{inviteResultOutcome.email}</strong>. The secure link expires in {inviteExpiryDays} days.
                     </p>
                   </div>
                 ) : (
                   <div className="p-4 bg-blue-50 rounded-xl border border-blue-200 text-xs text-blue-900 space-y-1">
                     <p className="font-bold flex items-center gap-1.5 text-blue-950">
                       <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                      72-Hour Single-Use Activation Link Ready
+                      {expiryLabel} Single-Use Activation Link Ready
                     </p>
                     <p className="text-[11px] text-blue-800">
-                      Copy and share this single-use link below so the recipient can create their password (valid for 72 hours; email dispatch will automate once the official email API is integrated).
+                      Copy and share this single-use link below so the recipient can create their password (valid for {inviteExpiryDays} days; email dispatch will automate once the official email API is integrated).
                     </p>
                   </div>
                 )}
@@ -4891,7 +4958,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/70 text-xs text-blue-900">
                   <p className="font-bold flex items-center gap-1.5">
                     <Link2 className="w-3.5 h-3.5 text-blue-600" />
-                    72-Hour Single-Use Activation Link
+                    {expiryLabel} Single-Use Activation Link
                   </p>
                   <p className="text-[11px] text-blue-800 mt-0.5">
                     Generates a secure single-use link to copy and share with the recipient (email API ready for future integration).
@@ -5097,7 +5164,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                               <div>
                                 <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                                   <Mail className="w-3.5 h-3.5 text-blue-600" />
-                                  Option A: Generate 72-Hour Activation Link
+                                  Option A: Generate {expiryLabel} Activation Link
                                 </span>
                                 <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
                                   Generates a secure, single-use activation link (72h expiry) that you can copy and share so the user creates their own password. Email delivery hooks remain ready for future official email API integration.
