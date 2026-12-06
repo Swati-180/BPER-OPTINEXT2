@@ -770,6 +770,15 @@ async function createOrRefreshProjectAdminActivationInvite({ company, targetUser
     status: { $ne: 'revoked' }
   }).sort({ createdAt: -1 });
 
+  if (!invite) {
+    // Fallback: any scoped invite for this user/company/role (e.g. revoked) is reused, not duplicated.
+    invite = await EmployeeInvite.findOne({
+      companyId: company._id,
+      role: 'project_admin',
+      $or: [{ targetUserId: targetUser._id }, { email: targetUser.email }]
+    }).sort({ createdAt: -1 });
+  }
+
   const historyEvent = {
     channel: 'email',
     event: deliveryStatus === 'email_sent' ? 'sent' : 'failed',
@@ -802,6 +811,10 @@ async function createOrRefreshProjectAdminActivationInvite({ company, targetUser
     invite.expiresAt = expiresAt;
     invite.deliveryStatus = deliveryStatus;
     invite.registrationStatus = 'not_registered';
+    invite.registeredAt = null;
+    invite.revokedAt = null;
+    invite.revokedBy = null;
+    invite.manuallySharedAt = null;
     invite.errorMessage = errorMessage;
     invite.sentAt = deliveryStatus === 'email_sent' ? new Date() : invite.sentAt;
     invite.deliveryHistory.push(historyEvent);

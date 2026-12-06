@@ -26,6 +26,49 @@ function hashToken(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
+function inviteRoleLabel(role) {
+  if (role === 'project_admin') return 'Project Admin';
+  if (role === 'company_admin') return 'Company Admin';
+  return String(role || '').replace(/_/g, ' ');
+}
+
+// Archive the prior lifecycle of an existing invite document and reset it in place
+// for a fresh invitation (same email + company + role/project scope).
+function resetExistingInvite(invite, fields, historyEvent) {
+  if (invite.tokenHash) {
+    invite.lifecycleHistory.push({
+      tokenHash: invite.tokenHash,
+      deliveryStatus: invite.deliveryStatus,
+      registrationStatus: invite.registrationStatus,
+      sentAt: invite.sentAt,
+      linkCopiedAt: invite.linkCopiedAt,
+      manuallySharedAt: invite.manuallySharedAt,
+      expiresAt: invite.expiresAt,
+      errorMessage: invite.errorMessage,
+      archivedAt: new Date(),
+      reason: 'reinvited'
+    });
+  }
+  Object.assign(invite, fields);
+  invite.deliveryHistory.push(historyEvent);
+  invite.registrationStatus = 'not_registered';
+  invite.registeredAt = null;
+  invite.registrationFailedAt = null;
+  invite.registrationFailureReason = '';
+  invite.revokedAt = null;
+  invite.revokedBy = null;
+  invite.manuallySharedAt = null;
+  invite.copyCount = 0;
+  invite.emailVerificationTokenHash = null;
+  invite.emailVerificationExpiresAt = null;
+  invite.emailVerificationAttempts = 0;
+  invite.emailVerificationLastSentAt = null;
+  invite.isEmailVerified = false;
+  invite.lockAcquiredAt = null;
+  invite.targetUserId = fields.targetUserId || null;
+  return invite;
+}
+
 /**
  * POST /api/invite/create
  * Creates an enterprise user invitation (Super Admin, Company Admin, Project Admin, Manager)
@@ -212,19 +255,30 @@ const createEnterpriseInvite = async (req, res) => {
       resolvedProjectDocs.push(p);
     }
 
-    // Check for existing pending invitation for same email
-    const existingInvite = await EmployeeInvite.findOne({
+    // Scoped duplicate check: same email + company + role (+ project overlap for project-scoped roles).
+    // The same email may still be invited for a different company or a different project.
+    const scopedInviteQuery = {
       email: cleanEmail,
-      registrationStatus: 'not_registered'
-    });
-
-    if (existingInvite) {
-      // If previous invite has not expired and not revoked, return friendly message
-      if (existingInvite.expiresAt && new Date() < existingInvite.expiresAt && existingInvite.status !== 'revoked') {
-        return res.status(409).json({
-          message: `A pending invitation for ${cleanEmail} already exists. You can resend or revoke it from the dashboard.`
-        });
-      }
+      companyId: targetCompanyId,
+      role: cleanRole
+    };
+    if (cleanRole !== 'company_admin' && targetProjectIds.length > 0) {
+      scopedInviteQuery.$or = [
+        { projectId: { $in: targetProjectIds } },
+        { projectIds: { $in: targetProjectIds } }
+      ];
+    }
+    const scopedExistingInvite = await EmployeeInvite.findOne(scopedInviteQuery)
+      .sort({ createdAt: -1 });
+    const roleLabel = inviteRoleLabel(cleanRole);
+    const isLiveScopedPending = scopedExistingInvite
+      && scopedExistingInvite.registrationStatus === 'not_registered'
+      && (!scopedExistingInvite.expiresAt || new Date(scopedExistingInvite.expiresAt) > new Date())
+      && scopedExistingInvite.status !== 'revoked';
+    if (isLiveScopedPending) {
+      return res.status(409).json({
+        message: `A pending ${roleLabel} invitation for ${cleanEmail} already exists. You can resend or revoke it from the dashboard.`
+      });
     }
 
     // Generate secure cryptographic token
@@ -269,8 +323,16 @@ const createEnterpriseInvite = async (req, res) => {
       deliveryStatus = 'link_copied';
     }
 
-    // Save invitation to database (storing tokenHash ONLY - never raw token or invite link containing plaintext token)
-    const newInvite = await EmployeeInvite.create({
+    // Save invitation to database (storing tokenHash ONLY - never raw token or invite link containing plaintext token).
+    // Reuse the scoped existing document when present (expired/revoked/registered) to respect scoped uniqueness.
+    const inviteHistoryEvent = {
+      channel: cleanDeliveryMethod === 'email' ? 'email' : 'manual_copy',
+      event: deliveryStatus === 'email_sent' ? 'sent' : (deliveryStatus === 'delivery_failed' ? 'failed' : 'copied'),
+      timestamp: new Date(),
+      errorMessage,
+      adminId: actorId
+    };
+    const inviteFields = {
       companyId: targetCompanyId,
       projectId: targetProjectId || (targetProjectIds[0] || null),
       projectIds: targetProjectIds,
@@ -285,15 +347,28 @@ const createEnterpriseInvite = async (req, res) => {
       errorMessage,
       uploadedBy: actorId,
       sentAt: deliveryStatus === 'email_sent' ? new Date() : null,
-      linkCopiedAt: deliveryStatus === 'link_copied' ? new Date() : null,
-      deliveryHistory: [{
-        channel: cleanDeliveryMethod === 'email' ? 'email' : 'manual_copy',
-        event: deliveryStatus === 'email_sent' ? 'sent' : (deliveryStatus === 'delivery_failed' ? 'failed' : 'copied'),
-        timestamp: new Date(),
-        errorMessage,
-        adminId: actorId
-      }]
-    });
+      linkCopiedAt: deliveryStatus === 'link_copied' ? new Date() : null
+    };
+    let newInvite;
+    try {
+      if (scopedExistingInvite) {
+        resetExistingInvite(scopedExistingInvite, inviteFields, inviteHistoryEvent);
+        await scopedExistingInvite.save();
+        newInvite = scopedExistingInvite;
+      } else {
+        newInvite = await EmployeeInvite.create({
+          ...inviteFields,
+          deliveryHistory: [inviteHistoryEvent]
+        });
+      }
+    } catch (err) {
+      if (err.code === 11000) {
+        return res.status(409).json({
+          message: `A pending ${roleLabel} invitation for ${cleanEmail} already exists. You can resend or revoke it from the dashboard.`
+        });
+      }
+      throw err;
+    }
 
     // Record Audit Log (Phase 8)
     await AuditLog.create({
@@ -350,6 +425,12 @@ const createEnterpriseInvite = async (req, res) => {
 
   } catch (err) {
     console.error('createEnterpriseInvite error:', err);
+    if (err.code === 11000) {
+      const label = inviteRoleLabel(String(req.body?.role || '').trim().toLowerCase());
+      return res.status(409).json({
+        message: `A pending ${label} invitation already exists for this email. You can resend or revoke it from the dashboard.`
+      });
+    }
     return res.status(500).json({ message: err.message });
   }
 };
@@ -1324,10 +1405,22 @@ const createBulkEnterpriseInvites = async (req, res) => {
       }
     });
 
-    // Avoid issuing a second live link to an email that already has a pending invite.
+    // Avoid issuing a second live link to an email that already has a pending invite
+    // for the same company + role (+ overlapping project for project-scoped roles).
+    const bulkScopedQuery = {
+      email: { $in: validRows.map(r => r.email) },
+      companyId,
+      role: cleanRole
+    };
+    if (cleanRole !== 'company_admin' && targetProjectIds.length > 0) {
+      bulkScopedQuery.$or = [
+        { projectId: { $in: targetProjectIds } },
+        { projectIds: { $in: targetProjectIds } }
+      ];
+    }
     const existingInvites = validRows.length > 0
       ? await EmployeeInvite.find({
-          email: { $in: validRows.map(r => r.email) },
+          ...bulkScopedQuery,
           registrationStatus: 'not_registered',
           status: { $ne: 'revoked' }
         }).select('email expiresAt')
@@ -1369,6 +1462,17 @@ const createBulkEnterpriseInvites = async (req, res) => {
       });
     }
 
+    const scopedExistingDocs = acceptedRows.length > 0
+      ? await EmployeeInvite.find({
+          ...bulkScopedQuery,
+          email: { $in: acceptedRows.map(r => r.email) }
+        }).sort({ createdAt: -1 })
+      : [];
+    const scopedExistingByEmail = new Map();
+    scopedExistingDocs.forEach(doc => {
+      if (!scopedExistingByEmail.has(doc.email)) scopedExistingByEmail.set(doc.email, doc);
+    });
+
     const expiryDays = await getInviteExpiryDays();
     const projectNames = projectDocs.map(p => `${p.name} (${p.code})`);
     const results = [];
@@ -1406,7 +1510,14 @@ const createBulkEnterpriseInvites = async (req, res) => {
         }
       }
 
-      const invite = await EmployeeInvite.create({
+      const historyEvent = {
+        channel: deliveryStatus === 'email_sent' ? 'email' : 'manual_copy',
+        event: deliveryStatus === 'email_sent' ? 'sent' : (deliveryStatus === 'delivery_failed' ? 'failed' : 'copied'),
+        timestamp: new Date(),
+        errorMessage,
+        adminId: actorId
+      };
+      const inviteFields = {
         companyId: company._id,
         projectId: targetProjectIds[0] || null,
         projectIds: targetProjectIds,
@@ -1416,18 +1527,33 @@ const createBulkEnterpriseInvites = async (req, res) => {
         tokenHash,
         expiresAt,
         deliveryStatus,
+        registrationStatus: 'not_registered',
         errorMessage,
         uploadedBy: actorId,
         sentAt: deliveryStatus === 'email_sent' ? new Date() : null,
-        linkCopiedAt: deliveryStatus === 'link_copied' ? new Date() : null,
-        deliveryHistory: [{
-          channel: deliveryStatus === 'email_sent' ? 'email' : 'manual_copy',
-          event: deliveryStatus === 'email_sent' ? 'sent' : (deliveryStatus === 'delivery_failed' ? 'failed' : 'copied'),
-          timestamp: new Date(),
-          errorMessage,
-          adminId: actorId
-        }]
-      });
+        linkCopiedAt: deliveryStatus === 'link_copied' ? new Date() : null
+      };
+      let invite;
+      try {
+        const existingScoped = scopedExistingByEmail.get(row.email);
+        if (existingScoped) {
+          resetExistingInvite(existingScoped, inviteFields, historyEvent);
+          await existingScoped.save();
+          invite = existingScoped;
+        } else {
+          invite = await EmployeeInvite.create({
+            ...inviteFields,
+            deliveryHistory: [historyEvent]
+          });
+        }
+      } catch (saveErr) {
+        if (saveErr.code === 11000) {
+          if (deliveryStatus === 'email_sent') emailSentCount--;
+          invalidRows.push({ rowNum: row.rowNum, email: row.email, error: 'A pending invitation already exists for this email.' });
+          continue;
+        }
+        throw saveErr;
+      }
 
       results.push({
         _id: invite._id,
@@ -1472,6 +1598,9 @@ const createBulkEnterpriseInvites = async (req, res) => {
     });
   } catch (err) {
     console.error('createBulkEnterpriseInvites error:', err);
+    if (err.code === 11000) {
+      return res.status(409).json({ message: 'A pending invitation already exists for one of the supplied emails. Resend or revoke it from Access & Invitations.' });
+    }
     return res.status(500).json({ message: err.message });
   }
 };
@@ -1506,14 +1635,20 @@ const confirmInvites = async (req, res) => {
     const saved = [];
     for (const row of rows) {
       const rawToken = generateSecureToken();
-      const inv = await EmployeeInvite.create({
-        name: row.name,
-        email: row.email,
-        tokenHash: hashToken(rawToken),
-        companyId: req.tenantScope?.companyId || req.tenant?.companyId || null,
-        projectId: req.tenantScope?.projectId || req.tenant?.projectId || null,
-        uploadedBy: req.user?.id || null
-      });
+      let inv;
+      try {
+        inv = await EmployeeInvite.create({
+          name: row.name,
+          email: row.email,
+          tokenHash: hashToken(rawToken),
+          companyId: req.tenantScope?.companyId || req.tenant?.companyId || null,
+          projectId: req.tenantScope?.projectId || req.tenant?.projectId || null,
+          uploadedBy: req.user?.id || null
+        });
+      } catch (saveErr) {
+        if (saveErr.code === 11000) continue;
+        throw saveErr;
+      }
       saved.push({ _id: inv._id, email: inv.email, inviteToken: rawToken, inviteLink: `${FRONTEND_URL}/register/${rawToken}` });
     }
     return res.json({ saved, count: saved.length });
