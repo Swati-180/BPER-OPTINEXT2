@@ -34,47 +34,41 @@ type BulkResult = {
   invalidRows: Array<{ rowNum: number; email?: string; error: string }>;
 };
 
-const DELIVERY_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
-  pending: { label: 'Pending Dispatch', color: 'bg-slate-100 text-slate-700', icon: Clock },
-  email_sent: { label: 'Email Sent', color: 'bg-blue-100 text-blue-700', icon: Mail },
-  link_copied: { label: 'Link Copied', color: 'bg-indigo-100 text-indigo-700', icon: Copy },
-  manually_shared: { label: 'Manually Shared', color: 'bg-purple-100 text-purple-700', icon: CheckCircle },
-  delivery_failed: { label: 'Delivery Failed', color: 'bg-red-100 text-red-700', icon: XCircle },
-  unknown: { label: 'Direct / Legacy', color: 'bg-slate-100 text-slate-600', icon: Users },
-};
-
-const REGISTRATION_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
-  not_registered: { label: 'Awaiting Signup', color: 'bg-amber-100 text-amber-800', icon: Clock },
-  registered: { label: 'Registered', color: 'bg-emerald-100 text-emerald-800', icon: CheckCircle },
+const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
+  accepted: { label: 'Accepted', color: 'bg-emerald-100 text-emerald-800', icon: CheckCircle },
+  registration_failed: { label: 'Registration Failed', color: 'bg-red-100 text-red-800', icon: XCircle },
   expired: { label: 'Expired', color: 'bg-rose-100 text-rose-800', icon: AlertCircle },
-  registration_failed: { label: 'Reg. Failed', color: 'bg-red-100 text-red-800', icon: XCircle },
+  delivery_failed: { label: 'Delivery Failed', color: 'bg-red-100 text-red-700', icon: XCircle },
+  link_copied: { label: 'Link Copied', color: 'bg-indigo-100 text-indigo-700', icon: Copy },
+  awaiting_signup: { label: 'Awaiting Signup', color: 'bg-amber-100 text-amber-800', icon: Clock },
+  pending: { label: 'Pending Dispatch', color: 'bg-slate-100 text-slate-700', icon: Clock },
 };
 
-function DualStatusPills({ invite }: { invite: Invite }) {
-  // Normalize delivery status
-  const dKey = invite.deliveryStatus || (invite.sentAt ? 'email_sent' : (invite.status === 'failed' ? 'delivery_failed' : (invite.status === 'sent' ? 'email_sent' : (invite.status === 'registered' ? 'unknown' : 'pending'))));
-  const dConf = DELIVERY_CONFIG[dKey] || DELIVERY_CONFIG.pending;
-  const DIcon = dConf.icon;
-
-  // Normalize registration status
+// Show exactly one status, derived by lifecycle precedence:
+// accepted > registration failed > expired > delivery failed > link copied > awaiting signup > pending.
+function StatusPill({ invite }: { invite: Invite }) {
   const isReg = invite.registrationStatus === 'registered' || invite.status === 'registered';
   const isFailed = invite.registrationStatus === 'registration_failed';
   const isExpired = !isReg && !isFailed && (invite.registrationStatus === 'expired' || (invite.expiresAt ? new Date(invite.expiresAt) < new Date() : false));
-  const rKey = isReg ? 'registered' : (isFailed ? 'registration_failed' : (isExpired ? 'expired' : 'not_registered'));
-  const rConf = REGISTRATION_CONFIG[rKey] || REGISTRATION_CONFIG.not_registered;
-  const RIcon = rConf.icon;
+  const isDeliveryFailed = invite.deliveryStatus === 'delivery_failed' || invite.status === 'failed';
+  const isLinkCopied = invite.deliveryStatus === 'link_copied';
+  const isSent = invite.deliveryStatus === 'email_sent' || invite.deliveryStatus === 'manually_shared' || invite.status === 'sent' || Boolean(invite.sentAt);
+
+  const sKey = isReg ? 'accepted'
+    : isFailed ? 'registration_failed'
+    : isExpired ? 'expired'
+    : isDeliveryFailed ? 'delivery_failed'
+    : isLinkCopied ? 'link_copied'
+    : isSent ? 'awaiting_signup'
+    : 'pending';
+  const sConf = STATUS_CONFIG[sKey];
+  const SIcon = sConf.icon;
 
   return (
-    <div className="flex flex-col gap-1 items-center">
-      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${dConf.color}`}>
-        <DIcon size={10} />
-        {dConf.label}
-      </span>
-      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${rConf.color}`}>
-        <RIcon size={10} />
-        {rConf.label}
-      </span>
-    </div>
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${sConf.color}`}>
+      <SIcon size={10} />
+      {sConf.label}
+    </span>
   );
 }
 
@@ -420,7 +414,7 @@ export default function EmployeeInvites() {
                 className={`p-2 rounded-lg border transition-all ${filter === 'registered' ? 'bg-emerald-100/80 border-emerald-400 text-emerald-900 ring-1 ring-emerald-400' : 'bg-white border-slate-200/80 hover:border-emerald-300'}`}
               >
                 <div className="text-lg font-bold text-emerald-700 leading-tight">{counts.registered}</div>
-                <div className="text-[10px] font-bold text-emerald-800 tracking-tight">Registered</div>
+                <div className="text-[10px] font-bold text-emerald-800 tracking-tight">Accepted</div>
               </button>
 
               <button
@@ -556,7 +550,7 @@ export default function EmployeeInvites() {
                       <td className="py-3 px-4 text-center text-sm font-semibold text-slate-800">{invite.name}</td>
                       <td className="py-3 px-4 text-center text-sm text-slate-600">{invite.email}</td>
                       <td className="py-3 px-4 text-center">
-                        <DualStatusPills invite={invite} />
+                        <StatusPill invite={invite} />
                         {invite.errorMessage && (
                           <div
                             className={`text-[10px] mt-1 max-w-[220px] truncate ${
