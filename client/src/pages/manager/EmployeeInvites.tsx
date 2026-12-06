@@ -212,15 +212,6 @@ export default function EmployeeInvites() {
     }
   };
 
-  const handleConfirmShared = async (id: string) => {
-    try {
-      await apiFetch(`/invite/${id}/confirm-shared`, { method: 'POST' });
-      await loadInvites();
-    } catch (e) {
-      alert('Failed to confirm manual share');
-    }
-  };
-
   const handleResend = async (id: string) => {
     setResendingId(id);
     try {
@@ -537,7 +528,6 @@ export default function EmployeeInvites() {
                 'Email': i.email,
                 'Delivery Status': i.deliveryStatus || 'pending',
                 'Registration Status': i.registrationStatus || 'not_registered',
-                'Invite Link': i.inviteLink,
                 'Date Created': i.createdAt ? new Date(i.createdAt).toISOString() : ''
               }))}
             />
@@ -550,13 +540,12 @@ export default function EmployeeInvites() {
             </div>
           ) : (
             <div className="bper-table-container border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
-              <table className="w-full text-left border-collapse min-w-[760px]">
+              <table className="w-full text-left border-collapse min-w-[600px]">
                 <thead>
                   <tr className="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
                     <th className="py-3.5 px-4 whitespace-nowrap min-w-[160px]">Name</th>
                     <th className="py-3.5 px-4 whitespace-nowrap min-w-[200px]">Email</th>
                     <th className="py-3.5 px-4 whitespace-nowrap min-w-[120px]">Status</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap min-w-[160px]">Invite Link</th>
                     <th className="py-3.5 px-4 whitespace-nowrap min-w-[120px]">Date</th>
                     <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[100px] sticky right-0 bg-slate-50 shadow-[-6px_0_10px_rgba(0,0,0,0.02)]">Actions</th>
                   </tr>
@@ -586,34 +575,6 @@ export default function EmployeeInvites() {
                           <div className="text-[10px] text-red-600 font-semibold mt-1 max-w-[200px] truncate" title={invite.registrationFailureReason}>
                             ⚠ {invite.registrationFailureReason}
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4">
-                        {invite.inviteLink ? (
-                          <div className="flex flex-col gap-1 items-start">
-                            <button
-                              type="button"
-                              onClick={() => copyLink(invite.inviteLink, invite._id)}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:border-blue-300 hover:text-blue-600 transition-colors"
-                            >
-                              {copied === invite._id ? (
-                                <><CheckCircle size={12} className="text-emerald-500" /> Copied!</>
-                              ) : (
-                                <><Copy size={12} /> Copy Link</>
-                              )}
-                            </button>
-                            {invite.deliveryStatus === 'link_copied' && invite.registrationStatus !== 'registered' && (
-                              <button
-                                type="button"
-                                onClick={() => handleConfirmShared(invite._id)}
-                                className="text-[10px] text-purple-600 hover:underline font-semibold"
-                              >
-                                Mark Shared ✓
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-slate-400">—</span>
                         )}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-500">
