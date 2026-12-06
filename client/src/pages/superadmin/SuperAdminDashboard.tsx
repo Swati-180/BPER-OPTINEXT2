@@ -710,7 +710,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
     bodyLines.forEach((line, index) => {
       const parts = line.split(',').map(p => p.trim().replace(/^"|"$/g, ''));
-      const rowNum = (hasHeader ? 2 : 1) + index;
+      const rowNum = index + 1;
       const email = String(parts[emailIdx] || '').toLowerCase();
       const name = String(parts[nameIdx] || '').trim() || email.split('@')[0];
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
