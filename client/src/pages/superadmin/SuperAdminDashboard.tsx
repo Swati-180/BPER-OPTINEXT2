@@ -781,7 +781,17 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         })
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Failed to create bulk invitations.');
+      if (!res.ok) {
+        if (Array.isArray(data.invalidRows) && data.invalidRows.length > 0) {
+          setBulkResult({
+            created: data.created || 0,
+            failed: data.failed || 0,
+            results: data.results || [],
+            invalidRows: data.invalidRows
+          });
+        }
+        throw new Error(data.message || 'Failed to create bulk invitations.');
+      }
       setBulkResult({
         created: data.created || 0,
         failed: data.failed || 0,
