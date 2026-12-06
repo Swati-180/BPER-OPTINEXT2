@@ -65,7 +65,7 @@ function DualStatusPills({ invite }: { invite: Invite }) {
   const RIcon = rConf.icon;
 
   return (
-    <div className="flex flex-col gap-1 items-start">
+    <div className="flex flex-col gap-1 items-center">
       <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${dConf.color}`}>
         <DIcon size={10} />
         {dConf.label}
@@ -539,15 +539,15 @@ export default function EmployeeInvites() {
               No invites {filter !== 'all' ? `with status "${filter}"` : ''} yet.
             </div>
           ) : (
-            <div className="bper-table-container border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
-              <table className="w-full text-left border-collapse min-w-[600px]">
+            <div className="bper-table-container mx-auto border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
+              <table className="w-full text-center border-collapse min-w-[600px] mx-auto">
                 <thead>
                   <tr className="bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
                     <th className="py-3.5 px-4 whitespace-nowrap min-w-[160px]">Name</th>
                     <th className="py-3.5 px-4 whitespace-nowrap min-w-[200px]">Email</th>
                     <th className="py-3.5 px-4 whitespace-nowrap min-w-[120px]">Status</th>
                     <th className="py-3.5 px-4 whitespace-nowrap min-w-[120px]">Date</th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap min-w-[100px] sticky right-0 bg-slate-50 shadow-[-6px_0_10px_rgba(0,0,0,0.02)]">Actions</th>
+                    <th className="py-3.5 px-4 text-center whitespace-nowrap min-w-[100px] sticky right-0 bg-slate-50 shadow-[-6px_0_10px_rgba(0,0,0,0.02)]">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -561,8 +561,8 @@ export default function EmployeeInvites() {
                           <div
                             className={`text-[10px] mt-1 max-w-[220px] truncate ${
                               (invite.registrationStatus === 'registered' || invite.status === 'registered')
-                                ? 'text-slate-400 italic'
-                                : 'text-red-500 font-medium'
+                                ? 'text-slate-400 italic mx-auto'
+                                : 'text-red-500 font-medium mx-auto'
                             }`}
                             title={invite.errorMessage}
                           >
@@ -572,7 +572,7 @@ export default function EmployeeInvites() {
                           </div>
                         )}
                         {invite.registrationFailureReason && (
-                          <div className="text-[10px] text-red-600 font-semibold mt-1 max-w-[200px] truncate" title={invite.registrationFailureReason}>
+                          <div className="text-[10px] text-red-600 font-semibold mt-1 max-w-[200px] truncate mx-auto" title={invite.registrationFailureReason}>
                             ⚠ {invite.registrationFailureReason}
                           </div>
                         )}
