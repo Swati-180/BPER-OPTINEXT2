@@ -155,6 +155,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
         const nextCtx: ActiveTenantContext = {
           companyId: matchedCompanyId,
           projectId: String(matched._id),
+          role: roleInProject === 'company_admin' ? 'admin' : (roleInProject || undefined),
           companyName: matched.companyId?.name || 'Selected Company',
           projectName: matched.name,
           projectCode: matched.code,
