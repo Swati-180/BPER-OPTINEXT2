@@ -104,12 +104,18 @@ const listCompanies = async (req, res) => {
     if (search && search.trim()) {
       const q = search.trim();
       const regex = new RegExp(q, 'i');
-      baseFilter.$or = [
+      const searchConditions = [
         { name: regex },
         { code: regex },
         { domain: regex },
         { description: regex }
       ];
+      if (baseFilter.$or) {
+        baseFilter.$and = [{ $or: baseFilter.$or }, { $or: searchConditions }];
+        delete baseFilter.$or;
+      } else {
+        baseFilter.$or = searchConditions;
+      }
     }
 
     const total = await Company.countDocuments(baseFilter);

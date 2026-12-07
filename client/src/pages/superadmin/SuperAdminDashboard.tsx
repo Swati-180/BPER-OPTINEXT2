@@ -270,10 +270,11 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
   // Companies Search & Pagination
   const [companySearchQuery, setCompanySearchQuery] = useState('');
-  const [companyStatusFilter, setCompanyStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [companyPage, setCompanyPage] = useState(1);
 
   // Company Admins Search & Pagination
+  const [showRevokedPas, setShowRevokedPas] = useState(false);
   const [adminSearchQuery, setAdminSearchQuery] = useState('');
   const [adminPage, setAdminPage] = useState(1);
 
@@ -304,7 +305,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
   // Modals state
   const [showCreateCompanyModal, setShowCreateCompanyModal] = useState(false);
+  const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [modalTargetCompanyId, setModalTargetCompanyId] = useState<string>('');
   const [isGlobalModalAction, setIsGlobalModalAction] = useState<boolean>(false);
   const [returnToModalAfterAction, setReturnToModalAfterAction] = useState<boolean>(false);
@@ -613,14 +616,15 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         }
       })
       .catch(() => { /* Keep the 7-day default when configuration is unavailable. */ });
-  }, []);
+  }, [includeArchived]);
 
   const fetchInitialData = async () => {
     try {
       setLoading(true);
       setErrorMsg('');
+      const archivedQuery = includeArchived ? '?includeArchived=true' : '';
       const [compRes, statsRes] = await Promise.all([
-        apiFetch('/companies'),
+        apiFetch(`/companies${archivedQuery}`),
         apiFetch('/companies/stats/overview').catch(() => null)
       ]);
 
@@ -642,8 +646,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       for (const comp of list) {
         try {
           const [aRes, pRes] = await Promise.all([
-            apiFetch(`/companies/${comp._id}/administrators?includeInactive=true&role=company_admin`),
-            apiFetch(`/companies/${comp._id}/projects`)
+            apiFetch(`/companies/${comp._id}/administrators?includeInactive=true&role=company_admin${includeArchived ? '&includeArchived=true' : ''}`),
+            apiFetch(`/companies/${comp._id}/projects${archivedQuery}`)
           ]);
           if (aRes.ok) {
             const aData = await aRes.json();
@@ -867,9 +871,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     setLoadingProjects(true);
     setLoadingProjectAdmins(true);
     try {
+      const archivedQuery = includeArchived || !company.isActive ? '?includeArchived=true' : '';
       const [projRes, adminRes, projAdminRes] = await Promise.all([
-        apiFetch(`/companies/${company._id}/projects`),
-        apiFetch(`/companies/${company._id}/administrators?includeInactive=true&role=company_admin`),
+        apiFetch(`/companies/${company._id}/projects${archivedQuery}`),
+        apiFetch(`/companies/${company._id}/administrators?includeInactive=true&role=company_admin${archivedQuery ? '&includeArchived=true' : ''}`),
         apiFetch(`/companies/${company._id}/project-admins`)
       ]);
 
@@ -928,7 +933,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const handleToggleCompanyStatus = async (company: Company) => {
     try {
       const newStatus = !company.isActive;
-      const res = await apiFetch(`/companies/${company._id}/status`, {
+      const res = await apiFetch(`/companies/${company._id}/status${includeArchived || !company.isActive ? '?includeArchived=true' : ''}`, {
         method: 'PATCH',
         body: JSON.stringify({ isActive: newStatus })
       });
@@ -958,17 +963,23 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     setSubmitting(true);
     setErrorMsg('');
     try {
-      const res = await apiFetch('/companies', {
-        method: 'POST',
+      const isEdit = Boolean(editingCompanyId);
+      const res = await apiFetch(isEdit ? `/companies/${editingCompanyId}${includeArchived ? '?includeArchived=true' : ''}` : '/companies', {
+        method: isEdit ? 'PATCH' : 'POST',
         body: JSON.stringify(newCompany)
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Failed to create company');
-      setSuccessMsg(`Company "${data.company.name}" created successfully!`);
+      if (!res.ok) throw new Error(data.message || 'Failed to save company');
+      setSuccessMsg(`Company "${data.company.name}" ${isEdit ? 'updated' : 'created'} successfully!`);
       setShowCreateCompanyModal(false);
       setNewCompany({ name: '', code: '', description: '', domain: '' });
       await fetchInitialData();
       selectCompany(data.company);
+
+      if (isEdit) {
+        setEditingCompanyId(null);
+        return;
+      }
 
       if (returnToModalAfterCompany) {
         const targetModal = returnToModalAfterCompany;
@@ -1090,12 +1101,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
           };
       }
 
-      const res = await apiFetch('/projects', {
-        method: 'POST',
+      const isEdit = Boolean(editingProject);
+      const res = await apiFetch(isEdit ? `/projects/${editingProject!._id}` : '/projects', {
+        method: isEdit ? 'PATCH' : 'POST',
         body: JSON.stringify(requestBody)
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Failed to create project');
+      if (!res.ok) throw new Error(data.message || 'Failed to save project');
 
       const assignData = data.projectAdminAssignment;
       if (assignData?.activation) {
@@ -1110,9 +1122,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         });
         setSuccessMsg(data.message || assignData.message);
       } else {
-        setSuccessMsg(data.message || `Project "${data.project.name}" created successfully!`);
+        setSuccessMsg(data.message || `Project "${data.project.name}" ${isEdit ? 'updated' : 'created'} successfully!`);
       }
 
+      setEditingProject(null);
       setShowCreateProjectModal(false);
       setNewProject({ name: '', code: '', department: 'Finance & Accounting', description: '' });
       setCreateProjAssignPa(false);
@@ -1132,6 +1145,27 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       setErrorMsg(err.message);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleToggleProjectArchive = async (project: Project, parentCompany?: Company) => {
+    const nextStatus = project.status === 'archived' ? 'active' : 'archived';
+    try {
+      const res = await apiFetch(`/projects/${project._id}/archive`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to update project status');
+      setSuccessMsg(`Project "${project.name}" ${nextStatus === 'archived' ? 'archived' : 'restored'} successfully.`);
+      const targetCompanyId = typeof project.companyId === 'string'
+        ? project.companyId
+        : (project.companyId as any)?._id || parentCompany?._id || selectedCompany?._id;
+      const targetComp = companies.find(c => c._id === targetCompanyId) || parentCompany || selectedCompany;
+      if (targetComp) await selectCompany(targetComp);
+      await fetchInitialData();
+    } catch (err: any) {
+      setErrorMsg(err.message);
     }
   };
 
@@ -1626,14 +1660,14 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const PAGE_SIZE = 10;
 
   // Companies Filter & Pagination
-  const filteredCompanies = companies.filter(c => {
-    const matchesSearch = c.name.toLowerCase().includes(companySearchQuery.toLowerCase()) ||
-      c.code.toLowerCase().includes(companySearchQuery.toLowerCase());
-    const matchesStatus = companyStatusFilter === 'all' ||
-      (companyStatusFilter === 'active' && c.isActive) ||
-      (companyStatusFilter === 'inactive' && !c.isActive);
-    return matchesSearch && matchesStatus;
-  });
+  const filteredCompanies = companies.filter(c =>
+    c.name.toLowerCase().includes(companySearchQuery.toLowerCase()) ||
+    c.code.toLowerCase().includes(companySearchQuery.toLowerCase())
+  );
+  const isProjectAdminRevoked = (pa: ProjectAdminSummary) => !pa.isActive || pa.assignedProjects.length === 0;
+  const visibleProjectAdmins = showRevokedPas
+    ? companyProjectAdmins
+    : companyProjectAdmins.filter(pa => !isProjectAdminRevoked(pa));
   const totalCompanyPages = Math.max(1, Math.ceil(filteredCompanies.length / PAGE_SIZE));
   const paginatedCompanies = filteredCompanies.slice((companyPage - 1) * PAGE_SIZE, companyPage * PAGE_SIZE);
 
@@ -2193,18 +2227,18 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         className="pl-8 h-8 text-xs bg-white"
                       />
                     </div>
-                    <select
-                      value={companyStatusFilter}
-                      onChange={e => {
-                        setCompanyStatusFilter(e.target.value as any);
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIncludeArchived(prev => !prev);
                         setCompanyPage(1);
                       }}
-                      className="bper-select-filter min-w-[125px] text-xs rounded-lg border border-slate-300 bg-white text-slate-700 font-medium hover:border-slate-400 focus:border-blue-500"
+                      className={`h-8 px-3 text-xs font-semibold rounded-lg border transition-colors ${includeArchived
+                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}
                     >
-                      <option value="all">All Statuses</option>
-                      <option value="active">Active Only</option>
-                      <option value="inactive">Inactive Only</option>
-                    </select>
+                      {includeArchived ? 'Hide Archived' : 'Show Archived'}
+                    </button>
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-xs text-slate-500 font-medium">
@@ -2258,6 +2292,16 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                           <div className="flex items-center gap-4 text-xs font-semibold">
                             <span className="text-slate-600">{projCount} Projects</span>
                             <span className="text-slate-600">{adminCount} Admins</span>
+                            {!c.isActive && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleToggleCompanyStatus(c)}
+                                className="text-xs h-8 px-3 gap-1 font-semibold border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                              >
+                                Reactivate
+                              </Button>
+                            )}
                             <Button
                               size="sm"
                               variant="outline"
@@ -2325,6 +2369,15 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </p>
                 </div>
                 <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setIncludeArchived(prev => !prev)}
+                    className={`h-9 px-3 text-xs font-semibold rounded-lg border transition-colors ${includeArchived
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}
+                  >
+                    {includeArchived ? 'Hide Archived' : 'Show Archived'}
+                  </button>
                   <Button
                     size="sm"
                     variant="outline"
@@ -2421,15 +2474,44 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                 </div>
                                 {p.department && <p className="text-[11px] text-slate-500 mt-0.5">Department: {p.department}</p>}
                               </div>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => handleOpenProjectWorkspace(p, company)}
-                                className="text-xs h-7 px-3 gap-1.5 font-semibold text-blue-700 border-blue-200 hover:bg-blue-50"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                                Launch Workspace
-                              </Button>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    selectCompany(company);
+                                    setEditingProject(p);
+                                    setIsGlobalModalAction(false);
+                                    setModalTargetCompanyId(company._id);
+                                    setNewProject({ name: p.name, code: p.code, department: p.department, description: p.description || '' });
+                                    setCreateProjAssignPa(false);
+                                    setShowCreateProjectModal(true);
+                                  }}
+                                  className="text-xs h-7 px-2.5 gap-1 border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                  Edit
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleToggleProjectArchive(p, company)}
+                                  className={`text-xs h-7 px-2.5 gap-1 font-semibold ${p.status === 'archived'
+                                    ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                                    : 'border-red-200 text-red-600 hover:bg-red-50'}`}
+                                >
+                                  {p.status === 'archived' ? 'Restore' : 'Archive'}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleOpenProjectWorkspace(p, company)}
+                                  className="text-xs h-7 px-3 gap-1.5 font-semibold text-blue-700 border-blue-200 hover:bg-blue-50"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  Launch Workspace
+                                </Button>
+                              </div>
                             </div>
                           ))}
                         </div>
@@ -2614,6 +2696,20 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                     size="sm"
                     variant="outline"
                     onClick={() => {
+                      setEditingCompanyId(detailedCompany._id);
+                      setNewCompany({ name: detailedCompany.name, code: detailedCompany.code, description: detailedCompany.description || '', domain: detailedCompany.domain || '' });
+                      setReturnToModalAfterCompany(null);
+                      setShowCreateCompanyModal(true);
+                    }}
+                    className="text-xs h-9 px-3.5 gap-1.5 font-bold border-slate-300 text-slate-700"
+                  >
+                    <Edit2 className="w-4 h-4 text-blue-600" />
+                    Edit Company
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
                       openCompanyAdminInviteModal(detailedCompany._id)
                     }}
                     className="text-xs h-9 px-3.5 gap-1.5 font-bold border-slate-300 text-slate-700"
@@ -2735,15 +2831,43 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                               <p className="text-slate-400 text-xs mt-0.5">{p.description}</p>
                             )}
                           </div>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleOpenProjectWorkspace(p, detailedCompany)}
-                            className="text-xs h-8 px-3 gap-1.5 font-semibold text-blue-700 border-blue-200 hover:bg-blue-50"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            Launch Workspace
-                          </Button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setEditingProject(p);
+                                setIsGlobalModalAction(false);
+                                setModalTargetCompanyId(detailedCompany._id);
+                                setNewProject({ name: p.name, code: p.code, department: p.department, description: p.description || '' });
+                                setCreateProjAssignPa(false);
+                                setShowCreateProjectModal(true);
+                              }}
+                              className="text-xs h-8 px-2.5 gap-1 border-slate-300 font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleToggleProjectArchive(p, detailedCompany)}
+                              className={`text-xs h-8 px-2.5 gap-1 font-semibold ${p.status === 'archived'
+                                ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                                : 'border-red-200 text-red-600 hover:bg-red-50'}`}
+                            >
+                              {p.status === 'archived' ? 'Restore' : 'Archive'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleOpenProjectWorkspace(p, detailedCompany)}
+                              className="text-xs h-8 px-3 gap-1.5 font-semibold text-blue-700 border-blue-200 hover:bg-blue-50"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              Launch Workspace
+                            </Button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -2833,24 +2957,37 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         Super Admin only. Assign existing users or new accounts to one or multiple specific projects without altering global roles or other projects.
                       </p>
                     </div>
-                    <Button
-                      size="sm"
-                      onClick={() => openAssignProjectAdminModal(detailedCompany._id, 'existing', true)}
-                      className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-8 px-3 gap-1 font-semibold"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      Assign Project Admin
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowRevokedPas(prev => !prev)}
+                        className={`h-8 px-3 text-xs font-semibold rounded-lg border transition-colors ${showRevokedPas
+                          ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                          : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}
+                      >
+                        {showRevokedPas ? 'Hide Revoked' : 'Show Revoked'}
+                      </button>
+                      <Button
+                        size="sm"
+                        onClick={() => openAssignProjectAdminModal(detailedCompany._id, 'existing', true)}
+                        className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-8 px-3 gap-1 font-semibold"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Assign Project Admin
+                      </Button>
+                    </div>
                   </div>
 
                   {loadingProjectAdmins ? (
                     <div className="p-10 text-center text-xs text-slate-400">
                       Loading project admin assignments...
                     </div>
-                  ) : companyProjectAdmins.length === 0 ? (
+                  ) : visibleProjectAdmins.length === 0 ? (
                     <div className="p-12 text-center space-y-2">
                       <p className="text-xs text-slate-500 font-medium">
-                        No Project Admins assigned yet for {detailedCompany.name}.
+                        {showRevokedPas && companyProjectAdmins.length > 0
+                          ? `No active Project Admins for ${detailedCompany.name}.`
+                          : `No Project Admins assigned yet for ${detailedCompany.name}.`}
                       </p>
                       <p className="text-[11px] text-slate-400">
                         Use "Assign Project Admin" above to grant an existing user or new account Project Admin access to selected projects.
@@ -2905,7 +3042,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                           )}
                         </div>
                       )}
-                      {companyProjectAdmins.map(pa => (
+                      {visibleProjectAdmins.map(pa => (
                         <div key={pa.user._id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs hover:bg-slate-50/70">
                           <div className="space-y-2 flex-1">
                             <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 shrink-0">
@@ -2948,7 +3085,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                     Temporary password issued — user will be required to set a permanent password on first login.
                                   </p>
                                 )}
-                                {pa.accountStatus === 'pending_activation' && pa.pendingActivation && (
+                                {pa.accountStatus === 'pending_activation' && pa.pendingActivation && !isProjectAdminRevoked(pa) && (
                                   <p className={`text-[11px] mt-1 font-medium ${pa.pendingActivation.deliveryStatus === 'email_sent'
                                     ? 'text-emerald-700'
                                     : 'text-blue-700'
@@ -3014,15 +3151,27 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                               <Edit2 className="w-3.5 h-3.5" />
                               Edit Projects
                             </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleRevokeAllProjectAdminAccess(pa)}
-                              className="text-xs h-8 px-3 font-semibold text-red-600 border-red-200 hover:bg-red-50 gap-1"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              Revoke All
-                            </Button>
+                            {isProjectAdminRevoked(pa) ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openEditProjectAdminModal(pa)}
+                                className="text-xs h-8 px-3 font-semibold text-emerald-700 border-emerald-200 hover:bg-emerald-50 gap-1"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Reactivate
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleRevokeAllProjectAdminAccess(pa)}
+                                className="text-xs h-8 px-3 font-semibold text-red-600 border-red-200 hover:bg-red-50 gap-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Revoke All
+                              </Button>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -3851,12 +4000,13 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 animate-fadeIn">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
-                <h3 className="text-base font-extrabold text-slate-900">Create New Company</h3>
-                <p className="text-xs text-slate-500">Add an independent corporate tenant to the platform.</p>
+                <h3 className="text-base font-extrabold text-slate-900">{editingCompanyId ? 'Edit Company' : 'Create New Company'}</h3>
+                <p className="text-xs text-slate-500">{editingCompanyId ? 'Update this tenant’s details.' : 'Add an independent corporate tenant to the platform.'}</p>
               </div>
               <button
                 onClick={() => {
                   setShowCreateCompanyModal(false);
+                  setEditingCompanyId(null);
                   const targetModal = returnToModalAfterCompany;
                   setReturnToModalAfterCompany(null);
                   if (targetModal === 'create-project') setShowCreateProjectModal(true);
@@ -3885,6 +4035,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   placeholder="e.g. ACME"
                   value={newCompany.code}
                   onChange={e => setNewCompany({ ...newCompany, code: e.target.value.toUpperCase() })}
+                  readOnly={Boolean(editingCompanyId)}
                   required
                 />
               </div>
@@ -3910,6 +4061,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   variant="outline"
                   onClick={() => {
                     setShowCreateCompanyModal(false);
+                    setEditingCompanyId(null);
                     const targetModal = returnToModalAfterCompany;
                     setReturnToModalAfterCompany(null);
                     if (targetModal === 'create-project') setShowCreateProjectModal(true);
@@ -3922,7 +4074,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   Cancel
                 </Button>
                 <Button type="submit" disabled={submitting} className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold">
-                  {submitting ? 'Creating...' : 'Create Company'}
+                  {submitting ? 'Saving...' : editingCompanyId ? 'Save Changes' : 'Create Company'}
                 </Button>
               </div>
             </form>
@@ -3937,14 +4089,17 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  {isGlobalModalAction
-                    ? (modalTargetCompanyId ? `Create Project in ${companies.find(c => c._id === modalTargetCompanyId)?.name || 'Selected Company'}` : 'Create Project')
-                    : `Create Project in ${companies.find(c => c._id === (modalTargetCompanyId || selectedCompany?._id))?.name || selectedCompany?.name || 'Company'}`}
+                  {editingProject
+                    ? `Edit Project: ${editingProject.name}`
+                    : isGlobalModalAction
+                      ? (modalTargetCompanyId ? `Create Project in ${companies.find(c => c._id === modalTargetCompanyId)?.name || 'Selected Company'}` : 'Create Project')
+                      : `Create Project in ${companies.find(c => c._id === (modalTargetCompanyId || selectedCompany?._id))?.name || selectedCompany?.name || 'Company'}`}
                 </h3>
                 <p className="text-xs text-slate-500">Projects provide dedicated scoping for WDT and FTE analytics.</p>
               </div>
               <button
                 onClick={() => {
+                  setEditingProject(null);
                   setShowCreateProjectModal(false);
                   if (returnToModalAfterAction) setShowProjectsViewModal(true);
                 }}
@@ -4164,7 +4319,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   disabled={submitting || (isGlobalModalAction && !modalTargetCompanyId) || isProjectCodeDuplicate}
                   className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 font-semibold disabled:opacity-50"
                 >
-                  {submitting ? 'Creating...' : 'Create Project'}
+                  {submitting ? 'Saving...' : editingProject ? 'Save Changes' : 'Create Project'}
                 </Button>
               </div>
             </form>

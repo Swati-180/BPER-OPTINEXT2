@@ -245,9 +245,11 @@ const updateProject = async (req, res) => {
       return res.status(404).json({ message: 'Project not found.' });
     }
 
-    // Verify parent company is active
+    // Verify parent company exists. Super Admin may edit projects under inactive companies
+    // (e.g. restoring data in an archived tenant); other roles still require an active company.
+    const isSuperAdmin = String(req.user?.role || '').toLowerCase() === 'super_admin';
     const company = await Company.findById(project.companyId);
-    if (!company || !company.isActive) {
+    if (!company || (!company.isActive && !isSuperAdmin)) {
       return res.status(400).json({ message: 'Cannot modify project under an inactive or nonexistent company.' });
     }
 
@@ -281,9 +283,11 @@ const setProjectStatus = async (req, res) => {
       return res.status(404).json({ message: 'Project not found.' });
     }
 
-    // Verify parent company is active
+    // Verify parent company exists. Super Admin may restore/archive projects under
+    // inactive companies (archived tenants); other roles still require an active company.
+    const isSuperAdmin = String(req.user?.role || '').toLowerCase() === 'super_admin';
     const company = await Company.findById(project.companyId);
-    if (!company || !company.isActive) {
+    if (!company || (!company.isActive && !isSuperAdmin)) {
       return res.status(400).json({ message: 'Cannot modify project status under an inactive or nonexistent company.' });
     }
 
