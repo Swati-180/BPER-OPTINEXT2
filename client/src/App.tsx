@@ -18,7 +18,6 @@ import EmployeeLayout from './layouts/EmployeeLayout';
 import ManagerLayout from './layouts/ManagerLayout';
 import ProtectedRoute from './components/ProtectedRoute';
 import PortalSelectionPage from './pages/PortalSelection';
-import { loadTenantContext } from './lib/authStorage';
 import InviteSignupPage from './pages/InviteSignup';
 import { TablePageSkeleton } from './components/PortalSkeletons';
 
@@ -41,7 +40,6 @@ const ProcessOperationsHub = lazy(() => import('./pages/manager/ProcessOperation
 const PersonalProfile = lazy(() => import('./pages/manager/PersonalProfile'));
 const APIDebug = lazy(() => import('./pages/manager/APIDebug'));
 const EmployeeInvites = lazy(() => import('./pages/manager/EmployeeInvites'));
-const ManagerInvites = lazy(() => import('./pages/manager/ManagerInvites'));
 const InviteRegistration = lazy(() => import('./pages/InviteRegistration'));
 const CalculationCenter = lazy(() => import('./pages/manager/CalculationCenter'));
 const WorkforceCapacityPlanning = lazy(() => import('./pages/manager/WorkforceCapacityPlanning'));
@@ -145,9 +143,14 @@ function LoginPage({ onLogin }: { onLogin: (user: AppAuthUser) => void }) {
         navigate('/auth/change-password', { replace: true });
       } else if (nextUser.role === 'super_admin') {
         navigate('/super-admin', { replace: true });
-      } else {
-        // PortalSelection decides single-role pass-through vs multi-role cards.
+      } else if (nextUser.role === 'admin') {
+        navigate('/admin/projects', { replace: true });
+      } else if (nextUser.role === 'manager') {
         navigate('/choose-portal', { replace: true });
+      } else if (nextUser.isProjectAdmin) {
+        navigate('/choose-portal', { replace: true });
+      } else {
+        navigate('/employee-portal', { replace: true });
       }
     } catch (err: any) {
       setGeneralError(err.message || 'Invalid credentials. Please check your email and password.');
@@ -281,7 +284,9 @@ function ForceChangePasswordPage({ user, onLogin, onLogout }: { user: AppAuthUse
 
   if (!user.mustChangePassword) {
     if (user.role === 'super_admin') return <Navigate to="/super-admin" replace />;
-    return <Navigate to="/choose-portal" replace />;
+    if (user.role === 'admin' || user.isProjectAdmin) return <Navigate to="/admin/projects" replace />;
+    if (user.role === 'manager') return <Navigate to="/choose-portal" replace />;
+    return <Navigate to="/employee-portal" replace />;
   }
 
   const handleSubmit = async (e: FormEvent) => {
@@ -341,8 +346,12 @@ function ForceChangePasswordPage({ user, onLogin, onLogout }: { user: AppAuthUse
 
       if (updatedUser.role === 'super_admin') {
         navigate('/super-admin', { replace: true });
-      } else {
+      } else if (updatedUser.role === 'admin') {
+        navigate('/admin/projects', { replace: true });
+      } else if (updatedUser.role === 'manager' || updatedUser.isProjectAdmin) {
         navigate('/choose-portal', { replace: true });
+      } else {
+        navigate('/employee-portal', { replace: true });
       }
     } catch (err: any) {
       setError(err.message || 'Unable to change password.');
@@ -442,6 +451,14 @@ function ManagerChoosePortalRoute({ user }: { user: AppAuthUser | null }) {
     return <Navigate to="/super-admin" replace />;
   }
 
+  if (role === 'admin') {
+    return <Navigate to="/admin/projects" replace />;
+  }
+
+  if (role === 'employee' && !user.isProjectAdmin) {
+    return <Navigate to="/employee-portal" replace />;
+  }
+
   return <PortalSelectionPage />;
 }
 
@@ -504,7 +521,7 @@ export default function App() {
         <Route path="/register/invite/:token" element={<InviteRegistration />} />
         <Route path="/register/:token" element={<InviteRegistration />} />
         <Route path="/choose-portal" element={<ManagerChoosePortalRoute user={user} />} />
-        
+
         {/* Super Admin Route */}
         <Route
           path="/super-admin/*"
@@ -521,7 +538,7 @@ export default function App() {
         <Route
           path="/admin/projects"
           element={
-            <ProtectedRoute user={user} allowedRoles={["admin", "project_admin", "manager", "employee"]}>
+            <ProtectedRoute user={user} allowedRoles={["admin", "project_admin"]}>
               <Suspense fallback={<TablePageSkeleton rows={7} />}>
                 <ProjectSelectionHub user={user} onLogout={handleLogout} />
               </Suspense>
@@ -580,19 +597,19 @@ export default function App() {
             <div key={user?.id || user?.employeeId || 'anon'} className="contents">
               <ProtectedRoute user={user} allowedRoles={["employee", "manager", "admin"]}>
                 <EmployeeLayout user={user} onLogout={handleLogout}>
-                <Suspense fallback={<TablePageSkeleton rows={7} />}>
-                  <Routes>
-                    <Route path="dashboard" element={<EmployeeDashboard />} />
-                    <Route path="profile" element={<EmployeeProfile />} />
-                    <Route path="form" element={<BPERForm />} />
-                    <Route path="form/:refId" element={<BPERForm />} />
-                    <Route path="status" element={<FormStatus />} />
-                    <Route path="activity-requests" element={<MyActivityRequests />} />
-                    <Route path="*" element={<Navigate to="/employee/dashboard" replace />} />
-                  </Routes>
-                </Suspense>
-              </EmployeeLayout>
-            </ProtectedRoute>
+                  <Suspense fallback={<TablePageSkeleton rows={7} />}>
+                    <Routes>
+                      <Route path="dashboard" element={<EmployeeDashboard />} />
+                      <Route path="profile" element={<EmployeeProfile />} />
+                      <Route path="form" element={<BPERForm />} />
+                      <Route path="form/:refId" element={<BPERForm />} />
+                      <Route path="status" element={<FormStatus />} />
+                      <Route path="activity-requests" element={<MyActivityRequests />} />
+                      <Route path="*" element={<Navigate to="/employee/dashboard" replace />} />
+                    </Routes>
+                  </Suspense>
+                </EmployeeLayout>
+              </ProtectedRoute>
             </div>
           }
         />
@@ -642,11 +659,6 @@ export default function App() {
                     <Route path="api-debug" element={<APIDebug />} />
                     <Route path="my-profile" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <PersonalProfile />} />
                     <Route path="employee-invites" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <EmployeeInvites />} />
-                    <Route path="manager-invites" element={
-                      user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && loadTenantContext()?.role !== 'admin' && loadTenantContext()?.role !== 'project_admin')
-                        ? <Navigate to="/admin/dashboard" replace />
-                        : <ManagerInvites />
-                    } />
                     <Route path="fitment-scorer" element={<DeepAnalysis />} />
                     <Route path="process-analytics" element={<ProcessOperationsHub />} />
                     <Route path="employee-360" element={<PersonalProfile />} />

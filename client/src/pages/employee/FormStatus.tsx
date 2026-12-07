@@ -233,92 +233,6 @@ export default function FormStatus() {
         </div>
       </section>
 
-      {isEditReqOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
-            <h3 className="text-lg font-bold text-slate-900">Request Edit Access</h3>
-            <p className="mt-1 text-xs text-slate-600">
-              Reference: <span className="font-mono font-semibold">{selectedRecord.referenceId}</span>
-            </p>
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Reason *</label>
-                <input
-                  type="text"
-                  value={editReason}
-                  onChange={(e) => setEditReason(e.target.value)}
-                  placeholder="Why is editing needed?"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Process / Activity / Field *</label>
-                <input
-                  type="text"
-                  value={editTargetArea}
-                  onChange={(e) => setEditTargetArea(e.target.value)}
-                  placeholder="e.g. Book closing & Audit / Hours"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Requested Correction Details *</label>
-                <textarea
-                  rows={3}
-                  value={editDetails}
-                  onChange={(e) => setEditDetails(e.target.value)}
-                  placeholder="Describe the exact change needed..."
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500"
-                />
-              </div>
-              {editReqError && <p className="text-xs font-medium text-red-600">{editReqError}</p>}
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsEditReqOpen(false)}
-                disabled={editReqLoading}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={editReqLoading}
-                onClick={async () => {
-                  if (!editReason.trim() || !editTargetArea.trim() || !editDetails.trim()) {
-                    setEditReqError("Reason, target process/field, and correction details are required.");
-                    return;
-                  }
-                  setEditReqLoading(true);
-                  setEditReqError(null);
-                  const res = await requestWdtEditAccess((selectedRecord as any)._id || selectedRecord.referenceId, {
-                    reason: editReason.trim(),
-                    targetArea: editTargetArea.trim(),
-                    details: editDetails.trim(),
-                  });
-                  setEditReqLoading(false);
-                  if (!res.ok) {
-                    setEditReqError(res.message || "Failed to submit edit request.");
-                    return;
-                  }
-                  setEditReqSuccess("Edit access request submitted to your manager.");
-                  setIsEditReqOpen(false);
-                  setEditReason("");
-                  setEditTargetArea("");
-                  setEditDetails("");
-                  const refreshed = await loadBperSubmissions({ mine: true });
-                  if (Array.isArray(refreshed)) setRecords(refreshed);
-                }}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {editReqLoading ? "Submitting..." : "Submit Request"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       <section className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 px-6 py-5 sm:px-8">
           <div>
@@ -394,92 +308,6 @@ export default function FormStatus() {
           </table>
         </div>
       </section>
-
-      {isEditReqOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl border border-slate-200">
-            <h3 className="text-lg font-bold text-slate-900">Request Edit Access</h3>
-            <p className="mt-1 text-xs text-slate-600">
-              Reference: <span className="font-mono font-semibold">{selectedRecord.referenceId}</span>
-            </p>
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Reason *</label>
-                <input
-                  type="text"
-                  value={editReason}
-                  onChange={(e) => setEditReason(e.target.value)}
-                  placeholder="Why is editing needed?"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Process / Activity / Field *</label>
-                <input
-                  type="text"
-                  value={editTargetArea}
-                  onChange={(e) => setEditTargetArea(e.target.value)}
-                  placeholder="e.g. Book closing & Audit / Hours"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Requested Correction Details *</label>
-                <textarea
-                  rows={3}
-                  value={editDetails}
-                  onChange={(e) => setEditDetails(e.target.value)}
-                  placeholder="Describe the exact change needed..."
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500"
-                />
-              </div>
-              {editReqError && <p className="text-xs font-medium text-red-600">{editReqError}</p>}
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsEditReqOpen(false)}
-                disabled={editReqLoading}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={editReqLoading}
-                onClick={async () => {
-                  if (!editReason.trim() || !editTargetArea.trim() || !editDetails.trim()) {
-                    setEditReqError("Reason, target process/field, and correction details are required.");
-                    return;
-                  }
-                  setEditReqLoading(true);
-                  setEditReqError(null);
-                  const res = await requestWdtEditAccess((selectedRecord as any)._id || selectedRecord.referenceId, {
-                    reason: editReason.trim(),
-                    targetArea: editTargetArea.trim(),
-                    details: editDetails.trim(),
-                  });
-                  setEditReqLoading(false);
-                  if (!res.ok) {
-                    setEditReqError(res.message || "Failed to submit edit request.");
-                    return;
-                  }
-                  setEditReqSuccess("Edit access request submitted to your manager.");
-                  setIsEditReqOpen(false);
-                  setEditReason("");
-                  setEditTargetArea("");
-                  setEditDetails("");
-                  const refreshed = await loadBperSubmissions({ mine: true });
-                  if (Array.isArray(refreshed)) setRecords(refreshed);
-                }}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {editReqLoading ? "Submitting..." : "Submit Request"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <section className="rounded-2xl border border-slate-200 bg-white shadow-sm p-6 sm:p-8">
         <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
@@ -681,9 +509,8 @@ function SubmissionRow({
 }) {
   return (
     <tr
-      className={`border-b border-slate-100 last:border-0 text-slate-800 cursor-pointer transition-colors ${
-        isSelected ? "bg-blue-50/50" : "bg-white hover:bg-slate-50"
-      }`}
+      className={`border-b border-slate-100 last:border-0 text-slate-800 cursor-pointer transition-colors ${isSelected ? "bg-blue-50/50" : "bg-white hover:bg-slate-50"
+        }`}
       onClick={onSelect}
     >
       <td className="px-6 py-5">{serialNo}</td>
@@ -752,21 +579,21 @@ function CommentsModal({ record, onClose }: { record: BperSubmissionRecord; onCl
   const statusCopy =
     record.status === "Approved"
       ? {
-          heading: "Your form has been approved.",
-          explanation: "Your submission has completed the review process successfully.",
-          nextStep: "No further action is required.",
-        }
+        heading: "Your form has been approved.",
+        explanation: "Your submission has completed the review process successfully.",
+        nextStep: "No further action is required.",
+      }
       : record.status === "Changes Requested"
         ? {
-            heading: "Changes are required.",
-            explanation: "Your reviewer has requested updates to your submission.",
-            nextStep: "Review the comments below and update and resubmit your form.",
-          }
+          heading: "Changes are required.",
+          explanation: "Your reviewer has requested updates to your submission.",
+          nextStep: "Review the comments below and update and resubmit your form.",
+        }
         : {
-            heading: "Your form is being reviewed.",
-            explanation: "Your submission is currently awaiting review by your manager.",
-            nextStep: "No action is required from you right now.",
-          };
+          heading: "Your form is being reviewed.",
+          explanation: "Your submission is currently awaiting review by your manager.",
+          nextStep: "No action is required from you right now.",
+        };
 
   return (
     <div
@@ -853,9 +680,8 @@ function ReviewEventCard({ event }: { event: BperReviewEvent; key?: any }) {
         <div className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-slate-700">
           Status:
           <span
-            className={`rounded px-2 py-0.5 text-white ${
-              event.status === "Approved" ? "bg-emerald-600" : event.status === "Changes Requested" ? "bg-amber-600" : "bg-blue-600"
-            }`}
+            className={`rounded px-2 py-0.5 text-white ${event.status === "Approved" ? "bg-emerald-600" : event.status === "Changes Requested" ? "bg-amber-600" : "bg-blue-600"
+              }`}
           >
             {event.status}
           </span>

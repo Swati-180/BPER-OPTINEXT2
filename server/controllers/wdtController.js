@@ -862,14 +862,18 @@ const requestEditAccess = async (req, res) => {
     ).lean();
 
     await AuditLog.create({
-      actor: currentUser.name || currentUser.email,
+      actor: {
+        userId,
+        name: currentUser.name || currentUser.email || 'Employee',
+        email: currentUser.email || 'unknown@bper.local',
+      },
       action: 'WDT Edit Access Requested',
-      entityType: 'WDTSubmission',
-      entityId: String(submission._id),
-      companyId: effectiveScope.companyId,
-      projectId: effectiveScope.projectId,
+      targetType: 'WDTSubmission',
+      targetId: String(submission._id),
       description: `Employee ${currentUser.employeeId || currentUser.email} requested edit access for ${submission.referenceId} (${submission.month}/${submission.year}): ${String(reason).trim()}`,
-    }).catch(() => {});
+    }).catch((auditErr) => {
+      console.warn('[WDT Edit Request] AuditLog write failed:', auditErr?.message || auditErr);
+    });
 
     return res.json({ submission: updated });
   } catch (err) {
@@ -949,14 +953,18 @@ const decideEditRequest = async (req, res) => {
     ).lean();
 
     await AuditLog.create({
-      actor: actorName,
+      actor: {
+        userId,
+        name: actorName,
+        email: actor.email || 'unknown@bper.local',
+      },
       action: decision === 'approve' ? 'WDT Edit Request Approved' : 'WDT Edit Request Rejected',
-      entityType: 'WDTSubmission',
-      entityId: String(submission._id),
-      companyId: effectiveScope.companyId,
-      projectId: effectiveScope.projectId,
+      targetType: 'WDTSubmission',
+      targetId: String(submission._id),
       description: `${actorName} ${decision === 'approve' ? 'approved' : 'rejected'} edit access for ${submission.referenceId} (${submission.month}/${submission.year}).`,
-    }).catch(() => {});
+    }).catch((auditErr) => {
+      console.warn('[WDT Edit Decision] AuditLog write failed:', auditErr?.message || auditErr);
+    });
 
     return res.json({ submission: updated });
   } catch (err) {

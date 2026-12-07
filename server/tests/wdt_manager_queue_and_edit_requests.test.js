@@ -98,6 +98,16 @@ test('Manager project-wide queue visibility and Edit Request lifecycle', async (
     assert.strictEqual(reqRes.statusCode, 200, `Expected 200, got ${reqRes.statusCode}: ${JSON.stringify(reqRes.body)}`);
     assert.strictEqual(reqRes.body.submission.editRequest.status, 'pending');
 
+    // 3b. Duplicate pending edit request returns 409
+    const dupReqRes = mockRes();
+    await requestEditAccess({
+      user: { userId: emp1._id },
+      tenantScope: { companyId: company._id, projectId: projA._id },
+      params: { id: String(subA._id) },
+      body: { reason: 'Duplicate', targetArea: 'Book closing', details: 'Duplicate request' },
+    }, dupReqRes);
+    assert.strictEqual(dupReqRes.statusCode, 409);
+
     // 4. Emp 1 cannot approve their own edit request
     const empDecideRes = mockRes();
     await decideEditRequest({
@@ -121,6 +131,46 @@ test('Manager project-wide queue visibility and Edit Request lifecycle', async (
     assert.strictEqual(mgrDecideRes.body.submission.status, 'Changes Requested');
     assert.strictEqual(mgrDecideRes.body.submission.editRequest.status, 'approved');
     assert.ok(mgrDecideRes.body.submission.reviewHistory.some((h) => h.comment.includes('[Edit Request Approved]')), 'Expected reviewHistory entry for edit request approval');
+
+    // 6. Manager rejects an edit request -> status stays Under Review, editRequest.status becomes rejected
+    const subA2 = await WDTSubmission.create({
+      referenceId: 'REF-A-2',
+      companyId: company._id,
+      projectId: projA._id,
+      month: 12,
+      year: 2026,
+      totalHours: 160,
+      status: 'Under Review',
+      employee: { employeeId: 'EMP-2', name: 'Emp 2', email: 'emp2@coa.com', department: 'Finance & Accounting' },
+    });
+    const req2Res = mockRes();
+    await requestEditAccess({
+      user: { userId: emp2._id },
+      tenantScope: { companyId: company._id, projectId: projA._id },
+      params: { id: String(subA2._id) },
+      body: { reason: 'Typo', targetArea: 'Book closing', details: 'Minor typo' },
+    }, req2Res);
+    assert.strictEqual(req2Res.statusCode, 200);
+
+    const mgrRejectRes = mockRes();
+    await decideEditRequest({
+      user: { userId: manager._id },
+      userProjectRole: 'manager',
+      tenantScope: { companyId: company._id, projectId: projA._id },
+      params: { id: String(subA2._id) },
+      body: { decision: 'reject', comment: 'Not needed' },
+    }, mgrRejectRes);
+    assert.strictEqual(mgrRejectRes.statusCode, 200);
+    assert.strictEqual(mgrRejectRes.body.submission.status, 'Under Review');
+    assert.strictEqual(mgrRejectRes.body.submission.editRequest.status, 'rejected');
+    assert.ok(mgrRejectRes.body.submission.reviewHistory.some((h) => h.comment.includes('[Edit Request Rejected]')), 'Expected reviewHistory entry for edit request rejection');
+
+    // 7. AuditLog entries are persisted with valid schema fields
+    const auditLogs = await AuditLog.find({ targetType: 'WDTSubmission', targetId: { $in: [String(subA._id), String(subA2._id)] } }).lean();
+    assert.strictEqual(auditLogs.length, 4);
+    assert.ok(auditLogs.some((a) => a.action === 'WDT Edit Access Requested'));
+    assert.ok(auditLogs.some((a) => a.action === 'WDT Edit Request Approved'));
+    assert.ok(auditLogs.some((a) => a.action === 'WDT Edit Request Rejected'));
   } finally {
     await mongoose.disconnect();
     await mongod.stop();
