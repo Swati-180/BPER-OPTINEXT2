@@ -468,7 +468,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
 
             {/* Active Company & Project Context Badge */}
             {tenant?.projectName && (
-              <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+              <div className="flex items-center gap-3 pl-2 border-l border-slate-200">
                 <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1">
                   <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                   <span className="text-xs font-semibold text-slate-800 max-w-[130px] truncate" title={tenant.companyName}>
@@ -486,11 +486,19 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
                   )}
                 </div>
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  onClick={() => navigate(user.role === 'super_admin' ? '/super-admin' : '/admin/projects')}
-                  className="text-xs text-blue-600 hover:text-blue-800 hover:bg-blue-50 h-7 px-2 font-medium"
+                  onClick={() => {
+                    if (user.role === 'super_admin') {
+                      navigate('/super-admin');
+                      return;
+                    }
+                    const activeRole = tenant?.role === 'admin' ? 'company_admin' : tenant?.role;
+                    navigate(activeRole ? `/admin/projects?role=${activeRole}` : '/admin/projects');
+                  }}
+                  className="text-xs text-blue-700 hover:text-blue-800 bg-blue-50/60 hover:bg-blue-100 border-blue-200 hover:border-blue-300 h-8 px-3 gap-1.5 rounded-lg font-bold shadow-sm"
                 >
+                  <FolderKanban className="w-3.5 h-3.5" />
                   Switch Project
                 </Button>
               </div>
