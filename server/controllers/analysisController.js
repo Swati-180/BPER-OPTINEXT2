@@ -8,47 +8,53 @@ const {
   registerReportCacheInvalidator
 } = require('../services/assumptionsService');
 
+const VALID_RATINGS = new Set(['L', 'M', 'H']);
+
+function evaluateSixBySixAssessment(criteria = []) {
+  const normalized = Array.from({ length: 12 }, (_, idx) => {
+    const val = typeof criteria[idx] === 'string' ? criteria[idx].trim().toUpperCase() : '-';
+    return VALID_RATINGS.has(val) ? val : '-';
+  });
+
+  const performanceScore = normalized.slice(0, 6).filter((val) => val === 'H').length;
+  const characteristicScore = normalized.slice(6, 12).filter((val) => val === 'L').length;
+  const score = performanceScore + characteristicScore;
+  const isComplete = normalized.every((val) => VALID_RATINGS.has(val));
+
+  const sensitivity = normalized[6];
+  const criticality = normalized[7];
+  const proximity = normalized[9];
+  const hasProximityException = proximity === 'H';
+  const hasSensitivityCriticalityException = sensitivity === 'H' && criticality === 'H';
+  const hasException = hasProximityException || hasSensitivityCriticalityException;
+
+  const consolidated = !isComplete ? null : (!hasException && score >= 7);
+
+  return {
+    criteria: normalized,
+    score,
+    isComplete,
+    hasProximityException,
+    hasSensitivityCriticalityException,
+    hasException,
+    consolidated,
+  };
+}
+
 function computeScore(criteria = []) {
-  if (!criteria || criteria.length === 0) return 0;
-  
-  // PRD: Group 1 (Performance - first 6) looking for 'H'
-  const performanceScore = criteria.slice(0, 6).filter(val => val === 'H').length;
-  
-  // PRD: Group 2 (Characteristics - next 6) looking for 'L'
-  const characteristicScore = criteria.slice(6, 12).filter(val => val === 'L').length;
-  
-  return performanceScore + characteristicScore;
+  return evaluateSixBySixAssessment(criteria).score;
 }
 
 function normalizeAnalysisRecord(record) {
-  const criteria = Array.isArray(record.criteria) ? record.criteria : [];
-  const score = typeof record.score === 'number' && Number.isFinite(record.score)
-    ? record.score
-    : computeScore(criteria);
-
-  // If all criteria are '-' or missing, it's Pending Assessment (null)
-  const isAllPending = criteria.length === 0 || criteria.every(c => c === '-');
-  let consolidated = record.consolidated;
-
-  if (isAllPending) {
-    consolidated = null;
-  } else if (consolidated === undefined || consolidated === null) {
-    let hasException = false;
-    if (criteria.length >= 12) {
-      const proximity = criteria[9];
-      const sensitivity = criteria[6];
-      const criticality = criteria[7];
-      if (proximity === 'H' || (sensitivity === 'H' && criticality === 'H')) {
-        hasException = true;
-      }
-    }
-    consolidated = hasException ? false : (score >= 7);
-  }
+  const evaluation = evaluateSixBySixAssessment(Array.isArray(record.criteria) ? record.criteria : []);
 
   return {
     ...record,
-    score,
-    consolidated
+    criteria: evaluation.criteria,
+    score: evaluation.score,
+    isComplete: evaluation.isComplete,
+    hasException: evaluation.hasException,
+    consolidated: evaluation.consolidated,
   };
 }
 
@@ -318,15 +324,27 @@ const bulkUpdateProcessRecords = async (req, res) => {
     const { rows } = req.body;
     if (!Array.isArray(rows)) return res.status(400).json({ message: 'rows must be an array' });
 
-    // Iterate safely to ensure the 'pre' save hooks apply securely computing the score natively 
+    const ALLOWED_INPUT = new Set(['L', 'M', 'H', '-']);
+    const actorId = String(req.user?.userId || req.user?.id || '');
     const results = [];
     for (const row of rows) {
+      const incoming = Array.isArray(row.criteria) ? row.criteria : [];
+      for (const val of incoming) {
+        const normalized = typeof val === 'string' ? val.trim().toUpperCase() : '-';
+        if (!ALLOWED_INPUT.has(normalized)) {
+          return res.status(400).json({ message: `Invalid parameter rating "${val}". Allowed values: L, M, H, -.` });
+        }
+      }
       const record = await ProcessAnalysis.findById(row._id);
       if (record) {
-         record.criteria = row.criteria;
-         record.consolidated = row.consolidated;
-         await record.save(); // pre-save hook handles calculating .score correctly!
-         results.push(record);
+        const evaluation = evaluateSixBySixAssessment(incoming);
+        record.criteria = evaluation.criteria;
+        record.score = evaluation.score;
+        record.consolidated = evaluation.consolidated;
+        record.updatedBy = actorId || undefined;
+        record.updatedAt = new Date();
+        await record.save();
+        results.push(normalizeAnalysisRecord(record.toObject()));
       }
     }
     
@@ -337,11 +355,85 @@ const bulkUpdateProcessRecords = async (req, res) => {
   }
 };
 
+const exportSixBySixMatrix = async (req, res) => {
+  try {
+    const ExcelJS = require('exceljs');
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('6x6 Matrix', {
+      views: [{ state: 'frozen', xSplit: 0, ySplit: 1, topLeftCell: 'A2', activePane: 'bottomLeft' }],
+    });
+
+    const columns = [
+      { header: 'Major Process', key: 'Major Process', width: 22 },
+      { header: 'Process', key: 'Process', width: 28 },
+      { header: 'Sub Process', key: 'Sub Process', width: 32 },
+      { header: 'Multiple Locations / BUs', key: 'Multiple Locations / BUs', width: 22 },
+      { header: 'Routine', key: 'Routine', width: 14 },
+      { header: 'Volumes', key: 'Volumes', width: 14 },
+      { header: 'Manpower', key: 'Manpower', width: 14 },
+      { header: 'SOPs', key: 'SOPs', width: 14 },
+      { header: 'ERP / Technology', key: 'ERP / Technology', width: 18 },
+      { header: 'Sensitivity', key: 'Sensitivity', width: 14 },
+      { header: 'Criticality', key: 'Criticality', width: 14 },
+      { header: 'Controls', key: 'Controls', width: 14 },
+      { header: 'Proximity', key: 'Proximity', width: 14 },
+      { header: 'Regulatory', key: 'Regulatory', width: 14 },
+      { header: 'Skill', key: 'Skill', width: 14 },
+      { header: 'Score', key: 'Score', width: 14 },
+      { header: 'Cons Y/N', key: 'Cons Y/N', width: 14 },
+    ];
+    ws.columns = columns;
+
+    const headerRow = ws.getRow(1);
+    headerRow.height = 28;
+    headerRow.eachCell((cell) => {
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F1F3D' } };
+      cell.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      };
+    });
+
+    for (const r of rows) {
+      const added = ws.addRow(r);
+      added.eachCell((cell) => {
+        cell.alignment = { wrapText: true, vertical: 'middle' };
+        cell.border = {
+          top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        };
+      });
+    }
+
+    if (rows.length > 0) {
+      ws.autoFilter = { from: 'A1', to: `Q${rows.length + 1}` };
+    }
+
+    const buffer = await wb.xlsx.writeBuffer();
+    const dateStr = new Date().toISOString().split('T')[0];
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="6x6-Matrix-${dateStr}.xlsx"`);
+    return res.send(Buffer.from(buffer));
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
 registerReportCacheInvalidator(invalidateSixBySixCache);
 
 module.exports = {
   getSixBySixData,
   createProcessRecord,
   bulkUpdateProcessRecords,
-  invalidateSixBySixCache
+  exportSixBySixMatrix,
+  invalidateSixBySixCache,
+  evaluateSixBySixAssessment,
+  normalizeAnalysisRecord,
 };

@@ -1,6 +1,7 @@
 import { useMemo, useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { apiFetch, exportToExcelClient } from '../../lib/api';
-import { Download, ChevronLeft, ChevronRight, AlertCircle, RefreshCw } from 'lucide-react';
+import { Download, ChevronLeft, ChevronRight, AlertCircle, RefreshCw, Maximize2, Minimize2 } from 'lucide-react';
 import { SkeletonBlock } from '../../components/PortalSkeletons';
 import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
@@ -189,6 +190,28 @@ export default function SixBySixAnalysisPage() {
 		setCurrentPage(1);
 	}, [departmentFilter, towerFilter, processFilter, typeFilter, scoreRangeFilter, consolidationFilter]);
 
+	const [matrixSearch, setMatrixSearch] = useState('');
+	const [sortConfig, setSortConfig] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(null);
+	const [isMatrixFullscreen, setIsMatrixFullscreen] = useState(false);
+
+	useEffect(() => {
+		if (!isMatrixFullscreen) return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') setIsMatrixFullscreen(false);
+		};
+		window.addEventListener('keydown', onKeyDown);
+		return () => window.removeEventListener('keydown', onKeyDown);
+	}, [isMatrixFullscreen]);
+
+	const toggleSort = (key: string) => {
+		setSortConfig((prev) => {
+			if (!prev || prev.key !== key) return { key, dir: 'asc' };
+			if (prev.dir === 'asc') return { key, dir: 'desc' };
+			return null;
+		});
+		setCurrentPage(1);
+	};
+
 	const filteredRows = useMemo(() => {
 		let rows = draftRows;
 		if (towerFilter !== 'All') rows = rows.filter(r => r.tower === towerFilter);
@@ -204,8 +227,43 @@ export default function SixBySixAnalysisPage() {
 		return rows;
 	}, [draftRows, towerFilter, processFilter, typeFilter, scoreRangeFilter, consolidationFilter]);
 
+	const matrixRows = useMemo(() => {
+		let rows = filteredRows;
+		const q = matrixSearch.trim().toLowerCase();
+		if (q) {
+			rows = rows.filter((r) =>
+				(r.displayProcess || '').toLowerCase().includes(q) ||
+				(r.process || '').toLowerCase().includes(q) ||
+				(r.subProcessGroup || '').toLowerCase().includes(q) ||
+				(r.department || '').toLowerCase().includes(q) ||
+				(r.tower || '').toLowerCase().includes(q)
+			);
+		}
+		if (sortConfig) {
+			const { key, dir } = sortConfig;
+			const mul = dir === 'asc' ? 1 : -1;
+			const ratingRank = (v: unknown) => (v === 'H' ? 3 : v === 'M' ? 2 : v === 'L' ? 1 : 0);
+			rows = [...rows].sort((a, b) => {
+				if (key === 'process') return mul * (a.displayProcess || '').localeCompare(b.displayProcess || '');
+				if (key === 'subProcess') return mul * (a.subProcessGroup || '').localeCompare(b.subProcessGroup || '');
+				if (key === 'score') return mul * ((a.score ?? -1) - (b.score ?? -1));
+				if (key === 'fte') return mul * ((Number((a as any).fte) || 0) - (Number((b as any).fte) || 0));
+				if (key === 'cons') {
+					const rank = (c: boolean | null) => (c === true ? 2 : c === false ? 1 : 0);
+					return mul * (rank(a.consolidated) - rank(b.consolidated));
+				}
+				if (key.startsWith('crit-')) {
+					const idx = Number(key.slice(5));
+					return mul * (ratingRank(a.criteria?.[idx]) - ratingRank(b.criteria?.[idx]));
+				}
+				return 0;
+			});
+		}
+		return rows;
+	}, [filteredRows, matrixSearch, sortConfig]);
+
 	// Pagination calculations for 6x6 Matrix tab
-	const totalFilteredRows = filteredRows.length;
+	const totalFilteredRows = matrixRows.length;
 	const totalPages = Math.max(1, Math.ceil(totalFilteredRows / pageSize));
 
 	// Prevent empty pages if filter reduces row count below current page
@@ -217,10 +275,11 @@ export default function SixBySixAnalysisPage() {
 
 	const paginatedRows = useMemo(() => {
 		const startIdx = (currentPage - 1) * pageSize;
-		return filteredRows.slice(startIdx, startIdx + pageSize);
-	}, [filteredRows, currentPage, pageSize]);
+		return matrixRows.slice(startIdx, startIdx + pageSize);
+	}, [matrixRows, currentPage, pageSize]);
 
 	const handleCriteriaToggle = (processId: string, colIndex: number) => {
+		if (isSaving) return;
 		setDraftRows(prev => prev.map(row => {
 			if ((row._id || row.process) !== processId) return row;
 			const currentVal = row.criteria[colIndex];
@@ -254,21 +313,39 @@ export default function SixBySixAnalysisPage() {
 		}));
 	};
 
+	const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
 	const saveChanges = async () => {
+		if (isSaving) return;
+		const changedRows = draftRows.filter((draft) => {
+			const orig = processData.find((p) => (p._id || p.process) === (draft._id || draft.process));
+			if (!orig) return true;
+			return JSON.stringify(orig.criteria) !== JSON.stringify(draft.criteria);
+		});
+		if (changedRows.length === 0) {
+			setSaveFeedback({ type: 'success', message: 'No unsaved changes to save.' });
+			return;
+		}
 		setIsSaving(true);
+		setSaveFeedback(null);
 		try {
 			const response = await apiFetch('/analysis/six-by-six', {
 				method: 'PUT',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ rows: draftRows })
+				body: JSON.stringify({ rows: changedRows })
 			});
 			if (response.ok) {
-				const saved = await response.json().catch(() => null);
-				// Ideally refetch or just sync
+				await response.json().catch(() => null);
 				setProcessData(draftRows);
+				setSaveFeedback({ type: 'success', message: 'Matrix changes saved successfully' });
+				setTimeout(() => setSaveFeedback(null), 4000);
+			} else {
+				const errData = await response.json().catch(() => null);
+				setSaveFeedback({ type: 'error', message: errData?.message || `Save failed (${response.status}).` });
 			}
-		} catch (error) {
+		} catch (error: any) {
 			console.error('Failed to save scores:', error);
+			setSaveFeedback({ type: 'error', message: error?.message || 'Network error while saving.' });
 		} finally {
 			setIsSaving(false);
 		}
@@ -296,29 +373,90 @@ export default function SixBySixAnalysisPage() {
 		}));
 	}, [filteredRows]);
 
+	const majorProcessSummary = useMemo(() => {
+		const map = new Map<string, { potentialFte: number; retainedFte: number; totalFte: number }>();
+		for (const item of filteredRows) {
+			if (item.consolidated !== true && item.consolidated !== false) continue;
+			const major = (item as any).majorProcess || item.tower || item.department || 'General';
+			const fteVal = typeof (item as any).fte === 'number' ? (item as any).fte : 0;
+			const entry = map.get(major) || { potentialFte: 0, retainedFte: 0, totalFte: 0 };
+			if (item.consolidated === true) entry.potentialFte += fteVal;
+			else entry.retainedFte += fteVal;
+			entry.totalFte = entry.potentialFte + entry.retainedFte;
+			map.set(major, entry);
+		}
+		const rows = Array.from(map.entries()).map(([majorProcess, s]) => ({
+			majorProcess,
+			potentialFte: Number(s.potentialFte.toFixed(3)),
+			retainedFte: Number(s.retainedFte.toFixed(3)),
+			totalFte: Number(s.totalFte.toFixed(3)),
+			pctConsolidation: s.totalFte > 0 ? `${((s.potentialFte / s.totalFte) * 100).toFixed(1)}%` : '0.0%',
+		}));
+		const overall = rows.reduce(
+			(acc, r) => ({
+				potentialFte: Number((acc.potentialFte + r.potentialFte).toFixed(3)),
+				retainedFte: Number((acc.retainedFte + r.retainedFte).toFixed(3)),
+				totalFte: Number((acc.totalFte + r.totalFte).toFixed(3)),
+			}),
+			{ potentialFte: 0, retainedFte: 0, totalFte: 0 }
+		);
+		return {
+			rows,
+			overall: {
+				...overall,
+				pctConsolidation: overall.totalFte > 0 ? `${((overall.potentialFte / overall.totalFte) * 100).toFixed(1)}%` : '0.0%',
+			},
+		};
+	}, [filteredRows]);
+
 	const [isExportingMatrix, setIsExportingMatrix] = useState(false);
 	const [isExportingSummary, setIsExportingSummary] = useState(false);
 
-	const exportMatrix = () => {
+	const exportMatrix = async () => {
 		setIsExportingMatrix(true);
 		try {
-			const data = filteredRows.map(row => {
-				const out: any = { 
-					'Process / Activity': row.displayProcess, 
+			const data = matrixRows.map(row => {
+				const c = Array.isArray(row.criteria) ? row.criteria : [];
+				const isIncomplete =
+					row.consolidated === null ||
+					c.length < 12 ||
+					c.slice(0, 12).some((v: any) => !['L', 'M', 'H'].includes(String(v || '').toUpperCase()));
+				return {
+					'Major Process': (row as any).majorProcess || row.tower || row.department || 'General',
+					'Process': row.displayProcess || '-',
 					'Sub Process': row.subProcessGroup || '-',
-					Tower: row.tower || 'Unknown',
-					Department: row.department,
-					Type: row.type 
+					'Multiple Locations / BUs': c[0] || '-',
+					'Routine': c[1] || '-',
+					'Volumes': c[2] || '-',
+					'Manpower': c[3] || '-',
+					'SOPs': c[4] || '-',
+					'ERP / Technology': c[5] || '-',
+					'Sensitivity': c[6] || '-',
+					'Criticality': c[7] || '-',
+					'Controls': c[8] || '-',
+					'Proximity': c[9] || '-',
+					'Regulatory': c[10] || '-',
+					'Skill': c[11] || '-',
+					'Score': isIncomplete ? 'Incomplete' : row.score,
+					'Cons Y/N': isIncomplete ? 'Incomplete' : (row.consolidated ? 'Y' : 'N'),
 				};
-				Object.keys(PERFORMANCE_LABELS).forEach((label, i) => out[label] = row.criteria[i]);
-				Object.keys(CHARACTERISTIC_LABELS).forEach((label, i) => out[label] = row.criteria[i + 6]);
-				out['Score'] = row.consolidated === null ? 'Pending Assessment' : row.score;
-				const fteVal = typeof (row as any).fte === 'number' ? (row as any).fte : 0;
-				out['FTE'] = fteVal;
-				out['Consolidated'] = row.consolidated === null ? 'Pending Assessment' : (row.consolidated ? 'Yes' : 'No');
-				return out;
 			});
-			exportToExcelClient(data, '6x6-Matrix');
+			const res = await apiFetch('/analysis/six-by-six/export', {
+				method: 'POST',
+				body: JSON.stringify({ rows: data }),
+			});
+			if (!res.ok) {
+				throw new Error(`Export failed (${res.status})`);
+			}
+			const blob = await res.blob();
+			const url = window.URL.createObjectURL(blob);
+			const a = document.createElement('a');
+			a.href = url;
+			a.download = `6x6-Matrix-${new Date().toISOString().split('T')[0]}.xlsx`;
+			document.body.appendChild(a);
+			a.click();
+			a.remove();
+			window.URL.revokeObjectURL(url);
 		} finally {
 			setIsExportingMatrix(false);
 		}
@@ -327,7 +465,23 @@ export default function SixBySixAnalysisPage() {
 	const exportSummary = () => {
 		setIsExportingSummary(true);
 		try {
-			exportToExcelClient(summaryRows, 'Department-Summary');
+			const exportRows = majorProcessSummary.rows.map((r) => ({
+				'Major Process': r.majorProcess,
+				'Consolidation Potential': r.potentialFte,
+				'Retained': r.retainedFte,
+				'Total FTE': r.totalFte,
+				'% Consolidation': r.pctConsolidation,
+			}));
+			if (exportRows.length > 0) {
+				exportRows.push({
+					'Major Process': 'Total',
+					'Consolidation Potential': majorProcessSummary.overall.potentialFte,
+					'Retained': majorProcessSummary.overall.retainedFte,
+					'Total FTE': majorProcessSummary.overall.totalFte,
+					'% Consolidation': majorProcessSummary.overall.pctConsolidation,
+				});
+			}
+			exportToExcelClient(exportRows.length > 0 ? exportRows : summaryRows, 'Major-Process-Summary');
 		} finally {
 			setIsExportingSummary(false);
 		}
@@ -449,6 +603,44 @@ export default function SixBySixAnalysisPage() {
 						</div>
 					</div>
 
+					{activeTab === 'matrix' && (
+					<div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+						<div className="flex flex-1 min-w-[260px] items-center gap-3">
+							<input
+								type="search"
+								value={matrixSearch}
+								onChange={(e) => {
+									setMatrixSearch(e.target.value);
+									setCurrentPage(1);
+								}}
+								placeholder="Search Process / Activity, Sub Process, Department, Tower..."
+								aria-label="Search 6x6 Process Matrix"
+								className="w-full rounded-xl border border-[#C8D7EC] bg-white px-3.5 py-2 text-sm text-[#1E304B] placeholder:text-[#7086A1] focus:border-[#2860D3] focus:outline-none"
+							/>
+							<span className="inline-flex shrink-0 items-center rounded-full border border-[#D4DFEE] bg-white px-3 py-1 text-xs font-semibold text-[#4A6482]">
+								{totalFilteredRows} matching {totalFilteredRows === 1 ? 'record' : 'records'}
+							</span>
+						</div>
+						{(matrixSearch || sortConfig || towerFilter !== 'All' || processFilter !== 'All' || typeFilter !== 'All' || scoreRangeFilter !== 'All' || consolidationFilter !== 'All') && (
+							<button
+								type="button"
+								onClick={() => {
+									setMatrixSearch('');
+									setSortConfig(null);
+									setTowerFilter('All');
+									setProcessFilter('All');
+									setTypeFilter('All');
+									setScoreRangeFilter('All');
+									setConsolidationFilter('All');
+									setCurrentPage(1);
+								}}
+								className="inline-flex items-center rounded-xl border border-[#C8D7EC] bg-white px-3 py-1.5 text-xs font-semibold text-[#2860D3] hover:bg-[#EFF5FF] transition-colors"
+							>
+								Reset Filters & Sort
+							</button>
+						)}
+					</div>
+					)}
 					<div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
 						<select
 							value={departmentFilter}
@@ -635,6 +827,57 @@ export default function SixBySixAnalysisPage() {
 
 							</div>
 						</article>
+					</section>
+
+					<section className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_5px_14px_rgba(16,42,80,0.05)] overflow-hidden">
+						<div className="border-b border-[#E4ECF7] px-4 py-3 flex items-center justify-between">
+							<div>
+								<h3 className="text-lg font-bold text-[#102846]">Consolidation by Major Process</h3>
+								<p className="mt-0.5 text-xs text-[#647D9D]">FTE consolidation roll-up across major processes</p>
+							</div>
+							<button
+								type="button"
+								onClick={exportSummary}
+								disabled={isExportingSummary}
+								className="inline-flex items-center gap-2 h-9 rounded-xl border border-[#D6E2F0] bg-white px-3 text-xs font-semibold text-[#243A59] hover:bg-[#F4F8FF] disabled:opacity-60 transition-colors"
+							>
+								<Download className="h-3 w-3" />
+								Excel
+							</button>
+						</div>
+						<div className="overflow-x-auto">
+							<table className="w-full border-collapse text-left">
+								<thead>
+									<tr className="bg-[#F5F8FD] text-[10px] font-bold uppercase tracking-[0.13em] text-[#617289] border-b border-[#E3EAF4]">
+										<th className="px-4 py-2.5">Major Process</th>
+										<th className="px-4 py-2.5 text-right">Consolidation Potential</th>
+										<th className="px-4 py-2.5 text-right">Retained</th>
+										<th className="px-4 py-2.5 text-right">Total FTE</th>
+										<th className="px-4 py-2.5 text-right">% Consolidation</th>
+									</tr>
+								</thead>
+								<tbody>
+									{majorProcessSummary.rows.map((r) => (
+										<tr key={r.majorProcess} className="border-b border-[#E8EEF7] hover:bg-[#F9FBFD]">
+											<td className="px-4 py-2.5 text-xs font-semibold text-[#203A5D]">{r.majorProcess}</td>
+											<td className="px-4 py-2.5 text-xs font-semibold text-emerald-700 text-right tabular-nums">{r.potentialFte.toFixed(3)}</td>
+											<td className="px-4 py-2.5 text-xs text-[#314E72] text-right tabular-nums">{r.retainedFte.toFixed(3)}</td>
+											<td className="px-4 py-2.5 text-xs font-semibold text-[#102846] text-right tabular-nums">{r.totalFte.toFixed(3)}</td>
+											<td className="px-4 py-2.5 text-xs font-bold text-[#2860D3] text-right tabular-nums">{r.pctConsolidation}</td>
+										</tr>
+									))}
+									{majorProcessSummary.rows.length > 0 && (
+										<tr className="bg-[#F5F8FD] font-bold border-t border-[#D6E2F0]">
+											<td className="px-4 py-2.5 text-xs text-[#102846]">Total</td>
+											<td className="px-4 py-2.5 text-xs text-emerald-700 text-right tabular-nums">{majorProcessSummary.overall.potentialFte.toFixed(3)}</td>
+											<td className="px-4 py-2.5 text-xs text-[#102846] text-right tabular-nums">{majorProcessSummary.overall.retainedFte.toFixed(3)}</td>
+											<td className="px-4 py-2.5 text-xs text-[#102846] text-right tabular-nums">{majorProcessSummary.overall.totalFte.toFixed(3)}</td>
+											<td className="px-4 py-2.5 text-xs text-[#2860D3] text-right tabular-nums">{majorProcessSummary.overall.pctConsolidation}</td>
+										</tr>
+									)}
+								</tbody>
+							</table>
+						</div>
 					</section>
 
 					<section className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_5px_14px_rgba(16,42,80,0.05)] overflow-hidden">
@@ -833,24 +1076,49 @@ export default function SixBySixAnalysisPage() {
 						</div>
 					</section>
 				</div>
-			) : activeTab === 'matrix' ? (
-				<section className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_5px_14px_rgba(16,42,80,0.05)] overflow-hidden">
-					<div className="border-b border-[#E4ECF7] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+			) : activeTab === 'matrix' ? (() => {
+				const matrixContent = (
+				<section className={isMatrixFullscreen ? 'fixed inset-0 z-[9999] flex flex-col h-screen w-screen bg-white overflow-hidden' : 'rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_5px_14px_rgba(16,42,80,0.05)] overflow-hidden'}>
+					<div className={isMatrixFullscreen ? 'sticky top-0 z-30 bg-white border-b border-[#E4ECF7] px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0' : 'border-b border-[#E4ECF7] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0'}>
 						<div>
 							<h3 className="text-xl font-bold text-[#102846]">6x6 Process Matrix</h3>
 							<p className="mt-0.5 text-xs text-[#647D9D]">
 								6 Performance Criteria (H=consolidation friendly) + 6 Characteristic Criteria (L=consolidation friendly)
 							</p>
 						</div>
-						<button
-							type="button"
-							onClick={exportMatrix}
-							disabled={isExportingMatrix}
-							className="inline-flex items-center gap-2 h-10 rounded-xl border border-[#D6E2F0] bg-white px-4 text-sm font-semibold text-[#243A59] hover:bg-[#F4F8FF] disabled:opacity-60 transition-colors self-start sm:self-auto"
-						>
-							<Download className="h-4 w-4" />
-							{isExportingMatrix ? 'Exporting...' : 'Excel'}
-						</button>
+						<div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+							{saveFeedback && (
+								<span
+									role="status"
+									className={`inline-flex items-center rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+										saveFeedback.type === 'success'
+											? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+											: 'border-rose-200 bg-rose-50 text-rose-700'
+									}`}
+								>
+									{saveFeedback.message}
+								</span>
+							)}
+							<button
+								type="button"
+								onClick={exportMatrix}
+								disabled={isExportingMatrix}
+								className="inline-flex items-center gap-2 h-10 rounded-xl border border-[#D6E2F0] bg-white px-4 text-sm font-semibold text-[#243A59] hover:bg-[#F4F8FF] disabled:opacity-60 transition-colors"
+							>
+								<Download className="h-4 w-4" />
+								{isExportingMatrix ? 'Exporting...' : 'Excel'}
+							</button>
+							<button
+								type="button"
+								onClick={() => setIsMatrixFullscreen((prev) => !prev)}
+								title={isMatrixFullscreen ? 'Exit Full Screen (Esc)' : 'Full Screen'}
+								aria-label={isMatrixFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+								className="inline-flex items-center gap-2 h-10 rounded-xl border border-[#D6E2F0] bg-white px-3.5 text-sm font-semibold text-[#243A59] hover:bg-[#F4F8FF] transition-colors"
+							>
+								{isMatrixFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+								{isMatrixFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+							</button>
+						</div>
 					</div>
 
 					{/* Accessible Criteria Legend */}
@@ -879,39 +1147,35 @@ export default function SixBySixAnalysisPage() {
 						</div>
 					</div>
 
-					<div ref={taxonomyTableRef} className="overflow-x-auto relative shadow-sm">
-						<div className="flex justify-end p-2 bg-[#F8FAFC] border-b border-[#E3EAF4]">
-							<UniversalDownloadButton
-								targetRef={taxonomyTableRef}
-								isChart={false}
-								title="6x6 Process Taxonomy Table"
-								filename="six-by-six-process-taxonomy"
-								getData={() => filteredRows.map(r => ({
-									'Process / Activity': r.process,
-									'Sub Process': r.subProcessGroup || '',
-									'Department': r.department,
-									'Tower': r.tower || '',
-									'Type': r.type,
-									'Score': r.score,
-									'FTE': r.fte || 0,
-									'Consolidation Decision': r.consolidated === true ? 'Yes' : r.consolidated === false ? 'No' : 'Pending'
-								}))}
-							/>
-						</div>
-						<table className="w-full border-collapse text-left min-w-[1100px]">
-							<thead>
+					<div ref={taxonomyTableRef} className={isMatrixFullscreen ? 'flex-1 min-h-0 overflow-y-auto overflow-x-hidden relative' : 'w-full overflow-x-auto relative'}>
+						<table className={isMatrixFullscreen ? 'w-full table-fixed border-collapse text-left' : 'w-full border-collapse text-left min-w-[1100px]'}>
+							<thead className="sticky top-0 z-20">
 								<tr className="bg-[#F5F8FD] text-xs font-bold text-[#617289] border-b border-[#E3EAF4]">
-									<th className="px-3 py-2.5 sticky left-0 z-20 bg-[#F5F8FD] shadow-[1px_0_0_#E3EAF4] w-72 min-w-[18rem]">Process / Activity</th>
-									<th className="px-3 py-2.5 bg-[#F5F8FD] border-r border-[#E3EAF4] min-w-[14rem]">Sub Process</th>
-									{Object.entries(PERFORMANCE_LABELS).map(([label, fullName]) => (
-										<th key={`p-${label}`} title={`${label}: ${fullName}`} className="px-2 py-2.5 text-center text-[#2860D3] cursor-help border-x border-[#F0F4F9] min-w-[2.25rem]">{label}</th>
+									<th onClick={() => toggleSort('process')} className="px-3 py-2.5 sticky left-0 z-20 bg-[#F5F8FD] shadow-[1px_0_0_#E3EAF4] w-72 min-w-[18rem] cursor-pointer select-none hover:text-[#1E304B]">
+										Process / Activity {sortConfig?.key === 'process' ? (sortConfig.dir === 'asc' ? '▲' : '▼') : ''}
+									</th>
+									<th onClick={() => toggleSort('subProcess')} className="px-3 py-2.5 bg-[#F5F8FD] border-r border-[#E3EAF4] w-[200px] min-w-[180px] cursor-pointer select-none hover:text-[#1E304B]">
+										Sub Process {sortConfig?.key === 'subProcess' ? (sortConfig.dir === 'asc' ? '▲' : '▼') : ''}
+									</th>
+									{Object.entries(PERFORMANCE_LABELS).map(([label, fullName], idx) => (
+										<th key={`p-${label}`} onClick={() => toggleSort(`crit-${idx}`)} title={`${label}: ${fullName} (Click to sort)`} className="px-2 py-2.5 text-center text-[#2860D3] cursor-pointer select-none border-x border-[#F0F4F9] min-w-[2.25rem]">
+											{label}{sortConfig?.key === `crit-${idx}` ? (sortConfig.dir === 'asc' ? '▲' : '▼') : ''}
+										</th>
 									))}
 									{Object.entries(CHARACTERISTIC_LABELS).map(([label, fullName], index) => (
-										<th key={`c-${label}-${index}`} title={`${label}: ${fullName}`} className="px-2 py-2.5 text-center text-[#7A39DB] cursor-help border-x border-[#F0F4F9] min-w-[2.25rem]">{label}</th>
+										<th key={`c-${label}-${index}`} onClick={() => toggleSort(`crit-${index + 6}`)} title={`${label}: ${fullName} (Click to sort)`} className="px-2 py-2.5 text-center text-[#7A39DB] cursor-pointer select-none border-x border-[#F0F4F9] min-w-[2.25rem]">
+											{label}{sortConfig?.key === `crit-${index + 6}` ? (sortConfig.dir === 'asc' ? '▲' : '▼') : ''}
+										</th>
 									))}
-									<th className="px-3 py-2.5 text-center min-w-[4rem]">Score</th>
-									<th className="px-3 py-2.5 text-center min-w-[4rem]">FTE</th>
-									<th className="px-3 py-2.5 text-center min-w-[5.5rem]">Cons</th>
+									<th onClick={() => toggleSort('score')} className="px-3 py-2.5 text-center min-w-[4rem] cursor-pointer select-none hover:text-[#1E304B]">
+										Score {sortConfig?.key === 'score' ? (sortConfig.dir === 'asc' ? '▲' : '▼') : ''}
+									</th>
+									<th onClick={() => toggleSort('fte')} className="px-3 py-2.5 text-center min-w-[4rem] cursor-pointer select-none hover:text-[#1E304B]">
+										FTE {sortConfig?.key === 'fte' ? (sortConfig.dir === 'asc' ? '▲' : '▼') : ''}
+									</th>
+									<th onClick={() => toggleSort('cons')} className="px-3 py-2.5 text-center min-w-[5.5rem] cursor-pointer select-none hover:text-[#1E304B]">
+										Cons {sortConfig?.key === 'cons' ? (sortConfig.dir === 'asc' ? '▲' : '▼') : ''}
+									</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -937,7 +1201,7 @@ export default function SixBySixAnalysisPage() {
 												<p className="text-xs font-semibold text-[#1E304B] leading-snug">{item.displayProcess}</p>
 												<p className="text-[10px] text-[#7086A1] mt-0.5">{item.tower && item.tower !== 'Unknown' ? `${item.department} • ${item.tower}` : item.department}</p>
 											</td>
-											<td className="px-3.5 py-3 bg-white border-r border-[#E8EEF7] min-w-[16rem] max-w-[24rem] whitespace-normal break-words">
+											<td className="px-3.5 py-3 bg-white border-r border-[#E8EEF7] w-[200px] min-w-[180px] whitespace-normal">
 												<p className="text-xs font-medium text-[#4A6482] leading-snug">{item.subProcessGroup || '-'}</p>
 											</td>
 
@@ -1085,7 +1349,9 @@ export default function SixBySixAnalysisPage() {
 						</div>
 					)}
 				</section>
-			) : (
+				);
+				return isMatrixFullscreen && typeof document !== 'undefined' ? createPortal(matrixContent, document.body) : matrixContent;
+			})() : (
 				<section className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.05)]">
 					<div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
 						<div>

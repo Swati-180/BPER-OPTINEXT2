@@ -594,8 +594,9 @@ export default function App() {
         <Route
           path="/employee/*"
           element={
-            <ProtectedRoute user={user} allowedRoles={["employee", "manager", "admin"]}>
-              <EmployeeLayout user={user} onLogout={handleLogout}>
+            <div key={user?.id || user?.employeeId || 'anon'} className="contents">
+              <ProtectedRoute user={user} allowedRoles={["employee", "manager", "admin"]}>
+                <EmployeeLayout user={user} onLogout={handleLogout}>
                 <Suspense fallback={<TablePageSkeleton rows={7} />}>
                   <Routes>
                     <Route path="dashboard" element={<EmployeeDashboard />} />
@@ -604,11 +605,12 @@ export default function App() {
                     <Route path="form/:refId" element={<BPERForm />} />
                     <Route path="status" element={<FormStatus />} />
                     <Route path="activity-requests" element={<MyActivityRequests />} />
-                    <Route path="*" element={<Navigate to="dashboard" replace />} />
+                    <Route path="*" element={<Navigate to="/employee/dashboard" replace />} />
                   </Routes>
                 </Suspense>
               </EmployeeLayout>
             </ProtectedRoute>
+            </div>
           }
         />
 

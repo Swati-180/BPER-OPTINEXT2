@@ -79,6 +79,13 @@ const initialCreateUserForm: CreateUserFormState = {
 	confirmPassword: '',
 };
 
+function isOperationalStaffRecord(user: { isVacant?: boolean; isArchivedDemo?: boolean; role?: string; employeeId?: string; email?: string }) {
+	const empId = String(user.employeeId || '').trim();
+	const email = String(user.email || '').trim().toLowerCase();
+	const isTestAccount = /^TEST-EMP-/i.test(empId) || email.endsWith('@optinext.test');
+	return !user.isVacant && !user.isArchivedDemo && user.role === 'employee' && !isTestAccount;
+}
+
 export default function UsersPage() {
 	const usersTableRef = useRef<HTMLDivElement>(null);
 	const navigate = useNavigate();
@@ -165,7 +172,7 @@ export default function UsersPage() {
 				// Calculate exact counts across the loaded dataset
 				const counts: WorkforceCounts = {
 					total: mapped.length,
-					operationalStaff: mapped.filter(u => !u.isVacant && !u.isArchivedDemo && u.role === 'employee').length,
+					operationalStaff: mapped.filter(isOperationalStaffRecord).length,
 					loginAccounts: mapped.filter(u => u.recordCategory === 'login_account').length,
 					vacancies: mapped.filter(u => u.isVacant || u.role === 'position' || u.recordCategory === 'position').length,
 					archivedDemos: mapped.filter(u => u.isArchivedDemo || u.role === 'archived_demo' || u.recordCategory === 'archived_demo').length,
@@ -206,7 +213,7 @@ export default function UsersPage() {
 		return userRows.filter((user) => {
 			// 1. Record Category Filter
 			if (categoryFilter === 'operational_staff') {
-				if (user.isVacant || user.isArchivedDemo || user.role !== 'employee') return false;
+				if (!isOperationalStaffRecord(user)) return false;
 			} else if (categoryFilter === 'login_accounts') {
 				if (user.recordCategory !== 'login_account') return false;
 			} else if (categoryFilter === 'vacancies') {
@@ -519,11 +526,10 @@ export default function UsersPage() {
 					<button
 						type="button"
 						onClick={() => setCategoryFilter('all')}
-						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-							categoryFilter === 'all'
+						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${categoryFilter === 'all'
 								? 'bg-[#102B52] text-white shadow-sm'
 								: 'bg-[#F2F6FB] text-[#4E6787] hover:bg-[#E5EEF9]'
-						}`}
+							}`}
 					>
 						<span>All Records</span>
 						<span className="rounded-full bg-white/20 px-1.5 py-0.2 text-[10px] font-semibold">
@@ -534,11 +540,10 @@ export default function UsersPage() {
 					<button
 						type="button"
 						onClick={() => setCategoryFilter('operational_staff')}
-						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-							categoryFilter === 'operational_staff'
+						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${categoryFilter === 'operational_staff'
 								? 'bg-[#1A5AA6] text-white shadow-sm'
 								: 'bg-[#EEF5FF] text-[#1A5AA6] hover:bg-[#E0EEFF]'
-						}`}
+							}`}
 					>
 						<span>Operational Staff</span>
 						<span className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${categoryFilter === 'operational_staff' ? 'bg-white/20' : 'bg-blue-100 text-[#1A5AA6]'}`}>
@@ -549,11 +554,10 @@ export default function UsersPage() {
 					<button
 						type="button"
 						onClick={() => setCategoryFilter('login_accounts')}
-						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-							categoryFilter === 'login_accounts'
+						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${categoryFilter === 'login_accounts'
 								? 'bg-[#2E7D32] text-white shadow-sm'
 								: 'bg-[#E8F5E9] text-[#2E7D32] hover:bg-[#C8E6C9]'
-						}`}
+							}`}
 					>
 						<span>Active Login Accounts</span>
 						<span className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${categoryFilter === 'login_accounts' ? 'bg-white/20' : 'bg-green-100 text-[#2E7D32]'}`}>
@@ -564,11 +568,10 @@ export default function UsersPage() {
 					<button
 						type="button"
 						onClick={() => setCategoryFilter('vacancies')}
-						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-							categoryFilter === 'vacancies'
+						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${categoryFilter === 'vacancies'
 								? 'bg-[#E65100] text-white shadow-sm'
 								: 'bg-[#FFF3E0] text-[#E65100] hover:bg-[#FFE0B2]'
-						}`}
+							}`}
 					>
 						<span>Vacant Positions</span>
 						<span className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${categoryFilter === 'vacancies' ? 'bg-white/20' : 'bg-orange-100 text-[#E65100]'}`}>
@@ -580,11 +583,10 @@ export default function UsersPage() {
 						<button
 							type="button"
 							onClick={() => setCategoryFilter('archived_demos')}
-							className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-								categoryFilter === 'archived_demos'
+							className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${categoryFilter === 'archived_demos'
 									? 'bg-[#546E7A] text-white shadow-sm'
 									: 'bg-[#ECEFF1] text-[#546E7A] hover:bg-[#CFD8DC]'
-							}`}
+								}`}
 						>
 							<span>Archived Demo Accounts</span>
 							<span className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${categoryFilter === 'archived_demos' ? 'bg-white/20' : 'bg-gray-200 text-[#546E7A]'}`}>
@@ -709,15 +711,14 @@ export default function UsersPage() {
 											</td>
 											<td className="px-4 py-3">
 												<div className="flex items-center gap-2.5">
-													<div className={`h-8 w-8 rounded-full font-bold text-[11px] flex items-center justify-center border ${
-														user.isVacant
+													<div className={`h-8 w-8 rounded-full font-bold text-[11px] flex items-center justify-center border ${user.isVacant
 															? 'bg-orange-100 text-orange-700 border-orange-200'
 															: user.isArchivedDemo
-															? 'bg-gray-100 text-gray-500 border-gray-300'
-															: user.isRosterOnly
-															? 'bg-blue-50 text-blue-700 border-blue-200'
-															: 'bg-linear-to-br from-[#CFE1F6] to-[#A8C3EA] text-[#123E73] border-[#BCD2ED]'
-													}`}>
+																? 'bg-gray-100 text-gray-500 border-gray-300'
+																: user.isRosterOnly
+																	? 'bg-blue-50 text-blue-700 border-blue-200'
+																	: 'bg-linear-to-br from-[#CFE1F6] to-[#A8C3EA] text-[#123E73] border-[#BCD2ED]'
+														}`}>
 														{user.isVacant ? 'VP' : user.name.split(' ').filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('')}
 													</div>
 													<div>
@@ -773,9 +774,8 @@ export default function UsersPage() {
 												</span>
 											</td>
 											<td className="px-4 py-3 text-sm text-[#6A82A0]">
-												<span className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ${
-													user.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'
-												}`}>
+												<span className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ${user.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'
+													}`}>
 													{user.status}
 												</span>
 											</td>
@@ -891,11 +891,10 @@ export default function UsersPage() {
 												key={`page-${item}`}
 												type="button"
 												onClick={() => setCurrentPage(item)}
-												className={`h-7 min-w-7 rounded-md px-2 text-xs font-bold transition-colors ${
-													safeCurrentPage === item
+												className={`h-7 min-w-7 rounded-md px-2 text-xs font-bold transition-colors ${safeCurrentPage === item
 														? 'bg-[#165BAA] text-white shadow-xs'
 														: 'border border-[#CCD8E8] bg-white text-[#254366] hover:bg-[#F0F4FA]'
-												}`}
+													}`}
 											>
 												{item}
 											</button>
@@ -1170,27 +1169,27 @@ export default function UsersPage() {
 								<form onSubmit={handleUpdateUser} className="grid grid-cols-1 gap-5 md:grid-cols-6">
 									<label className="md:col-span-2 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Employee ID</span>
-										<input type="text" value={editingUser.employeeId} onChange={(e) => setEditingUser(prev => prev ? {...prev, employeeId: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
+										<input type="text" value={editingUser.employeeId} onChange={(e) => setEditingUser(prev => prev ? { ...prev, employeeId: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
 									</label>
 
 									<label className="md:col-span-4 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Full Name</span>
-										<input type="text" value={editingUser.name} onChange={(e) => setEditingUser(prev => prev ? {...prev, name: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
+										<input type="text" value={editingUser.name} onChange={(e) => setEditingUser(prev => prev ? { ...prev, name: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
 									</label>
 
 									<label className="md:col-span-3 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Email Address</span>
-										<input type="email" value={editingUser.email} onChange={(e) => setEditingUser(prev => prev ? {...prev, email: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
+										<input type="email" value={editingUser.email} onChange={(e) => setEditingUser(prev => prev ? { ...prev, email: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
 									</label>
 
 									<label className="md:col-span-3 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Designation</span>
-										<input type="text" value={editingUser.designation} onChange={(e) => setEditingUser(prev => prev ? {...prev, designation: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
+										<input type="text" value={editingUser.designation} onChange={(e) => setEditingUser(prev => prev ? { ...prev, designation: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
 									</label>
 
 									<label className="md:col-span-2 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Department</span>
-										<select value={editingUser.department} onChange={(e) => setEditingUser(prev => prev ? {...prev, department: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]">
+										<select value={editingUser.department} onChange={(e) => setEditingUser(prev => prev ? { ...prev, department: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]">
 											<option value="" disabled>Select Department</option>
 											<option value="F&A">F&A</option>
 											<option value="HR">HR</option>
@@ -1199,7 +1198,7 @@ export default function UsersPage() {
 
 									<label className="md:col-span-2 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Role</span>
-										<select disabled={currentUser?.role !== 'admin'} value={editingUser.role} onChange={(e) => setEditingUser(prev => prev ? {...prev, role: e.target.value as UserRole} : null)} className={`h-11 w-full rounded-xl border border-[#D8E2F0] ${currentUser?.role !== 'admin' ? 'bg-[#F3F7FC] cursor-not-allowed opacity-70' : 'bg-white'} px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]`}>
+										<select disabled={currentUser?.role !== 'admin'} value={editingUser.role} onChange={(e) => setEditingUser(prev => prev ? { ...prev, role: e.target.value as UserRole } : null)} className={`h-11 w-full rounded-xl border border-[#D8E2F0] ${currentUser?.role !== 'admin' ? 'bg-[#F3F7FC] cursor-not-allowed opacity-70' : 'bg-white'} px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]`}>
 											<option value="employee">Employee</option>
 											<option value="manager">Manager</option>
 											<option value="admin">Admin</option>
@@ -1208,7 +1207,7 @@ export default function UsersPage() {
 
 									<label className="md:col-span-2 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Band</span>
-										<input type="text" value={editingUser.band} onChange={(e) => setEditingUser(prev => prev ? {...prev, band: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
+										<input type="text" value={editingUser.band} onChange={(e) => setEditingUser(prev => prev ? { ...prev, band: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
 									</label>
 
 									<label className="md:col-span-2 space-y-1.5">

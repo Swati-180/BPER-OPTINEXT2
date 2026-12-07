@@ -18,20 +18,29 @@ export default function FormStatus() {
   const [profile, setProfile] = useState<any>(null);
   const [records, setRecords] = useState<BperSubmissionRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedReferenceId, setSelectedReferenceId] = useState<string>("");
   const [activeCommentsRef, setActiveCommentsRef] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
+    let isActive = true;
+
     async function init() {
       setIsLoading(true);
+      setLoadError(null);
       try {
         const [profileRes, subsData] = await Promise.all([
-          apiFetch('/auth/me'),
-          loadBperSubmissions(),
+          apiFetch('/auth/me', { signal: controller.signal }),
+          loadBperSubmissions({ mine: true, signal: controller.signal }),
         ]);
 
+        if (!isActive) return;
+
         const profileData = await profileRes.json().catch(() => null);
+
+        if (!isActive) return;
 
         if (profileRes.ok) {
           setProfile(profileData);
@@ -39,22 +48,30 @@ export default function FormStatus() {
           if (subsData.length > 0) {
             setSelectedReferenceId(subsData[0].referenceId);
           }
+        } else {
+          setLoadError(
+            profileRes.status === 401
+              ? 'Authentication required. Please log in again.'
+              : 'Failed to load your submissions.'
+          );
         }
-      } catch (error) {
+      } catch (error: any) {
+        if (error?.name === 'AbortError' || !isActive) return;
         console.error('Form Status init failed:', error);
+        setLoadError(error?.message || 'Failed to load submissions. Please refresh the page.');
       } finally {
-        setIsLoading(false);
+        if (isActive) setIsLoading(false);
       }
     }
     init();
+
+    return () => {
+      isActive = false;
+      controller.abort();
+    };
   }, []);
 
-  const activeUnderReviewRef = useMemo(() => getActiveUnderReviewReferenceId(), []);
-
-  const visibleRecords = useMemo(
-    () => records.filter((record) => record.status !== "Under Review" || record.referenceId === activeUnderReviewRef),
-    [records, activeUnderReviewRef]
-  );
+  const visibleRecords = useMemo(() => records, [records]);
 
   const filteredRecords = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
@@ -119,7 +136,7 @@ export default function FormStatus() {
           </p>
         </div>
         <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-500 shadow-sm">
-          <Search size={14} className="text-slate-400" /> Latest submission loaded from storage
+          <Search size={14} className="text-slate-400" /> Submitted forms retrieved from your account
         </div>
       </div>
 
@@ -382,7 +399,7 @@ function SubmissionRow({
           }}
           className="font-semibold text-blue-600 hover:text-blue-700 transition-colors"
         >
-          {hasManagerComments ? "Comments" : "View Status"}
+          View Details
         </button>
       </td>
       <td className="px-6 py-5">{pendingFrom}</td>
@@ -418,63 +435,98 @@ function StatusChip({ status }: { status: "Under Review" | "Approved" | "Changes
 }
 
 function CommentsModal({ record, onClose }: { record: BperSubmissionRecord; onClose: () => void }) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const latestReview = record.reviewHistory[0] || null;
-  const isUnderReview = record.status === "Under Review" && record.reviewHistory.length === 0;
+  const reviewerName = latestReview?.managerName?.trim() || "Assigned manager";
+  const commentText = latestReview?.comment?.trim() || "No review comments have been added yet.";
+
+  const statusCopy =
+    record.status === "Approved"
+      ? {
+          heading: "Your form has been approved.",
+          explanation: "Your submission has completed the review process successfully.",
+          nextStep: "No further action is required.",
+        }
+      : record.status === "Changes Requested"
+        ? {
+            heading: "Changes are required.",
+            explanation: "Your reviewer has requested updates to your submission.",
+            nextStep: "Review the comments below and update and resubmit your form.",
+          }
+        : {
+            heading: "Your form is being reviewed.",
+            explanation: "Your submission is currently awaiting review by your manager.",
+            nextStep: "No action is required from you right now.",
+          };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 sm:px-8">
-          <div className="flex items-center gap-3">
-            <MessageSquareText className="text-blue-700" size={20} />
-            <h3 className="text-xl font-bold text-slate-900">Change Status</h3>
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="submission-details-title"
+    >
+      <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <div className="min-w-0">
+            <h3 id="submission-details-title" className="text-xl font-bold text-slate-900">
+              Submission Details
+            </h3>
+            <p className="text-sm text-slate-600 mt-0.5 truncate">Reference: {record.referenceId}</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:bg-slate-100"
-            aria-label="Close comments"
-          >
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <StatusChip status={record.status} />
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100"
+              aria-label="Close submission details"
+            >
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
-        <div className="px-6 py-6 sm:px-8 space-y-5 bg-slate-50/50">
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <p className="text-center text-4xl font-semibold text-slate-900">
-              {latestReview?.status === "Approved"
-                ? "Form has been Approved"
-                : latestReview?.status === "Changes Requested"
-                  ? "Changes Requested by Manager"
-                  : "Form is Under Review"}
+        <div className="px-6 py-5 space-y-5 bg-slate-50/50 max-h-[80vh] overflow-y-auto">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
+            <h4 className="text-lg font-bold text-slate-900">{statusCopy.heading}</h4>
+            <p className="text-base text-slate-700 leading-relaxed">{statusCopy.explanation}</p>
+            <p className="text-sm text-slate-600">
+              Reviewer: <span className="font-semibold text-slate-800">{reviewerName}</span>
             </p>
-            <div className="mt-4 grid grid-cols-[160px_1fr] items-center gap-4">
-              <p className="text-base font-medium text-slate-700">Comment:</p>
-              <textarea
-                readOnly
-                value={latestReview?.comment || "No manager comment yet."}
-                className="h-16 rounded-md border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-700"
-              />
-            </div>
           </div>
 
-          {isUnderReview ? (
-            <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 inline-flex items-center gap-2">
-              <CircleAlert size={16} /> This form is under review by manager QG User2.
-            </div>
-          ) : (
-            <div className="space-y-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
+            <h4 className="text-base font-bold text-slate-900">Manager&apos;s Review Comments</h4>
+            <p className="text-base text-slate-700 leading-relaxed whitespace-pre-wrap">{commentText}</p>
+          </div>
+
+          <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 space-y-1">
+            <h4 className="text-sm font-bold text-blue-950">What happens next?</h4>
+            <p className="text-base text-blue-900 leading-relaxed">{statusCopy.nextStep}</p>
+          </div>
+
+          {record.reviewHistory.length > 0 && (
+            <div className="space-y-2.5">
+              <h4 className="text-sm font-bold text-slate-700">Review History</h4>
               {record.reviewHistory.map((event) => (
                 <ReviewEventCard key={`${record.referenceId}-${event.reviewedAt}-${event.status}`} event={event} />
               ))}
             </div>
           )}
 
-          <div className="pt-2">
+          <div className="flex justify-end pt-1">
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex items-center justify-center rounded-md bg-cyan-500 px-6 py-2.5 font-semibold text-white hover:bg-cyan-600"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-blue-700 px-6 py-2.5 text-base font-semibold text-white hover:bg-blue-800"
             >
               Close
             </button>
@@ -545,7 +597,7 @@ function getStatusMode(status: "Under Review" | "Approved" | "Changes Requested"
       hasFinalProgress: true,
       reviewState: "done" as const,
       finalState: "done" as const,
-      reviewDate: "In progress",
+      reviewDate: "Completed",
       finalDate: "Approved",
     };
   }

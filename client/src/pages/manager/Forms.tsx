@@ -38,6 +38,24 @@ function initialsOf(name: string) {
 		.join('');
 }
 
+function getSubmissionAccountBadge(employeeId?: string, email?: string): { label: string; className: string } | null {
+	const empId = String(employeeId || '').trim().toUpperCase();
+	const normalizedEmail = String(email || '').trim().toLowerCase();
+	if (/^TEST-EMP-/i.test(empId) || normalizedEmail.endsWith('@optinext.test')) {
+		return {
+			label: 'Test Account',
+			className: 'border-amber-200 bg-amber-50 text-amber-800',
+		};
+	}
+	if (empId === 'BPER-999') {
+		return {
+			label: 'System / Manager Account',
+			className: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+		};
+	}
+	return null;
+}
+
 export default function FormsPage() {
 	const [refreshTick, setRefreshTick] = useState(0);
 	const [activeTab, setActiveTab] = useState<QueueTab>('pending');
@@ -436,9 +454,23 @@ export default function FormsPage() {
 											<div className="h-8 w-8 rounded-full bg-[#E8EEF7] text-[#5C7597] text-xs font-bold flex items-center justify-center">
 												{initialsOf(record.employee.name)}
 											</div>
-											<div>
-												<p className="text-base font-bold text-[#102846]">{record.employee.name}</p>
+											<div className="min-w-0">
+												<p className="text-base font-bold text-[#102846] truncate">{record.employee.name}</p>
+												{(() => {
+													const badge = getSubmissionAccountBadge(record.employee.employeeId, record.employee.email);
+													return badge ? (
+														<span className={`mt-1 inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}>
+															{badge.label}
+														</span>
+													) : null;
+												})()}
 												<p className="text-xs font-semibold uppercase tracking-[0.13em] text-[#8CA0BA]">{record.employee.title || 'Employee'}</p>
+												{record.employee.employeeId && (
+													<p className="text-xs text-[#5D789A] mt-0.5">Employee ID: {record.employee.employeeId}</p>
+												)}
+												<p className="text-xs font-mono text-[#1C5FA8] mt-0.5 truncate" title={record.referenceId}>
+													Reference: {record.referenceId}
+												</p>
 											</div>
 										</div>
 
@@ -449,7 +481,12 @@ export default function FormsPage() {
 										</span>
 
 										<p className="mt-2 text-xs italic text-[#6F86A4] line-clamp-2">
-											{record.payload.rows[0]?.comments || 'Awaiting manager review comments.'}
+											{record.payload.rows[0]?.comments ||
+												(record.status === 'Approved'
+													? 'Final approval granted. Review completed.'
+													: record.status === 'Changes Requested'
+														? 'Changes are required from the employee.'
+														: 'Awaiting manager review.')}
 										</p>
 									</button>
 								))
@@ -463,7 +500,22 @@ export default function FormsPage() {
 								<div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-[#E1EAF6] flex-shrink-0">
 									<div>
 										<h2 className="text-2xl font-bold text-[#1C5FA8]">WDT Detailed Analysis</h2>
-										<p className="mt-1 text-sm text-[#5D789A]">Employee: {selectedRecord.employee.name}</p>
+										<p className="mt-1 text-sm text-[#5D789A]">
+											Employee: {selectedRecord.employee.name}
+											{selectedRecord.employee.employeeId ? ` (${selectedRecord.employee.employeeId})` : ''}
+											{(() => {
+												const badge = getSubmissionAccountBadge(selectedRecord.employee.employeeId, selectedRecord.employee.email);
+												return badge ? (
+													<span className={`ml-2 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}>
+														{badge.label}
+													</span>
+												) : null;
+											})()}
+											{' · '}
+											<span className="font-mono font-semibold text-[#1C5FA8]">Reference: {selectedRecord.referenceId}</span>
+											{' · '}
+											Status: <span className="font-semibold text-[#102846]">{selectedRecord.status}</span>
+										</p>
 									</div>
 									<div className="flex items-center gap-2">
 										<button

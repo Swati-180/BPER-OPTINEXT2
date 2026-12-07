@@ -15,6 +15,7 @@ function formatConfigResponse(doc, unmappedProcesses = []) {
     },
     screeningSettings: {
       standardMonthlyHours: plain.screeningSettings?.standardMonthlyHours ?? SystemConfig.DEFAULT_SCREENING_SETTINGS.standardMonthlyHours,
+      workingDaysPerMonth: plain.screeningSettings?.workingDaysPerMonth ?? SystemConfig.DEFAULT_SCREENING_SETTINGS.workingDaysPerMonth,
       screeningThresholdHours: plain.screeningSettings?.screeningThresholdHours ?? SystemConfig.DEFAULT_SCREENING_SETTINGS.screeningThresholdHours,
       screeningKeywords: Array.isArray(plain.screeningSettings?.screeningKeywords)
         ? plain.screeningSettings.screeningKeywords
@@ -125,6 +126,16 @@ async function updateAssumptions(req, res) {
           });
         }
         updates['screeningSettings.standardMonthlyHours'] = smh;
+      }
+
+      if (screeningSettings.workingDaysPerMonth !== undefined) {
+        const wd = Number(screeningSettings.workingDaysPerMonth);
+        if (!Number.isFinite(wd) || wd < 1 || wd > 31) {
+          return res.status(400).json({
+            message: 'workingDaysPerMonth must be a finite number between 1 and 31 days'
+          });
+        }
+        updates['screeningSettings.workingDaysPerMonth'] = wd;
       }
 
       if (screeningSettings.screeningThresholdHours !== undefined) {

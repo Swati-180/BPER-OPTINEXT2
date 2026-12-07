@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, List } from 'lucide-react';
 import UniversalDownloadButton from './common/UniversalDownloadButton';
+import { calculateFte } from '../utils/workloadCalculations';
 
 interface ProcessRow {
   subProcess?: string;
@@ -66,7 +67,7 @@ export function ProcessListToggle({
               "Major Process": r.majorProcess || '—',
               "Category": r.activityCategory || '—',
               "Hours/Month": Number(r.timeTakenHoursPerMonth || 0),
-              "FTE": (Number(r.timeTakenHoursPerMonth || 0) / 160).toFixed(2),
+              "FTE": calculateFte(Number(r.timeTakenHoursPerMonth || 0)).toFixed(2),
               "Frequency": r.frequency || '—',
               "Monthly Volume": r.volumesMonthly || '—',
               "Applications Used": r.applicationsUsed || '—',
@@ -141,7 +142,7 @@ export function ProcessListToggle({
             <tbody className="text-sm divide-y divide-slate-100">
               {rows.map((row, index) => {
                 const h = Number(row.timeTakenHoursPerMonth || 0);
-                const fte = h / 160;
+                const fte = calculateFte(h);
                 const fteColor = fte >= 1.0 ? 'text-red-600' : fte >= 0.75 ? 'text-amber-600' : 'text-blue-700';
                 return (
                   <tr key={`${row.subProcess}-${index}`} className="hover:bg-slate-50 transition-colors">

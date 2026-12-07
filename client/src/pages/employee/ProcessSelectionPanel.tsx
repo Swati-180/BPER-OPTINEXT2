@@ -636,9 +636,18 @@ export function ProcessSelectionPanel({
             }}
           />
           {subProcesses.length === 0 && !loadingSub && (
-            <p className="text-xs text-slate-500 mt-1">
-              No sub-processes found. You can proceed to enter details manually.
-            </p>
+            <div className="mt-2 space-y-3">
+              <p className="text-xs text-slate-500">
+                No sub-processes found. You can proceed to enter details manually.
+              </p>
+              <button
+                type="button"
+                onClick={handleAddSelections}
+                className="w-full rounded-full bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors"
+              >
+                Add Activity & Continue Manually
+              </button>
+            </div>
           )}
           {selectedSubProcesses.length > 0 && (
             <SelectionBadgeStrip
