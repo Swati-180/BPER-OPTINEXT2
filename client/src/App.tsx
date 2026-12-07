@@ -18,6 +18,7 @@ import EmployeeLayout from './layouts/EmployeeLayout';
 import ManagerLayout from './layouts/ManagerLayout';
 import ProtectedRoute from './components/ProtectedRoute';
 import PortalSelectionPage from './pages/PortalSelection';
+import { loadTenantContext } from './lib/authStorage';
 import InviteSignupPage from './pages/InviteSignup';
 import { TablePageSkeleton } from './components/PortalSkeletons';
 
@@ -40,6 +41,7 @@ const ProcessOperationsHub = lazy(() => import('./pages/manager/ProcessOperation
 const PersonalProfile = lazy(() => import('./pages/manager/PersonalProfile'));
 const APIDebug = lazy(() => import('./pages/manager/APIDebug'));
 const EmployeeInvites = lazy(() => import('./pages/manager/EmployeeInvites'));
+const ManagerInvites = lazy(() => import('./pages/manager/ManagerInvites'));
 const InviteRegistration = lazy(() => import('./pages/InviteRegistration'));
 const CalculationCenter = lazy(() => import('./pages/manager/CalculationCenter'));
 const WorkforceCapacityPlanning = lazy(() => import('./pages/manager/WorkforceCapacityPlanning'));
@@ -638,6 +640,11 @@ export default function App() {
                     <Route path="api-debug" element={<APIDebug />} />
                     <Route path="my-profile" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <PersonalProfile />} />
                     <Route path="employee-invites" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <EmployeeInvites />} />
+                    <Route path="manager-invites" element={
+                      user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && loadTenantContext()?.role !== 'admin' && loadTenantContext()?.role !== 'project_admin')
+                        ? <Navigate to="/admin/dashboard" replace />
+                        : <ManagerInvites />
+                    } />
                     <Route path="fitment-scorer" element={<DeepAnalysis />} />
                     <Route path="process-analytics" element={<ProcessOperationsHub />} />
                     <Route path="employee-360" element={<PersonalProfile />} />
