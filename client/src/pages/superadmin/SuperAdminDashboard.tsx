@@ -274,6 +274,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [companyPage, setCompanyPage] = useState(1);
 
   // Company Admins Search & Pagination
+  const [showRevokedPas, setShowRevokedPas] = useState(false);
   const [adminSearchQuery, setAdminSearchQuery] = useState('');
   const [adminPage, setAdminPage] = useState(1);
 
@@ -1663,6 +1664,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     c.name.toLowerCase().includes(companySearchQuery.toLowerCase()) ||
     c.code.toLowerCase().includes(companySearchQuery.toLowerCase())
   );
+  const isProjectAdminRevoked = (pa: ProjectAdminSummary) => !pa.isActive || pa.assignedProjects.length === 0;
+  const visibleProjectAdmins = showRevokedPas
+    ? companyProjectAdmins
+    : companyProjectAdmins.filter(pa => !isProjectAdminRevoked(pa));
   const totalCompanyPages = Math.max(1, Math.ceil(filteredCompanies.length / PAGE_SIZE));
   const paginatedCompanies = filteredCompanies.slice((companyPage - 1) * PAGE_SIZE, companyPage * PAGE_SIZE);
 
@@ -2952,24 +2957,37 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         Super Admin only. Assign existing users or new accounts to one or multiple specific projects without altering global roles or other projects.
                       </p>
                     </div>
-                    <Button
-                      size="sm"
-                      onClick={() => openAssignProjectAdminModal(detailedCompany._id, 'existing', true)}
-                      className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-8 px-3 gap-1 font-semibold"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      Assign Project Admin
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowRevokedPas(prev => !prev)}
+                        className={`h-8 px-3 text-xs font-semibold rounded-lg border transition-colors ${showRevokedPas
+                          ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                          : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}
+                      >
+                        {showRevokedPas ? 'Hide Revoked' : 'Show Revoked'}
+                      </button>
+                      <Button
+                        size="sm"
+                        onClick={() => openAssignProjectAdminModal(detailedCompany._id, 'existing', true)}
+                        className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-8 px-3 gap-1 font-semibold"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Assign Project Admin
+                      </Button>
+                    </div>
                   </div>
 
                   {loadingProjectAdmins ? (
                     <div className="p-10 text-center text-xs text-slate-400">
                       Loading project admin assignments...
                     </div>
-                  ) : companyProjectAdmins.length === 0 ? (
+                  ) : visibleProjectAdmins.length === 0 ? (
                     <div className="p-12 text-center space-y-2">
                       <p className="text-xs text-slate-500 font-medium">
-                        No Project Admins assigned yet for {detailedCompany.name}.
+                        {showRevokedPas && companyProjectAdmins.length > 0
+                          ? `No active Project Admins for ${detailedCompany.name}.`
+                          : `No Project Admins assigned yet for ${detailedCompany.name}.`}
                       </p>
                       <p className="text-[11px] text-slate-400">
                         Use "Assign Project Admin" above to grant an existing user or new account Project Admin access to selected projects.
@@ -3024,7 +3042,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                           )}
                         </div>
                       )}
-                      {companyProjectAdmins.map(pa => (
+                      {visibleProjectAdmins.map(pa => (
                         <div key={pa.user._id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs hover:bg-slate-50/70">
                           <div className="space-y-2 flex-1">
                             <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 shrink-0">
@@ -3067,7 +3085,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                     Temporary password issued — user will be required to set a permanent password on first login.
                                   </p>
                                 )}
-                                {pa.accountStatus === 'pending_activation' && pa.pendingActivation && (
+                                {pa.accountStatus === 'pending_activation' && pa.pendingActivation && !isProjectAdminRevoked(pa) && (
                                   <p className={`text-[11px] mt-1 font-medium ${pa.pendingActivation.deliveryStatus === 'email_sent'
                                     ? 'text-emerald-700'
                                     : 'text-blue-700'
@@ -3133,15 +3151,27 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                               <Edit2 className="w-3.5 h-3.5" />
                               Edit Projects
                             </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleRevokeAllProjectAdminAccess(pa)}
-                              className="text-xs h-8 px-3 font-semibold text-red-600 border-red-200 hover:bg-red-50 gap-1"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              Revoke All
-                            </Button>
+                            {isProjectAdminRevoked(pa) ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openEditProjectAdminModal(pa)}
+                                className="text-xs h-8 px-3 font-semibold text-emerald-700 border-emerald-200 hover:bg-emerald-50 gap-1"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Reactivate
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleRevokeAllProjectAdminAccess(pa)}
+                                className="text-xs h-8 px-3 font-semibold text-red-600 border-red-200 hover:bg-red-50 gap-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Revoke All
+                              </Button>
+                            )}
                           </div>
                         </div>
                       ))}
