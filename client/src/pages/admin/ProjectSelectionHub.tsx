@@ -38,15 +38,12 @@ interface ProjectItem {
   createdAt: string;
 }
 
+const VALID_HUB_ROLES = ['company_admin', 'project_admin', 'manager', 'employee'];
+
 export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthUser | null; onLogout: () => void }) {
   const navigate = useNavigate();
   const location = useLocation();
   const roleFilterParam = new URLSearchParams(location.search).get('role') || '';
-  const [roleFilter, setRoleFilter] = useState(roleFilterParam);
-
-  useEffect(() => {
-    setRoleFilter(roleFilterParam);
-  }, [roleFilterParam]);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -63,6 +60,24 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
   const isSuperAdmin = user?.role === 'superadmin' || user?.role === 'super_admin';
   const hasCompanyAdminRole = projects.some(p => p.myProjectRole === 'company_admin');
   const isProjectAdminOnly = !isSuperAdmin && !hasCompanyAdminRole && (Boolean(user?.isProjectAdmin) || projects.some(p => p.myProjectRole === 'project_admin'));
+
+  const heldRoles = Array.from(new Set(projects.map(p => p.myProjectRole).filter(Boolean) as string[]));
+  const isInvalidRoleParam = !!roleFilterParam && !VALID_HUB_ROLES.includes(roleFilterParam);
+  const isUnheldRoleParam = !isSuperAdmin && !!roleFilterParam && VALID_HUB_ROLES.includes(roleFilterParam) && !heldRoles.includes(roleFilterParam);
+  const isRoleGateBlocked = !loading && (isInvalidRoleParam || isUnheldRoleParam);
+
+  useEffect(() => {
+    if (!isRoleGateBlocked) return;
+    const timer = setTimeout(() => {
+      if (isInvalidRoleParam) {
+        if (window.history.length > 1) navigate(-1);
+        else navigate('/choose-portal', { replace: true });
+      } else {
+        navigate('/choose-portal', { replace: true });
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [isRoleGateBlocked, isInvalidRoleParam, navigate]);
 
   useEffect(() => {
     fetchMyProjects();
@@ -171,7 +186,7 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
   const adminVisibleProjects = projects;
 
   const filteredProjects = adminVisibleProjects
-    .filter(p => !roleFilter || p.myProjectRole === roleFilter)
+    .filter(p => !roleFilterParam || p.myProjectRole === roleFilterParam)
     .filter(p =>
     p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     p.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -179,10 +194,44 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
     p.department.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const roleFilterLabel = roleFilter === 'company_admin' ? 'Company Admin'
-    : roleFilter === 'project_admin' ? 'Project Admin'
-    : roleFilter === 'manager' ? 'Manager'
-    : roleFilter === 'employee' ? 'Employee' : '';
+  const roleFilterLabel = roleFilterParam === 'company_admin' ? 'Company Admin'
+    : roleFilterParam === 'project_admin' ? 'Project Admin'
+    : roleFilterParam === 'manager' ? 'Manager'
+    : roleFilterParam === 'employee' ? 'Employee' : '';
+
+  if (isRoleGateBlocked) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center px-4 text-center">
+        <div className="w-20 h-20 bg-red-100 rounded-full flex items-center justify-center mb-6">
+          <ShieldCheck className="w-10 h-10 text-red-600" />
+        </div>
+        {isInvalidRoleParam ? (
+          <>
+            <h1 className="text-4xl font-bold text-gray-900 mb-2">404 — Page Not Found</h1>
+            <p className="text-gray-600 mb-8 max-w-md">
+              The role “{roleFilterParam}” is not recognized. Redirecting you back…
+            </p>
+          </>
+        ) : (
+          <>
+            <h1 className="text-4xl font-bold text-gray-900 mb-2">Role Not Available</h1>
+            <p className="text-gray-600 mb-8 max-w-md">
+              You don’t have the {roleFilterLabel} role. Redirecting you to role selection…
+            </p>
+          </>
+        )}
+        <Button
+          onClick={() => {
+            if (isInvalidRoleParam && window.history.length > 1) navigate(-1);
+            else navigate('/choose-portal', { replace: true });
+          }}
+          className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-1.5 font-semibold"
+        >
+          Go back
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
@@ -288,19 +337,12 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
           </div>
         </div>
 
-        {roleFilter && (
+        {roleFilterParam && (
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 px-3 py-1 text-[11px] font-bold uppercase tracking-wider">
               <ShieldCheck className="w-3.5 h-3.5" />
               Showing {roleFilterLabel} projects
             </span>
-            <button
-              type="button"
-              onClick={() => { setRoleFilter(''); navigate('/admin/projects', { replace: true }); }}
-              className="text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline"
-            >
-              Show all roles
-            </button>
           </div>
         )}
 
