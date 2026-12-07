@@ -270,7 +270,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
   // Companies Search & Pagination
   const [companySearchQuery, setCompanySearchQuery] = useState('');
-  const [companyStatusFilter, setCompanyStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [companyStatusFilter, setCompanyStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [companyPage, setCompanyPage] = useState(1);
 
   // Company Admins Search & Pagination
@@ -615,14 +616,15 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         }
       })
       .catch(() => { /* Keep the 7-day default when configuration is unavailable. */ });
-  }, []);
+  }, [includeArchived]);
 
   const fetchInitialData = async () => {
     try {
       setLoading(true);
       setErrorMsg('');
+      const archivedQuery = includeArchived ? '?includeArchived=true' : '';
       const [compRes, statsRes] = await Promise.all([
-        apiFetch('/companies'),
+        apiFetch(`/companies${archivedQuery}`),
         apiFetch('/companies/stats/overview').catch(() => null)
       ]);
 
@@ -644,8 +646,8 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       for (const comp of list) {
         try {
           const [aRes, pRes] = await Promise.all([
-            apiFetch(`/companies/${comp._id}/administrators?includeInactive=true&role=company_admin`),
-            apiFetch(`/companies/${comp._id}/projects`)
+            apiFetch(`/companies/${comp._id}/administrators?includeInactive=true&role=company_admin${includeArchived ? '&includeArchived=true' : ''}`),
+            apiFetch(`/companies/${comp._id}/projects${archivedQuery}`)
           ]);
           if (aRes.ok) {
             const aData = await aRes.json();
@@ -869,9 +871,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     setLoadingProjects(true);
     setLoadingProjectAdmins(true);
     try {
+      const archivedQuery = includeArchived || !company.isActive ? '?includeArchived=true' : '';
       const [projRes, adminRes, projAdminRes] = await Promise.all([
-        apiFetch(`/companies/${company._id}/projects`),
-        apiFetch(`/companies/${company._id}/administrators?includeInactive=true&role=company_admin`),
+        apiFetch(`/companies/${company._id}/projects${archivedQuery}`),
+        apiFetch(`/companies/${company._id}/administrators?includeInactive=true&role=company_admin${archivedQuery ? '&includeArchived=true' : ''}`),
         apiFetch(`/companies/${company._id}/project-admins`)
       ]);
 
@@ -930,7 +933,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const handleToggleCompanyStatus = async (company: Company) => {
     try {
       const newStatus = !company.isActive;
-      const res = await apiFetch(`/companies/${company._id}/status`, {
+      const res = await apiFetch(`/companies/${company._id}/status${includeArchived || !company.isActive ? '?includeArchived=true' : ''}`, {
         method: 'PATCH',
         body: JSON.stringify({ isActive: newStatus })
       });
@@ -961,7 +964,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
     setErrorMsg('');
     try {
       const isEdit = Boolean(editingCompanyId);
-      const res = await apiFetch(isEdit ? `/companies/${editingCompanyId}` : '/companies', {
+      const res = await apiFetch(isEdit ? `/companies/${editingCompanyId}${includeArchived ? '?includeArchived=true' : ''}` : '/companies', {
         method: isEdit ? 'PATCH' : 'POST',
         body: JSON.stringify(newCompany)
       });
@@ -2232,10 +2235,23 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                       }}
                       className="bper-select-filter min-w-[125px] text-xs rounded-lg border border-slate-300 bg-white text-slate-700 font-medium hover:border-slate-400 focus:border-blue-500"
                     >
-                      <option value="all">All Statuses</option>
                       <option value="active">Active Only</option>
-                      <option value="inactive">Inactive Only</option>
+                      <option value="inactive">Inactive / Archived</option>
+                      <option value="all">All Statuses</option>
                     </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIncludeArchived(prev => !prev);
+                        setCompanyPage(1);
+                        setCompanyStatusFilter(includeArchived ? 'active' : 'all');
+                      }}
+                      className={`h-8 px-3 text-xs font-semibold rounded-lg border transition-colors ${includeArchived
+                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}
+                    >
+                      {includeArchived ? 'Hide Archived' : 'Show Archived'}
+                    </button>
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-xs text-slate-500 font-medium">
@@ -2289,6 +2305,16 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                           <div className="flex items-center gap-4 text-xs font-semibold">
                             <span className="text-slate-600">{projCount} Projects</span>
                             <span className="text-slate-600">{adminCount} Admins</span>
+                            {!c.isActive && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleToggleCompanyStatus(c)}
+                                className="text-xs h-8 px-3 gap-1 font-semibold border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                              >
+                                Reactivate
+                              </Button>
+                            )}
                             <Button
                               size="sm"
                               variant="outline"
@@ -2356,6 +2382,15 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </p>
                 </div>
                 <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setIncludeArchived(prev => !prev)}
+                    className={`h-9 px-3 text-xs font-semibold rounded-lg border transition-colors ${includeArchived
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'}`}
+                  >
+                    {includeArchived ? 'Hide Archived' : 'Show Archived'}
+                  </button>
                   <Button
                     size="sm"
                     variant="outline"
