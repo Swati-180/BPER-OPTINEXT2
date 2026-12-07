@@ -270,7 +270,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
   // Companies Search & Pagination
   const [companySearchQuery, setCompanySearchQuery] = useState('');
-  const [companyStatusFilter, setCompanyStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
   const [includeArchived, setIncludeArchived] = useState(false);
   const [companyPage, setCompanyPage] = useState(1);
 
@@ -1660,14 +1659,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const PAGE_SIZE = 10;
 
   // Companies Filter & Pagination
-  const filteredCompanies = companies.filter(c => {
-    const matchesSearch = c.name.toLowerCase().includes(companySearchQuery.toLowerCase()) ||
-      c.code.toLowerCase().includes(companySearchQuery.toLowerCase());
-    const matchesStatus = companyStatusFilter === 'all' ||
-      (companyStatusFilter === 'active' && c.isActive) ||
-      (companyStatusFilter === 'inactive' && !c.isActive);
-    return matchesSearch && matchesStatus;
-  });
+  const filteredCompanies = companies.filter(c =>
+    c.name.toLowerCase().includes(companySearchQuery.toLowerCase()) ||
+    c.code.toLowerCase().includes(companySearchQuery.toLowerCase())
+  );
   const totalCompanyPages = Math.max(1, Math.ceil(filteredCompanies.length / PAGE_SIZE));
   const paginatedCompanies = filteredCompanies.slice((companyPage - 1) * PAGE_SIZE, companyPage * PAGE_SIZE);
 
@@ -2227,24 +2222,11 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         className="pl-8 h-8 text-xs bg-white"
                       />
                     </div>
-                    <select
-                      value={companyStatusFilter}
-                      onChange={e => {
-                        setCompanyStatusFilter(e.target.value as any);
-                        setCompanyPage(1);
-                      }}
-                      className="bper-select-filter min-w-[125px] text-xs rounded-lg border border-slate-300 bg-white text-slate-700 font-medium hover:border-slate-400 focus:border-blue-500"
-                    >
-                      <option value="active">Active Only</option>
-                      <option value="inactive">Inactive / Archived</option>
-                      <option value="all">All Statuses</option>
-                    </select>
                     <button
                       type="button"
                       onClick={() => {
                         setIncludeArchived(prev => !prev);
                         setCompanyPage(1);
-                        setCompanyStatusFilter(includeArchived ? 'active' : 'all');
                       }}
                       className={`h-8 px-3 text-xs font-semibold rounded-lg border transition-colors ${includeArchived
                         ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
