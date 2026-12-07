@@ -249,6 +249,26 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
 
         {/* Sidebar Footer - Logout */}
         <div className="p-3 border-t border-white/5 shrink-0">
+          {user.role === 'manager' && (
+            <motion.button
+              type="button"
+              onClick={() => requestNavigation('/manager/forms')}
+              className="mb-2 flex items-center w-full h-12 gap-3 px-4 justify-start rounded-md transition-colors duration-200 group text-white/65 hover:bg-white/5 hover:text-white"
+            >
+              <ArrowLeftRight className="w-5 h-5 shrink-0 text-white/90 group-hover:text-white" />
+              <motion.span
+                animate={{
+                  opacity: isSidebarExpanded ? 1 : 0,
+                  x: isSidebarExpanded ? 0 : -8,
+                  maxWidth: isSidebarExpanded ? 150 : 0,
+                }}
+                transition={labelTransition}
+                className="text-sm font-medium whitespace-nowrap overflow-hidden min-w-0"
+              >
+                Manager Portal
+              </motion.span>
+            </motion.button>
+          )}
           <motion.button
             onClick={() => {
               if (isFormRoute && hasUnsavedDraft) {
