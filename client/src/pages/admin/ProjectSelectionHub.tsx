@@ -12,7 +12,8 @@ import {
   ShieldCheck,
   CheckCircle2,
   Clock,
-  ArrowLeft
+  ArrowLeft,
+  ArrowLeftRight
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from '@/components/ui/card';
@@ -279,6 +280,17 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
               {user?.name || user?.email}
             </span>
           </div>
+          {!isSuperAdmin && heldRoles.length > 1 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/choose-portal')}
+              className="border-blue-400/30 bg-blue-500/10 hover:bg-blue-500/20 text-blue-200 hover:text-white text-xs h-8.5 px-3.5 gap-1.5 rounded-lg font-bold"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              Portal Selection
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
