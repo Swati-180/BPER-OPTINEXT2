@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
+import { UniversalDownloadButton } from '../common/UniversalDownloadButton';
 
 export type FTEBand = '0–0.25' | '0.25–0.5' | '0.5–0.75' | '0.75–1.0' | '1.0+';
 
@@ -47,6 +48,7 @@ interface FTEBandChartProps {
  * Shows distribution of employees by capacity utilization, based on a 160-hour monthly baseline.
  */
 export function FTEBandChart({ data, title, height = 220 }: FTEBandChartProps) {
+  const chartContainerRef = useRef<HTMLDivElement>(null);
   const [selectedBand, setSelectedBand] = useState<FTEBand | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -127,8 +129,24 @@ export function FTEBandChart({ data, title, height = 220 }: FTEBandChartProps) {
   }
 
   return (
-    <div>
-      {title && <p className="mb-2 text-sm font-semibold text-[#102846]">{title}</p>}
+    <div ref={chartContainerRef}>
+      <div className="flex items-center justify-between mb-2">
+        {title ? <p className="text-sm font-semibold text-[#102846]">{title}</p> : <div />}
+        <UniversalDownloadButton
+          targetRef={chartContainerRef}
+          isChart={true}
+          title={title || 'Capacity Distribution Chart'}
+          filename="employee-capacity-distribution"
+          getData={() => enrichedData.map(d => ({
+            'Employee Name': d.name,
+            'Employee ID': d.employeeId,
+            'FTE': d.fte,
+            'Total Hours': d.totalHours,
+            'Capacity Percentage': `${d.capacityPct}%`,
+            'Band': getFTEBand(d.fte)
+          }))}
+        />
+      </div>
       <div className="rounded-xl border border-[#DCE7F4] bg-[#FAFCFF] px-4 py-3.5" style={{ minHeight: height }}>
         <div className="grid grid-cols-[110px_1fr_160px] items-center gap-3 text-[11px] font-bold uppercase tracking-[0.08em] text-[#5F7898]">
           <span>Capacity Band</span>

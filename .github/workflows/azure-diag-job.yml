@@ -1,0 +1,142 @@
+name: Azure Diagnostic Job - MongoDB Connection
+
+on:
+  workflow_dispatch:
+
+env:
+  AZURE_CONTAINER_REGISTRY: bperacr
+  CONTAINER_APP_NAME: bper-backend
+  CONTAINER_APP_RESOURCE_GROUP: bper-rg
+  CONTAINER_APP_ENVIRONMENT_ID: /subscriptions/cdde377a-7f09-46e1-8d17-9d340ed65031/resourceGroups/eleviq-rg/providers/Microsoft.App/managedEnvironments/eleviq-backend-env
+
+jobs:
+  run-azure-diagnostics:
+    name: Execute In-Azure MongoDB Connection Diagnostics
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Inspect Azure Container App Environment Outbound IPs
+        id: get-outbound-ips
+        run: |
+          set -euo pipefail
+          echo "================================================================"
+          echo "       AZURE ENVIRONMENT OUTBOUND IP INSPECTION                 "
+          echo "================================================================"
+          
+          ENV_NAME="eleviq-backend-env"
+          ENV_RG="eleviq-rg"
+          
+          echo "Querying outbound IP addresses for environment: ${ENV_NAME} in resource group: ${ENV_RG}..."
+          OUTBOUND_IPS=$(az containerapp env show \
+            -n "$ENV_NAME" \
+            -g "$ENV_RG" \
+            --query "properties.outboundIpAddresses" \
+            -o json || echo "[]")
+          
+          echo "Actual Azure Environment Outbound IP Addresses:"
+          echo "$OUTBOUND_IPS"
+          echo "================================================================"
+
+      - name: Verify Live Production Revision 39 Traffic Allocation
+        run: |
+          set -euo pipefail
+          echo "Verifying production traffic safety before diagnostic execution..."
+          TRAFFIC=$(az containerapp show \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
+            --query "properties.configuration.ingress.traffic" \
+            -o json)
+          echo "Current Traffic Configuration:"
+          echo "$TRAFFIC"
+          
+          REV39_WEIGHT=$(echo "$TRAFFIC" | jq -r '.[] | select(.revisionName == "bper-backend--0000039") | .weight' || echo "0")
+          echo "Revision 39 Traffic Weight: ${REV39_WEIGHT}%"
+
+      - name: Create and Execute Temporary Azure Container Apps Job
+        env:
+          AZURE_CREDS: ${{ secrets.AZURE_CREDENTIALS }}
+          JOB_NAME: bper-mongo-diag-job
+          IMAGE: bperacr.azurecr.io/bper-backend:latest
+        run: |
+          set -euo pipefail
+          SP_CLIENT_ID=$(echo "$AZURE_CREDS" | jq -r '.clientId')
+          SP_CLIENT_SECRET=$(echo "$AZURE_CREDS" | jq -r '.clientSecret')
+
+          # Cleanup trap ensures the job is always deleted, even if script fails or is aborted
+          cleanup() {
+            echo "Executing guaranteed cleanup of temporary diagnostic job '${JOB_NAME}'..."
+            az containerapp job delete -n "$JOB_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --yes &>/dev/null || true
+            echo "Temporary diagnostic job cleaned up."
+          }
+          trap cleanup EXIT
+
+          echo "Cleaning up any pre-existing diagnostic job instances..."
+          az containerapp job delete -n "$JOB_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --yes &>/dev/null || true
+
+          echo "Encoding diagnostic script..."
+          DIAG_SCRIPT_GZ_B64=$(gzip -c server/scripts/azure_mongo_diagnostics.js | base64 -w 0)
+
+          echo "Creating one-time diagnostic job in eleviq-backend-env..."
+          az containerapp job create \
+            -n "$JOB_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
+            --environment "${{ env.CONTAINER_APP_ENVIRONMENT_ID }}" \
+            --trigger-type "Manual" \
+            --replica-timeout 300 \
+            --replica-retry-limit 0 \
+            --image "$IMAGE" \
+            --registry-server bperacr.azurecr.io \
+            --registry-username "$SP_CLIENT_ID" \
+            --registry-password "$SP_CLIENT_SECRET" \
+            --env-vars \
+              "NODE_ENV=production" \
+              "MONGODB_URI=${{ secrets.MONGODB_URI }}" \
+              "DIAG_SCRIPT_GZ_B64=${DIAG_SCRIPT_GZ_B64}" \
+            --command "sh" \
+            --args "-c" "echo \$DIAG_SCRIPT_GZ_B64 | base64 -d | gzip -d > /tmp/diag.js && node /tmp/diag.js"
+
+          echo "Starting diagnostic job execution..."
+          RUN_NAME=$(az containerapp job start -n "$JOB_NAME" -g "$CONTAINER_APP_RESOURCE_GROUP" --query "name" -o tsv)
+          echo "Started job run: ${RUN_NAME}"
+
+          echo "Waiting for diagnostic job completion..."
+          STATUS="Running"
+          for i in {1..35}; do
+            STATUS=$(az containerapp job execution show \
+              -n "$JOB_NAME" \
+              -g "$CONTAINER_APP_RESOURCE_GROUP" \
+              --job-execution-name "$RUN_NAME" \
+              --query "properties.status" \
+              -o tsv || echo "Running")
+            echo "Job execution status (poll $i/35): ${STATUS}"
+            if [ "$STATUS" = "Succeeded" ] || [ "$STATUS" = "Failed" ]; then
+              break
+            fi
+            sleep 6
+          done
+
+          echo "================================================================"
+          echo "              DIAGNOSTIC JOB EXECUTION DETAILS                  "
+          echo "================================================================"
+          EXEC_DETAILS=$(az containerapp job execution show \
+            -n "$JOB_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
+            --job-execution-name "$RUN_NAME" \
+            -o json || echo "{}")
+          echo "$EXEC_DETAILS"
+
+          echo "================================================================"
+          echo "              DIAGNOSTIC JOB EXECUTION LOGS                     "
+          echo "================================================================"
+          az containerapp job logs show \
+            -n "$JOB_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
+            --job-execution-name "$RUN_NAME" \
+            --follow false || echo "Could not stream direct logs, execution JSON captured above."

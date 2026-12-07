@@ -39,6 +39,8 @@ const exportRoutes = require('./routes/export');
 const inviteRoutes = require('./routes/invite');
 const adminWhitelistRoutes = require('./routes/adminWhitelist');
 const configRoutes = require('./routes/config');
+const companyRoutes = require('./routes/company');
+const projectRoutes = require('./routes/project');
 
 const app = express();
 
@@ -46,6 +48,10 @@ const DEFAULT_PORT = Number.parseInt(process.env.PORT || '5000', 10);
 const MAX_PORT_RETRIES = 10;
 
 // Middleware
+const { correlationIdMiddleware, errorHandler, notFoundHandler } = require('./middleware/apiErrorHandler');
+
+app.use(correlationIdMiddleware);
+
 const allowedOrigins = [
   'http://localhost:3000',
   'http://localhost:3001',
@@ -69,7 +75,18 @@ app.use(compression({
     return compression.filter(req, res);
   }
 }));
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
+
+// Health check endpoint for container readiness and deployment verification
+app.get('/api/health', (req, res) => {
+  const isHealthy = mongoose.connection.readyState === 1;
+  return res.status(isHealthy ? 200 : 503).json({
+    status: isHealthy ? 'ok' : 'degraded',
+    database: isHealthy ? 'connected' : 'disconnected',
+    readyState: mongoose.connection.readyState,
+    timestamp: new Date().toISOString()
+  });
+});
 
 // Routes
 app.use('/api/auth', authRoutes);
@@ -84,6 +101,12 @@ app.use('/api/export', exportRoutes);
 app.use('/api/invite', inviteRoutes);
 app.use('/api/admin-whitelist', adminWhitelistRoutes);
 app.use('/api/config', configRoutes);
+app.use('/api/companies', companyRoutes);
+app.use('/api/projects', projectRoutes);
+
+// Centralized error handling and 404 handler
+app.use('/api/*', notFoundHandler);
+app.use(errorHandler);
 
 async function startServer() {
   const fs = require('fs');
@@ -94,9 +117,9 @@ async function startServer() {
 
   if (fs.existsSync(localTestInfo)) {
     try {
-      const { uri } = JSON.parse(fs.readFileSync(localTestInfo, 'utf-8'));
+      const { uri, dbName } = JSON.parse(fs.readFileSync(localTestInfo, 'utf-8'));
       if (uri && (uri.startsWith('mongodb://127.0.0.1:27018') || uri.startsWith('mongodb://localhost:27018'))) {
-        mongoUri = uri;
+        mongoUri = uri.endsWith('/') ? `${uri}${dbName || 'bper_isolated_local_test'}` : `${uri}/${dbName || 'bper_isolated_local_test'}`;
         console.log(`[ISOLATION MODE] Connecting exclusively to verified isolated local test DB: ${mongoUri}`);
       }
     } catch (e) {
@@ -106,11 +129,11 @@ async function startServer() {
 
   try {
     console.log(`Connecting to MongoDB at: ${mongoUri.replace(/:([^:@]{4})[^:@]*@/, ':****@')}...`);
-    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
+    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000, autoIndex: false });
     console.log('Connected to MongoDB successfully.');
   } catch (err) {
-    if (process.env.NODE_ENV === 'production') {
-      console.error('CRITICAL: Primary MongoDB connection failed in production mode. Refusing in-memory fallback or seed in production.');
+    if (process.env.NODE_ENV === 'production' || process.env.ALLOW_INMEMORY_FALLBACK !== 'true') {
+      console.error('CRITICAL: Primary MongoDB connection failed. Refusing silent in-memory fallback (set ALLOW_INMEMORY_FALLBACK=true for isolated local QA).', err?.message || err);
       process.exit(1);
     }
     console.log('Primary MongoDB connection failed. Attempting In-Memory fallback for local development...');
@@ -119,7 +142,7 @@ async function startServer() {
       const mongoServer = await MongoMemoryServer.create();
       mongoUri = mongoServer.getUri();
       process.env.MONGODB_URI = mongoUri; 
-      await mongoose.connect(mongoUri);
+      await mongoose.connect(mongoUri, { autoIndex: false });
       console.log('Connected to In-Memory MongoDB.');
       
       const { seed } = require('./seed_bper');

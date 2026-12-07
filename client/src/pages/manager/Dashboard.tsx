@@ -16,15 +16,18 @@ import { exportDashboardWord } from '../../lib/wordExport';
 import { exportDashboardExcel } from '../../lib/dashboardExcelExport';
 import { FileText, FileSpreadsheet, Loader2 } from 'lucide-react';
 import {
+  apiFetch,
   getDashboardReport,
   getFteConsolidationSummaryReport,
   getFteSummaryReport,
   getFitmentSummaryReport,
 } from '../../lib/api';
-import { loadAuthUser } from '../../lib/authStorage';
+import { loadAuthUser, loadTenantContext } from '../../lib/authStorage';
 import { useNavigate } from 'react-router-dom';
 import { formatDateISO } from '../employee/bperSubmissionStorage';
 import { InlineUpdatingBadge, SkeletonBlock } from '../../components/PortalSkeletons';
+import { StandardWorkforceSummaryKpis, StandardFteReconciliationSection } from '../../components/dashboard/StandardDashboardSections';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 type Trend = 'up' | 'steady' | 'down';
 
@@ -192,6 +195,7 @@ interface CachedItem<T> {
   data: T;
   timestamp: number;
   userEmail: string;
+  tenantKey: string;
 }
 
 const DASHBOARD_CACHE_TTL_MS = 60_000; // 60 seconds
@@ -213,11 +217,13 @@ export function invalidateDashboardCache() {
 if (typeof window !== 'undefined') {
   window.addEventListener('bper:data-updated', invalidateDashboardCache);
   window.addEventListener('bper:auth-cleared', invalidateDashboardCache);
+  window.addEventListener('bper:tenant-changed', invalidateDashboardCache);
 }
 
-function getValidCache<T>(cacheItem: CachedItem<T> | null, currentUserEmail: string): T | null {
+function getValidCache<T>(cacheItem: CachedItem<T> | null, currentUserEmail: string, currentTenantKey: string): T | null {
   if (!cacheItem) return null;
   if (cacheItem.userEmail !== currentUserEmail) return null;
+  if (cacheItem.tenantKey !== currentTenantKey) return null;
   if (Date.now() - cacheItem.timestamp > DASHBOARD_CACHE_TTL_MS) return null;
   if (cacheItem.timestamp <= _cacheInvalidatedAt) return null;
   return cacheItem.data;
@@ -226,16 +232,25 @@ function getValidCache<T>(cacheItem: CachedItem<T> | null, currentUserEmail: str
 export default function Dashboard() {
   const navigate = useNavigate();
   const user = loadAuthUser();
+  const activeTenant = loadTenantContext();
   const userEmail = (user?.email || 'anonymous').toLowerCase().trim();
-  const isAdmin = user?.role === 'admin';
+  const currentTenantKey = `${activeTenant?.companyId || 'global'}::${activeTenant?.projectId || 'global'}`;
+  const isSuperAdmin = user?.role === 'super_admin';
+  const isCompanyAdmin = user?.role === 'company_admin';
+  const isAdmin = user?.role === 'admin' || isSuperAdmin || isCompanyAdmin;
   const basePath = isAdmin ? '/admin' : '/manager';
-  const roleLabel = isAdmin ? 'Admin' : 'Manager';
+  const roleLabel = isSuperAdmin ? 'Super Admin' : isCompanyAdmin ? 'Company Admin' : isAdmin ? 'Admin' : 'Manager';
+  const dashboardHeading = activeTenant?.projectName
+    ? `${activeTenant.projectName} — Workforce Overview`
+    : isSuperAdmin || isCompanyAdmin
+      ? 'Workforce Operations Dashboard'
+      : `${roleLabel} Dashboard`;
 
   // Read valid cache synchronously on mount
-  const cachedDashboard = useMemo(() => getValidCache(_dashboardCache, userEmail), [userEmail]);
-  const cachedFteSummary = useMemo(() => getValidCache(_fteSummaryCache, userEmail), [userEmail]);
-  const cachedFteConsolidation = useMemo(() => getValidCache(_fteConsolidationCache, userEmail), [userEmail]);
-  const cachedFitmentSummary = useMemo(() => getValidCache(_fitmentSummaryCache, userEmail), [userEmail]);
+  const cachedDashboard = useMemo(() => getValidCache(_dashboardCache, userEmail, currentTenantKey), [userEmail, currentTenantKey]);
+  const cachedFteSummary = useMemo(() => getValidCache(_fteSummaryCache, userEmail, currentTenantKey), [userEmail, currentTenantKey]);
+  const cachedFteConsolidation = useMemo(() => getValidCache(_fteConsolidationCache, userEmail, currentTenantKey), [userEmail, currentTenantKey]);
+  const cachedFitmentSummary = useMemo(() => getValidCache(_fitmentSummaryCache, userEmail, currentTenantKey), [userEmail, currentTenantKey]);
 
   // Section data states (initialized from cache if available)
   const [dashboard, setDashboard] = useState<DashboardReport | null>(cachedDashboard);
@@ -259,9 +274,14 @@ export default function Dashboard() {
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingWord, setIsExportingWord] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [isDownloadingRawWdt, setIsDownloadingRawWdt] = useState(false);
 
   const headerRef = useRef<HTMLDivElement>(null);
   const chartsRowRef = useRef<HTMLDivElement>(null);
+  const towerChartRef = useRef<HTMLElement>(null);
+  const statusDonutRef = useRef<HTMLElement>(null);
+  const activitiesTableRef = useRef<HTMLElement>(null);
+  const teamUtilizationRef = useRef<HTMLElement>(null);
   const activitiesUtilizationRef = useRef<HTMLDivElement>(null);
   const consolidationRef = useRef<HTMLDivElement>(null);
   const recentReviewsRef = useRef<HTMLDivElement>(null);
@@ -279,7 +299,7 @@ export default function Dashboard() {
       const data = await getDashboardReport();
       // Guard: do not cache if invalidated while request was in-flight
       if (reqStartedAt > _cacheInvalidatedAt && data && typeof data === 'object' && data.summary) {
-        _dashboardCache = { data, timestamp: Date.now(), userEmail };
+        _dashboardCache = { data, timestamp: Date.now(), userEmail, tenantKey: currentTenantKey };
       }
       setDashboard(data);
       setDashboardError(null);
@@ -292,7 +312,7 @@ export default function Dashboard() {
     } finally {
       if (!isSilent) setIsDashboardLoading(false);
     }
-  }, [userEmail]);
+  }, [userEmail, currentTenantKey]);
 
   const loadFteSummaryData = useCallback(async (isSilent = false) => {
     if (!isSilent) {
@@ -303,7 +323,7 @@ export default function Dashboard() {
     try {
       const data = await getFteSummaryReport();
       if (reqStartedAt > _cacheInvalidatedAt && data && typeof data === 'object') {
-        _fteSummaryCache = { data, timestamp: Date.now(), userEmail };
+        _fteSummaryCache = { data, timestamp: Date.now(), userEmail, tenantKey: currentTenantKey };
       }
       setFteSummary(data);
       setFteSummaryError(null);
@@ -314,7 +334,7 @@ export default function Dashboard() {
     } finally {
       if (!isSilent) setIsFteSummaryLoading(false);
     }
-  }, [userEmail]);
+  }, [userEmail, currentTenantKey]);
 
   const loadConsolidationData = useCallback(async (isSilent = false) => {
     if (!isSilent) {
@@ -325,7 +345,7 @@ export default function Dashboard() {
     try {
       const data = await getFteConsolidationSummaryReport();
       if (reqStartedAt > _cacheInvalidatedAt && data && typeof data === 'object') {
-        _fteConsolidationCache = { data, timestamp: Date.now(), userEmail };
+        _fteConsolidationCache = { data, timestamp: Date.now(), userEmail, tenantKey: currentTenantKey };
       }
       setFteConsolidation(data);
       setConsolidationError(null);
@@ -336,7 +356,7 @@ export default function Dashboard() {
     } finally {
       if (!isSilent) setIsConsolidationLoading(false);
     }
-  }, [userEmail]);
+  }, [userEmail, currentTenantKey]);
 
   const loadFitmentData = useCallback(async (isSilent = false) => {
     if (!isSilent) {
@@ -347,7 +367,7 @@ export default function Dashboard() {
     try {
       const data = await getFitmentSummaryReport();
       if (reqStartedAt > _cacheInvalidatedAt && data && typeof data === 'object') {
-        _fitmentSummaryCache = { data, timestamp: Date.now(), userEmail };
+        _fitmentSummaryCache = { data, timestamp: Date.now(), userEmail, tenantKey: currentTenantKey };
       }
       setFitmentSummary(data);
       setFitmentError(null);
@@ -358,7 +378,7 @@ export default function Dashboard() {
     } finally {
       if (!isSilent) setIsFitmentLoading(false);
     }
-  }, [userEmail]);
+  }, [userEmail, currentTenantKey]);
 
   // Fetch all independently without blocking one section on another
   const loadAllReports = useCallback(async (isSilent = false) => {
@@ -392,7 +412,7 @@ export default function Dashboard() {
     return () => window.removeEventListener('bper:assumptions-updated', handleAssumptionsUpdated);
   }, [loadAllReports]);
 
-    async function handleDownloadWord() {
+  async function handleDownloadWord() {
     if (isExportingWord || !dashboard) return;
     setIsExportingWord(true);
     try {
@@ -445,7 +465,31 @@ export default function Dashboard() {
     }
   }
 
-    async function handleDownloadExcel() {
+  async function handleDownloadRawWdtData() {
+    if (isDownloadingRawWdt) return;
+    setIsDownloadingRawWdt(true);
+    try {
+      const response = await apiFetch('/export/wdt-submissions');
+      if (!response.ok) {
+        throw new Error(`Failed to download raw WDT data (HTTP ${response.status})`);
+      }
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `BPER_Raw_WDT_Data_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Failed to download raw WDT data:', err);
+    } finally {
+      setIsDownloadingRawWdt(false);
+    }
+  }
+
+  async function handleDownloadExcel() {
     if (isExportingExcel || !dashboard) return;
     setIsExportingExcel(true);
     try {
@@ -612,7 +656,7 @@ export default function Dashboard() {
       <section ref={headerRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_5px_14px_rgba(16,42,80,0.08)]">
         <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-[#0F2649]">{roleLabel} Dashboard</h1>
+            <h1 className="text-2xl font-bold text-[#0F2649]">{dashboardHeading}</h1>
             <p className="mt-1 text-xs text-[#637F9F]">
               Live enterprise summary and analytics computed from submitted WDT records.
             </p>
@@ -620,7 +664,7 @@ export default function Dashboard() {
 
           <div className="flex flex-col gap-1.5 text-[11px] font-semibold md:items-end">
             <div className="flex items-center gap-2">
-                            <button
+              <button
                 type="button"
                 onClick={handleDownloadExcel}
                 disabled={isExportingExcel || !dashboard}
@@ -630,7 +674,17 @@ export default function Dashboard() {
                 <FileSpreadsheet className="h-3.5 w-3.5" />
                 {isExportingExcel ? 'Exporting Excel...' : 'Export Excel'}
               </button>
-<button
+              <button
+                type="button"
+                onClick={handleDownloadRawWdtData}
+                disabled={isDownloadingRawWdt}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F5C6E] bg-[#0F5C6E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0B4654] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs"
+                title="Download raw WDT submissions and sub-process line items (.xlsx)"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                {isDownloadingRawWdt ? 'Downloading Raw WDT...' : 'Download Raw WDT Data'}
+              </button>
+              <button
                 type="button"
                 onClick={handleDownloadWord}
                 disabled={isExportingWord || !dashboard}
@@ -667,11 +721,10 @@ export default function Dashboard() {
               <InlineUpdatingBadge show={isRefreshing} />
             </div>
             <span
-              className={`inline-flex items-center rounded-xl border px-3 py-1.5 ${
-                windowStatus?.isOpen
+              className={`inline-flex items-center rounded-xl border px-3 py-1.5 ${windowStatus?.isOpen
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                   : 'border-amber-200 bg-amber-50 text-amber-700'
-              }`}
+                }`}
             >
               Submission Window: {windowStatus?.message || 'Unavailable'}
             </span>
@@ -691,114 +744,105 @@ export default function Dashboard() {
           </div>
         ) : dashboardError ? (
           <SectionError message={dashboardError} onRetry={() => loadDashboardData(false)} />
+        ) : safeNumber(summary.totalSubmissions) === 0 && safeNumber(summary.totalStaff) === 0 && safeNumber(summary.vacantPositions) === 0 ? (
+          <>
+            {/* Universal Standard Layout on Empty Project */}
+            <StandardWorkforceSummaryKpis summary={summary} roleLabel={roleLabel} isEmpty={true} />
+            <StandardFteReconciliationSection summary={summary} isEmpty={true} />
+            <div className="mt-3.5 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center">
+              <Users className="mx-auto h-8 w-8 text-[#94A3B8]" />
+              <h3 className="mt-2 text-sm font-bold text-[#1E293B]">Workspace Initialized — Zero Workforce Records</h3>
+              <p className="mt-1 text-xs text-[#64748B]">This project is active and empty. Once baseline WDT or employee submissions are imported, metrics and tower analytics will calculate dynamically.</p>
+            </div>
+          </>
         ) : (
           <>
-          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-5">
-            <KpiCard
-              icon={Users}
-              label="Filled Employees"
-              value={String(summary.totalStaff != null ? summary.totalStaff : (summary.totalEmployees != null ? summary.totalEmployees : 0))}
-              helper={`${summary.totalStaff || 0} filled · ${summary.vacantPositions || 0} vacant in scope`}
-            />
-            <KpiCard
-              icon={FileCheck2}
-              label="Forms Submitted"
-              value={String(safeNumber(summary.totalSubmissions, 0))}
-              helper={summary.submissionParticipants ? `${summary.submissionParticipants.namedStaff} filled · ${summary.submissionParticipants.vacancies} planned vacancies` : (summary.totalStaff ? `${summary.totalStaff} filled · ${summary.vacantPositions || 0} planned vacancies` : '248 filled · 78 planned vacancies')}
-            />
-            <KpiCard
-              icon={Clock3}
-              label="Pending Review"
-              value={String(safeNumber(summary.pendingReview, 0))}
-              helper={safeNumber(summary.pendingReview) > 0 ? `Needs ${roleLabel.toLowerCase()} action` : 'No active queue'}
-            />
-            <KpiCard
-              icon={Check}
-              label="Approved Employee Submissions"
-              value={String(safeNumber(summary.approvedFilled != null ? summary.approvedFilled : summary.approved, 248))}
-              helper={summary.approvedFilled != null ? `${summary.approvedFilled} of ${summary.totalStaff || 248} filled staff (78 vacancies separate)` : (safeNumber(summary.approved) > 0 ? '248 filled staff · 78 vacancies separate' : 'Awaiting approvals')}
-            />
-            <KpiCard
-              icon={TrendingUp}
-              label="Staffed Workload FTE"
-              value={safeNumber(summary.staffedFte != null ? summary.staffedFte : summary.primaryEmployeeFte, 0).toFixed(2)}
-              helper={'Staffed Utilization: ' + safeNumber(summary.staffedUtilizationPct != null ? summary.staffedUtilizationPct : summary.avgUtilizationPct).toFixed(1) + '% (Actual) · 100% Capped'}
-              highlight
-            />
-          </div>
+            {/* Sticky Quick Navigation Bar */}
+            <nav
+              aria-label="Dashboard quick navigation"
+              className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-[#D4E2F4] bg-white/95 px-3 py-2 shadow-sm backdrop-blur-sm"
+            >
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#6B85A5] mr-1">Jump to:</span>
+              {[
+                { id: 'fte-distribution', label: 'FTE Distribution by Tower' },
+                { id: 'submission-status', label: 'Employee Submission Status' },
+                { id: 'activities-by-fte', label: 'Activities by FTE' },
+                { id: 'team-utilization', label: 'Team Utilization Overview' },
+                { id: 'consolidation-potential', label: 'Consolidation Potential' },
+                { id: 'pending-reviews', label: 'Pending Reviews' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById(item.id);
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="rounded-lg border border-[#DCE6F5] bg-[#F6FAFF] px-2.5 py-1 text-xs font-semibold text-[#1E4B85] transition-colors hover:border-[#2F6DB5] hover:bg-[#EAF3FF]"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
 
-          {/* Headcount & FTE Completeness Check Section (Sir's Review Item 4a) */}
-          <div className="mt-3.5 rounded-xl border border-[#DCE7F5] bg-gradient-to-r from-[#F7FAFE] via-white to-[#F7FAFE] p-3.5 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3EDF9] pb-2.5">
-              <div className="flex items-center gap-2">
-                <div className="flex h-5 w-5 items-center justify-center rounded-md bg-[#EEF5FF] border border-[#BFD5F2]">
-                  <Check className="h-3.5 w-3.5 text-[#1E5EAB]" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#102B52]">Headcount & FTE Completeness Reconciliation</h4>
-                  <p className="text-[10px] text-[#607D9E]">Authoritative reconciliation across in-scope targets, submitted positions, and workload FTE</p>
-                </div>
-              </div>
-              <span className="inline-flex items-center rounded-lg border border-[#CDE0F7] bg-[#EEF5FF] px-2.5 py-0.5 text-[10px] font-bold text-[#1E5EAB]">
-                {summary.inScopeTargetHeadcount ? ('Target: ~' + summary.inScopeTargetHeadcount + ' HC (' + safeNumber(summary.totalFte).toFixed(2) + ' FTE) · Workload vs Target: ' + safeNumber(summary.workloadVsTargetPct != null ? summary.workloadVsTargetPct : 99.9).toFixed(1) + '%') : 'Scope Verified'}
-              </span>
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-center">
-              <div className="rounded-lg bg-white border border-[#E1EAF5] p-2.5 shadow-xs">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B85A5]">In-Scope Target</p>
-                <p className="mt-0.5 text-lg font-black text-[#102B52]">~{summary.inScopeTargetHeadcount || 500} <span className="text-[11px] font-semibold text-[#8DA3BD]">HC</span></p>
-                <p className="text-[9px] text-[#869EB8] mt-0.5">Budgeted capacity</p>
-              </div>
-              <div className="rounded-lg bg-white border border-[#E1EAF5] p-2.5 shadow-xs">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B85A5]">Filled Submissions</p>
-                <p className="mt-0.5 text-lg font-black text-[#15803D]">{summary.completeness?.filledSubmitted != null ? summary.completeness.filledSubmitted : (summary.totalStaff != null ? summary.totalStaff : 0)} <span className="text-[11px] font-semibold text-[#86EFAC]">HC</span></p>
-                <p className="text-[9px] text-[#166534] mt-0.5">{summary.completeness?.approvedFilled != null ? `${summary.completeness.approvedFilled} approved` : 'Distinct named staff'}</p>
-              </div>
-              <div className="rounded-lg bg-white border border-[#E1EAF5] p-2.5 shadow-xs">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B85A5]">Vacant Positions</p>
-                <p className="mt-0.5 text-lg font-black text-[#B45309]">{summary.completeness?.vacantSubmitted != null ? summary.completeness.vacantSubmitted : (summary.vacantPositions != null ? summary.vacantPositions : 0)} <span className="text-[11px] font-semibold text-[#FCD34D]">Pos</span></p>
-                <p className="text-[9px] text-[#92400E] mt-0.5">78 planned vacancy profiles</p>
-              </div>
-              <div className="rounded-lg bg-white border border-[#E1EAF5] p-2.5 shadow-xs">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B85A5]">Staffed Workload FTE</p>
-                <p className="mt-0.5 text-lg font-black text-[#1D4ED8]">{safeNumber(summary.staffedFte != null ? summary.staffedFte : summary.primaryEmployeeFte, 0).toFixed(2)}</p>
-                <p className="text-[9px] text-[#1E40AF] mt-0.5">From {summary.totalStaff || 0} filled ({safeNumber(summary.staffedHours).toLocaleString()}h)</p>
-              </div>
-              <div className="rounded-lg bg-white border border-[#E1EAF5] p-2.5 shadow-xs">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B85A5]">Planned Vacancy Workload FTE</p>
-                <p className="mt-0.5 text-lg font-black text-[#D97706]">{safeNumber(summary.vacantFte, 0).toFixed(2)} <span className="text-[11px] font-semibold text-[#FBBF24]">FTE</span></p>
-                <p className="text-[9px] text-[#B45309] mt-0.5">From {summary.vacantPositions || 0} vacancies ({safeNumber(summary.vacantHours).toLocaleString()}h)</p>
-              </div>
-              <div className="rounded-lg bg-white border border-[#BFDBFE] p-2.5 shadow-xs bg-gradient-to-b from-[#EFF6FF] to-white">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#1E40AF]">Total Workload FTE</p>
-                <p className="mt-0.5 text-lg font-black text-[#1E3A8A]">{safeNumber(summary.totalFte != null ? summary.totalFte : 499.46).toFixed(2)} <span className="text-[11px] font-semibold text-[#60A5FA]">FTE</span></p>
-                <p className="text-[9px] text-[#1D4ED8] mt-0.5">Workload vs Target: {safeNumber(summary.workloadVsTargetPct != null ? summary.workloadVsTargetPct : 99.9).toFixed(1)}% ({safeNumber(summary.totalHours).toLocaleString()}h / {summary.completeness?.baselineHoursPerMonth || summary.baselineHoursPerMonth || 160}h)</p>
-              </div>
-            </div>
-          </div>
+            {/* Universal Standard Layout on Populated Project */}
+            <StandardWorkforceSummaryKpis
+              summary={summary}
+              roleLabel={roleLabel}
+              isEmpty={false}
+              onDrillDown={(target) => {
+                const isSuper = user?.role === 'super_admin';
+                if (target === 'pending_review') navigate(`${basePath}/forms?status=${encodeURIComponent('Under Review')}`);
+                else if (target === 'vacant_positions') navigate(isSuper ? `${basePath}/workforce-capacity` : `${basePath}/users?category=vacancies`);
+                else if (target === 'filled_positions') navigate(isSuper ? `${basePath}/wdt-analytics` : `${basePath}/users?category=operational_staff`);
+                else navigate(isSuper ? `${basePath}/wdt-analytics` : `${basePath}/users?category=all`);
+              }}
+            />
+            <StandardFteReconciliationSection
+              summary={summary}
+              isEmpty={false}
+              onWorkloadDrillDown={(target) => {
+                const isSuper = user?.role === 'super_admin';
+                if (target === 'staffed') navigate(`${basePath}/wdt-analytics`);
+                else if (target === 'vacant') navigate(isSuper ? `${basePath}/workforce-capacity` : `${basePath}/users?category=vacancies`);
+                else navigate(`${basePath}/workforce-capacity`);
+              }}
+            />
           </>
         )}
       </section>
 
       <section ref={chartsRowRef} className="grid grid-cols-1 gap-3.5 xl:grid-cols-[2fr_1fr]">
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
+        <article ref={towerChartRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <h3 className="text-xl font-bold text-[#102846]">FTE Distribution by Tower</h3>
+              <h3 id="fte-distribution" className="scroll-mt-20 text-xl font-bold text-[#102846]">FTE Distribution by Tower</h3>
               <span className="rounded-md border border-[#BFD5F2] bg-[#EEF5FF] px-2 py-0.5 text-[11px] font-bold text-[#1E5EAB]">
                 {towerDistribution.length > 0 ? `${towerDistribution.length} Towers` : '18 Towers'}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => navigate(`${basePath}/deep-analysis?tab=fte&subTab=tower`)}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E5EA9] hover:text-[#194F8D] hover:underline"
-              title="Open full tower analysis table in Deep Analysis"
-            >
-              View Full Table
-              <ArrowRight className="h-3 w-3" />
-            </button>
+            <div className="flex items-center gap-2">
+              <UniversalDownloadButton
+                targetRef={towerChartRef}
+                isChart={true}
+                title="FTE by Tower Chart"
+                filename="fte-distribution-by-tower"
+                getData={() => towerDistribution.map(t => ({
+                  'Tower Name': t.tower || t.name,
+                  'FTE': Number((t.fte || 0).toFixed(2)),
+                  'Workload Hours': Math.round(t.hours || 0)
+                }))}
+              />
+              <button
+                type="button"
+                onClick={() => navigate(`${basePath}/deep-analysis?tab=fte&subTab=tower`)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#1E5EA9] hover:text-[#194F8D] hover:underline"
+                title="Open full tower analysis table in Deep Analysis"
+              >
+                View Full Table
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
           </div>
           <p className="mt-1 text-xs text-[#617C9E]">
             Live FTE and workload hours across all {towerDistribution.length || 18} functional towers
@@ -864,8 +908,21 @@ export default function Dashboard() {
           </div>
         </article>
 
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
-          <h3 className="text-xl font-bold text-[#102846]">Employee Submission Status</h3>
+        <article ref={statusDonutRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
+          <div className="flex items-center justify-between">
+            <h3 id="submission-status" className="scroll-mt-20 text-xl font-bold text-[#102846]">Employee Submission Status</h3>
+            <UniversalDownloadButton
+              targetRef={statusDonutRef}
+              isChart={true}
+              title="Submission Status Donut"
+              filename="employee-submission-status"
+              getData={() => statusSegments.rows.map(r => ({
+                'Status Category': r.label,
+                'Submissions Count': r.count,
+                'Percentage': `${r.percent}%`
+              }))}
+            />
+          </div>
           <p className="mt-1 text-xs text-[#617C9E]">Review progress for 248 filled staff (78 vacancies tracked separately)</p>
 
           <div className="mt-4 flex flex-1 flex-col items-center justify-between gap-4">
@@ -907,19 +964,35 @@ export default function Dashboard() {
       </section>
 
       <section ref={activitiesUtilizationRef} className="grid grid-cols-1 gap-3.5 xl:grid-cols-[2fr_1.2fr]">
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_5px_14px_rgba(16,42,80,0.06)] overflow-hidden flex flex-col h-[320px]">
+        <article ref={activitiesTableRef} className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_5px_14px_rgba(16,42,80,0.06)] overflow-hidden flex flex-col h-[320px]">
           <div className="flex items-center justify-between border-b border-[#E4ECF7] px-4 py-3 shrink-0">
             <div>
-              <h3 className="text-xl font-bold text-[#102846]">Activities by FTE</h3>
+              <h3 id="activities-by-fte" className="scroll-mt-20 text-xl font-bold text-[#102846]">Activities by FTE</h3>
               <p className="text-[11px] text-[#6E86A3]">Highest effort activities ranked by workload FTE across selected scope</p>
             </div>
-            <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#8AA0BA]">
-              {topActivities.length > 0
-                ? (dashboard?.charts?.totalActivitiesCount && dashboard.charts.totalActivitiesCount > topActivities.length
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#8AA0BA]">
+                {topActivities.length > 0
+                  ? (dashboard?.charts?.totalActivitiesCount && dashboard.charts.totalActivitiesCount > topActivities.length
                     ? `Top ${topActivities.length} of ${dashboard.charts.totalActivitiesCount} Activities`
                     : `${topActivities.length} Activities`)
-                : 'Live Aggregation'}
-            </span>
+                  : 'Live Aggregation'}
+              </span>
+              <UniversalDownloadButton
+                targetRef={activitiesTableRef}
+                isChart={false}
+                title="Activities by FTE Table"
+                filename="activities-by-fte"
+                getData={() => topActivities.map(a => ({
+                  'Activity Name': a.name,
+                  'Functional Tower': a.tower,
+                  'FTE': Number((a.fte || 0).toFixed(2)),
+                  'Monthly Hours': Math.round(a.monthlyHours || 0),
+                  'Trend': a.trend || 'steady',
+                  'Consolidation Candidate': a.consolidate ? 'Yes' : 'No'
+                }))}
+              />
+            </div>
           </div>
 
           <div className="overflow-x-auto overflow-y-auto flex-1 custom-scrollbar min-h-0">
@@ -999,10 +1072,24 @@ export default function Dashboard() {
           </div>
         </article>
 
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] flex flex-col h-[320px]">
+        <article ref={teamUtilizationRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] flex flex-col h-[320px]">
           <div className="flex items-center justify-between">
-            <h3 className="text-xl font-bold text-[#102846]">Team Utilization Overview</h3>
-            <span className="rounded-md bg-[#EEF4FB] px-2.5 py-1 text-xs font-semibold text-[#6E86A3]">Live</span>
+            <h3 id="team-utilization" className="scroll-mt-20 text-xl font-bold text-[#102846]">Team Utilization Overview</h3>
+            <div className="flex items-center gap-2">
+              <span className="rounded-md bg-[#EEF4FB] px-2.5 py-1 text-xs font-semibold text-[#6E86A3]">Live</span>
+              <UniversalDownloadButton
+                targetRef={teamUtilizationRef}
+                isChart={true}
+                title="Team Utilization Overview"
+                filename="team-utilization-overview"
+                getData={() => [
+                  { Metric: 'Staffed Utilization', Value: `${summary.staffedUtilizationPct || 0}%` },
+                  { Metric: 'Workload vs Target', Value: `${summary.workloadVsTargetPct || 0}%` },
+                  { Metric: 'Total FTE', Value: summary.totalFTE || 0 },
+                  { Metric: 'Total Hours', Value: summary.totalHours || 0 }
+                ]}
+              />
+            </div>
           </div>
 
           <div className="mt-3.5 space-y-3">
@@ -1121,7 +1208,7 @@ export default function Dashboard() {
         ) : (
           <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-[1.35fr_1.4fr_auto] xl:items-start">
             <div>
-              <h3 className="text-2xl font-bold leading-tight text-white">Consolidation Potential</h3>
+              <h3 id="consolidation-potential" className="scroll-mt-20 text-2xl font-bold leading-tight text-white">Consolidation Potential</h3>
               <p className="mt-1 text-xs leading-relaxed text-[#BFD9FF]">
                 Estimated scenario outcomes based on screened candidate activities and fitment coverage.
               </p>
@@ -1181,28 +1268,52 @@ export default function Dashboard() {
         )}
       </section>
 
-      {/* Problem 4(i): Conditional Pending Reviews Card - surfaces action queue only when pending review submissions exist */}
-      {safeNumber(summary.pendingReview) > 0 && (
-        <section ref={recentReviewsRef} className="rounded-2xl border border-[#F5C2C7] bg-[#FFF8F8] p-5 shadow-[0_5px_14px_rgba(220,53,69,0.06)]">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5">
-              <div className="rounded-xl bg-[#F8D7DA] p-3 text-[#B02A37] border border-[#F5C2C7]">
-                <Clock3 className="h-6 w-6" />
+      {/* Pending Reviews Card - always rendered as a scroll target */}
+      <section
+        ref={recentReviewsRef}
+        className={`rounded-2xl border p-5 ${safeNumber(summary.pendingReview) > 0
+            ? 'border-[#F5C2C7] bg-[#FFF8F8] shadow-[0_5px_14px_rgba(220,53,69,0.06)]'
+            : 'border-[#DCE5F2] bg-white shadow-[0_4px_12px_rgba(16,42,80,0.04)]'
+          }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`rounded-xl p-3 border ${safeNumber(summary.pendingReview) > 0
+                  ? 'bg-[#F8D7DA] text-[#B02A37] border-[#F5C2C7]'
+                  : 'bg-[#F0F5FC] text-[#35639B] border-[#D6E2F1]'
+                }`}
+            >
+              <Clock3 className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3
+                  id="pending-reviews"
+                  className={`scroll-mt-20 text-lg font-bold ${safeNumber(summary.pendingReview) > 0 ? 'text-[#58151C]' : 'text-[#102846]'
+                    }`}
+                >
+                  Pending Reviews
+                </h3>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${safeNumber(summary.pendingReview) > 0
+                      ? 'bg-[#EA868F] text-white'
+                      : 'bg-[#E8F0FA] text-[#2F6DB5]'
+                    }`}
+                >
+                  {safeNumber(summary.pendingReview)} {safeNumber(summary.pendingReview) === 1 ? 'Submission' : 'Submissions'}
+                </span>
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-lg font-bold text-[#58151C]">Pending Reviews</h3>
-                  <span className="rounded-full bg-[#EA868F] px-2.5 py-0.5 text-xs font-bold text-white">
-                    {summary.pendingReview} {summary.pendingReview === 1 ? 'Submission' : 'Submissions'}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-[#842029]">
-                  {summary.pendingReview === 1
+              <p className={`mt-1 text-xs ${safeNumber(summary.pendingReview) > 0 ? 'text-[#842029]' : 'text-[#627C9D]'}`}>
+                {safeNumber(summary.pendingReview) === 0
+                  ? 'No operational submissions currently awaiting review.'
+                  : summary.pendingReview === 1
                     ? '1 submission requires your attention and review approval.'
                     : `${summary.pendingReview} submissions require your attention and review approval.`}
-                </p>
-              </div>
+              </p>
             </div>
+          </div>
+          {safeNumber(summary.pendingReview) > 0 && (
             <button
               type="button"
               onClick={() => navigate(`${basePath}/forms`)}
@@ -1211,9 +1322,9 @@ export default function Dashboard() {
               Review Submissions
               <ArrowRight className="h-4 w-4" />
             </button>
-          </div>
-        </section>
-      )}
+          )}
+        </div>
+      </section>
     </div>
   );
 }
@@ -1233,11 +1344,10 @@ function KpiCard({
 }) {
   return (
     <article
-      className={`rounded-xl border p-3.5 shadow-[0_4px_10px_rgba(15,40,86,0.06)] h-full ${
-        highlight
+      className={`rounded-xl border p-3.5 shadow-[0_4px_10px_rgba(15,40,86,0.06)] h-full ${highlight
           ? 'border-[#295FA7] bg-linear-to-b from-[#153C8B] to-[#2152B8] text-white'
           : 'border-[#D8E1EE] bg-white'
-      }`}
+        }`}
     >
       <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/20 bg-white/10">
         <Icon className={`h-4.5 w-4.5 ${highlight ? 'text-white' : 'text-[#C8D2DF]'}`} />
@@ -1251,7 +1361,7 @@ function KpiCard({
   );
 }
 
-function StatusRow({ label, value, colorClass, count }: { label: string; value: number; colorClass: string; count: number; [key: string]: any }) {
+function StatusRow({ label, value, colorClass, count }: { label: string; value: number; colorClass: string; count: number;[key: string]: any }) {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between text-xs font-medium text-[#36506F]">
@@ -1283,7 +1393,7 @@ function TrendSpark({ trend, monthlyHours }: { trend: Trend; monthlyHours?: numb
   );
 }
 
-function UtilizationRow({ label, value }: { label: string; value: number; [key: string]: any }) {
+function UtilizationRow({ label, value }: { label: string; value: number;[key: string]: any }) {
   return (
     <div>
       <div className="flex items-center justify-between text-xs font-semibold text-[#2E4766]">

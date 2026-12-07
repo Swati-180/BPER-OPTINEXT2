@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import UniversalDownloadButton from '../../components/common/UniversalDownloadButton';
 
 export default function OrganizationAssumptionsPage() {
   const user = loadAuthUser();
@@ -43,6 +44,7 @@ export default function OrganizationAssumptionsPage() {
   const [efficiencyFactor, setEfficiencyFactor] = useState<number>(0.35);
   const [costPerFteLakhs, setCostPerFteLakhs] = useState<number>(10);
   const [standardMonthlyHours, setStandardMonthlyHours] = useState<number>(160);
+  const [workingDaysPerMonth, setWorkingDaysPerMonth] = useState<number>(22);
   const [screeningThresholdHours, setScreeningThresholdHours] = useState<number>(26);
   const [keywords, setKeywords] = useState<string[]>(['automation', 'rpa', 'repeat']);
   const [newKeywordInput, setNewKeywordInput] = useState<string>('');
@@ -65,6 +67,7 @@ export default function OrganizationAssumptionsPage() {
       setEfficiencyFactor(data.scenarioAssumptions?.efficiencyFactor ?? 0.35);
       setCostPerFteLakhs(data.scenarioAssumptions?.costPerFteLakhs ?? 10);
       setStandardMonthlyHours(data.screeningSettings?.standardMonthlyHours ?? 160);
+      setWorkingDaysPerMonth(data.screeningSettings?.workingDaysPerMonth ?? 22);
       setScreeningThresholdHours(data.screeningSettings?.screeningThresholdHours ?? 26);
       setKeywords(data.screeningSettings?.screeningKeywords ?? ['automation', 'rpa', 'repeat']);
       setProcessMappings(Array.isArray(data.processCategoryMappings) ? data.processCategoryMappings : []);
@@ -144,6 +147,7 @@ export default function OrganizationAssumptionsPage() {
         },
         screeningSettings: {
           standardMonthlyHours: Number(standardMonthlyHours),
+          workingDaysPerMonth: Number(workingDaysPerMonth),
           screeningThresholdHours: Number(screeningThresholdHours),
           screeningKeywords: keywords,
         },
@@ -450,6 +454,17 @@ export default function OrganizationAssumptionsPage() {
               value={processSearchQuery}
               onChange={(e) => setProcessSearchQuery(e.target.value)}
               className="h-8 text-xs w-48 sm:w-64"
+            />
+            <UniversalDownloadButton
+              title="Major Process Classification"
+              tableData={processMappings
+                .filter(m => m.majorProcess.toLowerCase().includes(processSearchQuery.toLowerCase()))
+                .map(m => ({
+                  "Major Process": m.majorProcess,
+                  "Category": m.category,
+                  "Status": m.isCustom ? 'Custom' : 'Standard'
+                }))}
+              filename="major_process_classification"
             />
           </div>
         </div>

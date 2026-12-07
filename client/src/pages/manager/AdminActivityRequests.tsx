@@ -23,6 +23,7 @@ import {
   rejectActivityRequest,
   type ActivityRequestItem
 } from '../../lib/api';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 export default function AdminActivityRequests() {
   const [requests, setRequests] = useState<ActivityRequestItem[]>([]);
@@ -152,16 +153,33 @@ export default function AdminActivityRequests() {
           })}
         </div>
 
-        <form onSubmit={handleSearchSubmit} className="relative w-full sm:w-80">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search activity, employee, tower..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-9 pr-3 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <form onSubmit={handleSearchSubmit} className="relative w-full sm:w-80">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search activity, employee, tower..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-9 pr-3 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+          </form>
+          <UniversalDownloadButton
+            isChart={false}
+            title="Activity Change Requests Table"
+            filename="admin-activity-requests"
+            getData={() => requests.map(r => ({
+              'Employee Name': r.employeeId?.name || '—',
+              'Employee Email': r.employeeId?.email || '—',
+              'Requested Activity': r.activityName,
+              'Tower': r.tower,
+              'Process': r.process,
+              'Status': r.status,
+              'Justification': r.justification || '—',
+              'Requested Date': r.createdAt ? new Date(r.createdAt).toISOString() : ''
+            }))}
           />
-        </form>
+        </div>
       </div>
 
       {/* Requests Table */}

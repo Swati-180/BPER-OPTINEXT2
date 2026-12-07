@@ -9,8 +9,13 @@ const DEFAULT_SCENARIO_ASSUMPTIONS = {
 
 const DEFAULT_SCREENING_SETTINGS = {
   standardMonthlyHours: 160,
+  workingDaysPerMonth: 22,
   screeningThresholdHours: 26,
   screeningKeywords: ['automation', 'rpa', 'repeat']
+};
+
+const DEFAULT_INVITE_SETTINGS = {
+  expiryDays: 7
 };
 
 const DEFAULT_PROCESS_CATEGORY_MAPPINGS = [
@@ -88,6 +93,15 @@ const systemConfigSchema = new mongoose.Schema({
       }
     }
   },
+  inviteSettings: {
+    expiryDays: {
+      type: Number,
+      required: true,
+      default: DEFAULT_INVITE_SETTINGS.expiryDays,
+      min: 1,
+      max: 365
+    }
+  },
   processCategoryMappings: {
     type: [{
       majorProcess: {
@@ -124,6 +138,14 @@ const systemConfigSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
     default: null
+  },
+  bootstrapCompleted: {
+    type: Boolean,
+    default: false
+  },
+  completedAt: {
+    type: Date,
+    default: null
   }
 }, {
   collection: 'system_configs',
@@ -133,6 +155,7 @@ const systemConfigSchema = new mongoose.Schema({
 systemConfigSchema.statics.DEFAULT_ASSUMPTIONS_KEY = DEFAULT_ASSUMPTIONS_KEY;
 systemConfigSchema.statics.DEFAULT_SCENARIO_ASSUMPTIONS = DEFAULT_SCENARIO_ASSUMPTIONS;
 systemConfigSchema.statics.DEFAULT_SCREENING_SETTINGS = DEFAULT_SCREENING_SETTINGS;
+systemConfigSchema.statics.DEFAULT_INVITE_SETTINGS = DEFAULT_INVITE_SETTINGS;
 systemConfigSchema.statics.DEFAULT_PROCESS_CATEGORY_MAPPINGS = DEFAULT_PROCESS_CATEGORY_MAPPINGS;
 
 systemConfigSchema.statics.getDefaults = function() {
@@ -144,6 +167,7 @@ systemConfigSchema.statics.getDefaults = function() {
       screeningThresholdHours: DEFAULT_SCREENING_SETTINGS.screeningThresholdHours,
       screeningKeywords: [...DEFAULT_SCREENING_SETTINGS.screeningKeywords]
     },
+    inviteSettings: { ...DEFAULT_INVITE_SETTINGS },
     processCategoryMappings: DEFAULT_PROCESS_CATEGORY_MAPPINGS.map(m => ({ ...m })),
     isDefault: true,
     updatedAt: null,

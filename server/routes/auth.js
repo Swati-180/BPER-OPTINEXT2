@@ -13,9 +13,12 @@ const {
 	bulkUpdateUsers,
 	uploadUsers,
 } = require('../controllers/authController');
+const { bootstrapSuperAdmin } = require('../controllers/bootstrapController');
 const verifyToken = require('../middleware/verifyToken');
-const requireRoles = require('../middleware/roleAccess');
+const { resolveTenantScope } = require('../middleware/tenantContext');
+const { requireRolesOrProjectRole } = require('../middleware/tenantAuth');
 
+router.post('/bootstrap-super-admin', bootstrapSuperAdmin);
 router.post('/signup', register);
 router.post('/register', register);
 router.post('/request-access', requestAccess);
@@ -23,10 +26,11 @@ router.post('/login', login);
 router.get('/me', verifyToken, getMe);
 router.patch('/me', verifyToken, updateMe);
 router.post('/me/change-password', verifyToken, changeMyPassword);
-router.get('/users', verifyToken, requireRoles(['manager', 'admin']), getAllUsers);
-router.patch('/users/bulk', verifyToken, requireRoles(['manager', 'admin']), bulkUpdateUsers);
-router.post('/users/upload', verifyToken, requireRoles(['manager', 'admin']), uploadUsers);
-router.patch('/users/:id', verifyToken, requireRoles(['manager', 'admin']), updateUser);
-router.post('/users/:id/reset-password', verifyToken, requireRoles(['manager', 'admin']), resetUserPassword);
+router.post('/change-password', verifyToken, changeMyPassword);
+router.get('/users', verifyToken, resolveTenantScope({ required: false }), requireRolesOrProjectRole(['manager', 'admin', 'company_admin', 'super_admin'], ['project_admin']), getAllUsers);
+router.patch('/users/bulk', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager', 'admin', 'company_admin', 'super_admin'], ['project_admin']), bulkUpdateUsers);
+router.post('/users/upload', verifyToken, resolveTenantScope({ required: true }), requireRolesOrProjectRole(['manager', 'admin', 'company_admin', 'super_admin'], ['project_admin']), uploadUsers);
+router.patch('/users/:id', verifyToken, resolveTenantScope({ required: false }), requireRolesOrProjectRole(['manager', 'admin', 'company_admin', 'super_admin'], ['project_admin']), updateUser);
+router.post('/users/:id/reset-password', verifyToken, resolveTenantScope({ required: false }), requireRolesOrProjectRole(['manager', 'admin', 'company_admin', 'super_admin'], ['project_admin']), resetUserPassword);
 
 module.exports = router;

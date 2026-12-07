@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Download, Flag, Printer, X, FileSpreadsheet } from 'lucide-react';
-import { apiFetch, exportToCSV, exportToExcelClient } from '../../lib/api';
+import { apiFetch, decideWdtEditRequest, exportToCSV, exportToExcelClient } from '../../lib/api';
 import { loadAuthUser } from '../../lib/authStorage';
 import { TableLoadingRow, TablePageSkeleton } from '../../components/PortalSkeletons';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 import {
 	applyManagerReviewToSubmission,
 	loadBperSubmissions,
@@ -10,7 +11,7 @@ import {
 	type BperSubmissionRecord,
 } from '../employee/bperSubmissionStorage';
 
-type QueueTab = 'pending' | 'history';
+type QueueTab = 'pending' | 'edit_requests' | 'history';
 
 type PendingUserApproval = {
 	id: string;
@@ -35,6 +36,24 @@ function initialsOf(name: string) {
 		.slice(0, 2)
 		.map((part) => part[0]?.toUpperCase() ?? '')
 		.join('');
+}
+
+function getSubmissionAccountBadge(employeeId?: string, email?: string): { label: string; className: string } | null {
+	const empId = String(employeeId || '').trim().toUpperCase();
+	const normalizedEmail = String(email || '').trim().toLowerCase();
+	if (/^TEST-EMP-/i.test(empId) || normalizedEmail.endsWith('@optinext.test')) {
+		return {
+			label: 'Test Account',
+			className: 'border-amber-200 bg-amber-50 text-amber-800',
+		};
+	}
+	if (empId === 'BPER-999') {
+		return {
+			label: 'System / Manager Account',
+			className: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+		};
+	}
+	return null;
 }
 
 export default function FormsPage() {
@@ -167,7 +186,16 @@ export default function FormsPage() {
 		});
 	}, [allSubmissions]);
 
-	const activeQueue = activeTab === 'pending' ? pendingQueue : historyQueue;
+	const editRequestsQueue = useMemo(() => {
+		return allSubmissions.filter((item: any) => item.editRequest?.status === 'pending');
+	}, [allSubmissions]);
+
+	const activeQueue =
+		activeTab === 'pending'
+			? pendingQueue
+			: activeTab === 'edit_requests'
+				? editRequestsQueue
+				: historyQueue;
 
 	const selectedSummaryRecord = useMemo(() => {
 		if (!activeQueue.length) return null;
@@ -403,6 +431,17 @@ export default function FormsPage() {
 							</button>
 							<button
 								type="button"
+								onClick={() => setActiveTab('edit_requests')}
+								className={`flex-1 px-2 py-2.5 text-sm font-semibold transition-colors ${
+									activeTab === 'edit_requests'
+										? 'text-[#1A5BA7] border-b-3 border-[#1A5BA7] bg-white'
+										: 'text-[#8A9FB9] hover:text-[#5E7898]'
+								}`}
+							>
+								Edit Requests ({editRequestsQueue.length})
+							</button>
+							<button
+								type="button"
 								onClick={() => setActiveTab('history')}
 								className={`flex-1 px-3 py-2.5 text-sm font-semibold transition-colors ${
 									activeTab === 'history'
@@ -435,9 +474,23 @@ export default function FormsPage() {
 											<div className="h-8 w-8 rounded-full bg-[#E8EEF7] text-[#5C7597] text-xs font-bold flex items-center justify-center">
 												{initialsOf(record.employee.name)}
 											</div>
-											<div>
-												<p className="text-base font-bold text-[#102846]">{record.employee.name}</p>
+											<div className="min-w-0">
+												<p className="text-base font-bold text-[#102846] truncate">{record.employee.name}</p>
+												{(() => {
+													const badge = getSubmissionAccountBadge(record.employee.employeeId, record.employee.email);
+													return badge ? (
+														<span className={`mt-1 inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}>
+															{badge.label}
+														</span>
+													) : null;
+												})()}
 												<p className="text-xs font-semibold uppercase tracking-[0.13em] text-[#8CA0BA]">{record.employee.title || 'Employee'}</p>
+												{record.employee.employeeId && (
+													<p className="text-xs text-[#5D789A] mt-0.5">Employee ID: {record.employee.employeeId}</p>
+												)}
+												<p className="text-xs font-mono text-[#1C5FA8] mt-0.5 truncate" title={record.referenceId}>
+													Reference: {record.referenceId}
+												</p>
 											</div>
 										</div>
 
@@ -448,7 +501,12 @@ export default function FormsPage() {
 										</span>
 
 										<p className="mt-2 text-xs italic text-[#6F86A4] line-clamp-2">
-											{record.payload.rows[0]?.comments || 'Awaiting manager review comments.'}
+											{record.payload.rows[0]?.comments ||
+												(record.status === 'Approved'
+													? 'Final approval granted. Review completed.'
+													: record.status === 'Changes Requested'
+														? 'Changes are required from the employee.'
+														: 'Awaiting manager review.')}
 										</p>
 									</button>
 								))
@@ -462,9 +520,62 @@ export default function FormsPage() {
 								<div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-[#E1EAF6] flex-shrink-0">
 									<div>
 										<h2 className="text-2xl font-bold text-[#1C5FA8]">WDT Detailed Analysis</h2>
-										<p className="mt-1 text-sm text-[#5D789A]">Employee: {selectedRecord.employee.name}</p>
+										<p className="mt-1 text-sm text-[#5D789A]">
+											Employee: {selectedRecord.employee.name}
+											{selectedRecord.employee.employeeId ? ` (${selectedRecord.employee.employeeId})` : ''}
+											{(() => {
+												const badge = getSubmissionAccountBadge(selectedRecord.employee.employeeId, selectedRecord.employee.email);
+												return badge ? (
+													<span className={`ml-2 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}>
+														{badge.label}
+													</span>
+												) : null;
+											})()}
+											{' · '}
+											<span className="font-mono font-semibold text-[#1C5FA8]">Reference: {selectedRecord.referenceId}</span>
+											{' · '}
+											Status: <span className="font-semibold text-[#102846]">{selectedRecord.status}</span>
+										</p>
+										{(selectedRecord as any).editRequest?.status === 'pending' && (
+											<div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+												<p className="font-bold">Pending Edit Access Request</p>
+												<p className="mt-1"><span className="font-semibold">Reason:</span> {(selectedRecord as any).editRequest.reason}</p>
+												<p><span className="font-semibold">Target:</span> {(selectedRecord as any).editRequest.targetArea}</p>
+												<p><span className="font-semibold">Details:</span> {(selectedRecord as any).editRequest.details}</p>
+												<div className="mt-2.5 flex gap-2">
+													<button
+														type="button"
+														onClick={async () => {
+															const comment = window.prompt('Optional approval comment:') ?? '';
+															const res = await decideWdtEditRequest((selectedRecord as any)._id || selectedRecord.referenceId, { decision: 'approve', comment });
+															if (res.ok) {
+																const refreshed = await loadBperSubmissions();
+																if (Array.isArray(refreshed)) setAllSubmissions(refreshed);
+															}
+														}}
+														className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+													>
+														Grant Edit Access
+													</button>
+													<button
+														type="button"
+														onClick={async () => {
+															const comment = window.prompt('Optional rejection comment:') ?? '';
+															const res = await decideWdtEditRequest((selectedRecord as any)._id || selectedRecord.referenceId, { decision: 'reject', comment });
+															if (res.ok) {
+																const refreshed = await loadBperSubmissions();
+																if (Array.isArray(refreshed)) setAllSubmissions(refreshed);
+															}
+														}}
+														className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+													>
+														Reject Request
+													</button>
+												</div>
+											</div>
+										)}
 									</div>
-									<div className="flex gap-2">
+									<div className="flex items-center gap-2">
 										<button
 											type="button"
 											onClick={handlePrintSelectedRecord}
@@ -472,21 +583,21 @@ export default function FormsPage() {
 										>
 											<Printer className="h-4 w-4" />
 										</button>
-										<button
-											type="button"
-											onClick={handleExportExcelSelectedRecord}
-											title="Export WDT activities to Excel (.xlsx)"
-											className="h-9 w-9 rounded-lg border border-[#D2DEED] bg-white text-[#107C41] flex items-center justify-center hover:bg-[#F0FDF4] transition-colors shadow-2xs"
-										>
-											<FileSpreadsheet className="h-4 w-4" />
-										</button>
-										<button
-											type="button"
-											onClick={handleExportSelectedRecord}
-											className="h-9 w-9 rounded-lg border border-[#D2DEED] bg-white text-[#6D85A5] flex items-center justify-center hover:bg-[#F7FAFF]"
-										>
-											<Download className="h-4 w-4" />
-										</button>
+										<UniversalDownloadButton
+											isChart={false}
+											title={`WDT Activities (${selectedRecord.referenceId})`}
+											filename={`wdt-${selectedRecord.referenceId}`}
+											getData={() => selectedRows.map((r, i) => ({
+												'Sr No': i + 1,
+												'Process': r.process || r.majorProcess,
+												'Sub Process': r.subProcess || r.process,
+												'Monthly Hours': Number(r.timeTakenHoursPerMonth || 0).toFixed(1),
+												'Daily Volume': r.dailyVolume || 0,
+												'Frequency': r.frequency || 'Daily',
+												'Automation Potential': r.automationPotential || 'Medium',
+												'Comments': r.comments || ''
+											}))}
+										/>
 									</div>
 								</div>
 

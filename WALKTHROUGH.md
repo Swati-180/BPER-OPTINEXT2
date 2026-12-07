@@ -11,6 +11,9 @@ Access the platform using the institutional credentials now persisted in the pro
 *   **Employee Portal**:
     *   **Email**: `employee@bper.com`
     *   **Password**: `Employee@123`
+*   **Local development / in-memory fallback only** (seeded when MongoDB is unavailable outside production):
+    *   **Email**: `superadmin@bper.test`
+    *   **Password**: `Password123!`
 
 ## 2. Production Architecture
 The platform now operates on a modern, secure stack:

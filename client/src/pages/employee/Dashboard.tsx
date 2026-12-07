@@ -1,8 +1,9 @@
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, BookOpenCheck, CircleHelp, ClipboardCheck, FilePenLine } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { TableLoadingRow } from '../../components/PortalSkeletons';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 import {
   type BperSubmissionRecord,
   formatDateISO,
@@ -76,65 +77,70 @@ function activityStatusChipClass(status: 'Under Review' | 'Approved' | 'Changes 
 }
 
 export default function Dashboard() {
+  const recentActivityTableRef = useRef<HTMLDivElement>(null);
+  const statusCardRef = useRef<HTMLElement>(null);
   const [profile, setProfile] = useState<any>(null);
   const [submissions, setSubmissions] = useState<BperSubmissionRecord[]>([]);
   const [windowStatus, setWindowStatus] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
 
 
   useEffect(() => {
+    const controller = new AbortController();
+    let isActive = true;
+
     async function init() {
       setIsLoading(true);
+      setLoadError(null);
       try {
         const [profileRes, subsData, windowRes] = await Promise.all([
-          apiFetch('/auth/me'),
-          loadBperSubmissions(),
-          apiFetch('/wdt/window-status'),
+          apiFetch('/auth/me', { signal: controller.signal }),
+          loadBperSubmissions({ mine: true, signal: controller.signal }),
+          apiFetch('/wdt/window-status', { signal: controller.signal }),
         ]);
+
+        if (!isActive) return;
 
         const profileData = await profileRes.json();
 
+        if (!isActive) return;
+
         if (profileRes.ok) {
           setProfile(profileData);
-          // Backend already scopes results to the logged-in employee's own submissions,
-          // so no client-side filter needed (avoids subtle ID mismatch bugs).
           setSubmissions(Array.isArray(subsData) ? subsData : []);
+        } else {
+          setLoadError(
+            profileRes.status === 401
+              ? 'Authentication required. Please log in again.'
+              : 'Failed to load your profile and submission summary.'
+          );
         }
 
         if (windowRes.ok) {
-          setWindowStatus(await windowRes.json());
+          const wData = await windowRes.json();
+          if (isActive) setWindowStatus(wData);
         }
-      } catch (error) {
+      } catch (error: any) {
+        if (error?.name === 'AbortError' || !isActive) return;
         console.error('Dashboard init failed:', error);
+        setLoadError(error?.message || 'Failed to retrieve submissions. Please refresh the page.');
       } finally {
-        setIsLoading(false);
+        if (isActive) setIsLoading(false);
       }
     }
     init();
+
+    return () => {
+      isActive = false;
+      controller.abort();
+    };
   }, []);
 
-  const loginAt = useMemo(() => {
-    if (typeof window === 'undefined') return null;
-    return window.sessionStorage.getItem(LOGIN_SESSION_KEY);
-  }, []);
-
-  const loginAtEpoch = useMemo(() => {
-    if (!loginAt) return null;
-    const value = new Date(loginAt).getTime();
-    return Number.isNaN(value) ? null : value;
-  }, [loginAt]);
-
-  const filteredSubmissions = useMemo(
-    () =>
-      submissions.filter(
-        (item) => loginAtEpoch === null || new Date(item.submittedAt).getTime() >= loginAtEpoch
-      ),
-    [submissions, loginAtEpoch]
-  );
-
-  const latestSubmission = filteredSubmissions[0] ?? null;
-  const hasSubmission = filteredSubmissions.length > 0;
+  const filteredSubmissions = submissions;
+  const latestSubmission = submissions[0] ?? null;
+  const hasSubmission = submissions.length > 0;
   const latestStatus: 'Under Review' | 'Approved' | 'Changes Requested' | 'Submission Pending' =
     latestSubmission?.status ?? 'Submission Pending';
 
@@ -159,6 +165,11 @@ export default function Dashboard() {
           Hi {profile?.name || (profile?.user && profile.user.name) || 'User'}, submit from Forms to start this cycle. Once approved by manager, your deadline will be marked finished.
         </p>
       </div>
+      {loadError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
+          {loadError}
+        </div>
+      )}
 
       <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
         <article className="h-full min-h-72 rounded-2xl border border-[#D8E1EE] bg-white p-4 shadow-[0_4px_12px_rgba(15,40,86,0.06)] flex flex-col">
@@ -232,7 +243,7 @@ export default function Dashboard() {
                 <div
                   className="absolute inset-0 rounded-full"
                   style={{
-                    background: windowStatus?.isOpen 
+                    background: windowStatus?.isOpen
                       ? `conic-gradient(#1E5EAB ${((31 - new Date().getDate()) / 12) * 360}deg, #E0E9F5 0deg)`
                       : '#F59E0B',
                   }}
@@ -294,12 +305,28 @@ export default function Dashboard() {
             <h2 className="text-3xl font-bold text-[#0F1F3D]">Recent Activity</h2>
             <p className="text-sm text-[#5A7394]">Submission activity aligned with Form Status records</p>
           </div>
-          <Link to="/employee/status" className="text-[#1E5EAB] font-semibold hover:text-[#174D8F] transition-colors">
-            View Full Form Status
-          </Link>
+          <div className="flex items-center gap-3">
+            <UniversalDownloadButton
+              targetRef={recentActivityTableRef}
+              isChart={false}
+              title="Recent Activity Table"
+              filename="employee-recent-activity"
+              getData={() => filteredSubmissions.map((s, idx) => ({
+                'Sr No': idx + 1,
+                'Form ID': buildDashboardFormId(s.referenceId, s.employee.employeeId),
+                'Submitted Date': formatDateISO(s.submittedAt),
+                'Form Status': s.status,
+                'Pending From': s.pendingFrom,
+                'Comments': s.payload?.rows?.[0]?.comments || '—'
+              }))}
+            />
+            <Link to="/employee/status" className="text-[#1E5EAB] font-semibold hover:text-[#174D8F] transition-colors text-sm">
+              View Full Form Status
+            </Link>
+          </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        <div ref={recentActivityTableRef} className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full min-w-245 border-collapse text-left">
               <thead>

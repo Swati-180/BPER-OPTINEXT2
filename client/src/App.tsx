@@ -45,7 +45,8 @@ const CalculationCenter = lazy(() => import('./pages/manager/CalculationCenter')
 const WorkforceCapacityPlanning = lazy(() => import('./pages/manager/WorkforceCapacityPlanning'));
 const OrganizationAssumptions = lazy(() => import('./pages/manager/OrganizationAssumptions'));
 const UtilizationAnalysis = lazy(() => import('./pages/manager/UtilizationAnalysis'));
-const ManagerFitmentAnalytics = lazy(() => import('./pages/manager/FitmentAnalytics'));
+const SuperAdminDashboard = lazy(() => import('./pages/superadmin/SuperAdminDashboard'));
+const ProjectSelectionHub = lazy(() => import('./pages/admin/ProjectSelectionHub'));
 
 import Unauthorized from './pages/Unauthorized';
 import { clearActiveUnderReviewReferenceId } from './pages/employee/bperSubmissionStorage';
@@ -123,6 +124,9 @@ function LoginPage({ onLogin }: { onLogin: (user: AppAuthUser) => void }) {
         name: data.user.name,
         email: data.user.email,
         role: data.user.role as PortalRole,
+        mustChangePassword: Boolean(data.mustChangePassword || data.user?.mustChangePassword),
+        isProjectAdmin: Boolean(data.user.isProjectAdmin),
+        projectAdminProjectIds: Array.isArray(data.user.projectAdminProjectIds) ? data.user.projectAdminProjectIds : [],
         organization: data.user.organization || '',
         source: 'normal',
       };
@@ -135,9 +139,15 @@ function LoginPage({ onLogin }: { onLogin: (user: AppAuthUser) => void }) {
       saveAuthUser(nextUser);
 
       onLogin(nextUser);
-      if (nextUser.role === 'admin') {
-        navigate('/admin-portal', { replace: true });
+      if (nextUser.mustChangePassword) {
+        navigate('/auth/change-password', { replace: true });
+      } else if (nextUser.role === 'super_admin') {
+        navigate('/super-admin', { replace: true });
+      } else if (nextUser.role === 'admin') {
+        navigate('/admin/projects', { replace: true });
       } else if (nextUser.role === 'manager') {
+        navigate('/choose-portal', { replace: true });
+      } else if (nextUser.isProjectAdmin) {
         navigate('/choose-portal', { replace: true });
       } else {
         navigate('/employee-portal', { replace: true });
@@ -259,16 +269,193 @@ function LoginPage({ onLogin }: { onLogin: (user: AppAuthUser) => void }) {
 }
 
 
+function ForceChangePasswordPage({ user, onLogin, onLogout }: { user: AppAuthUser | null; onLogin: (u: AppAuthUser) => void; onLogout: () => void }) {
+  const navigate = useNavigate();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  if (!user) {
+    return <Navigate to="/auth/login" replace />;
+  }
+
+  if (!user.mustChangePassword) {
+    if (user.role === 'super_admin') return <Navigate to="/super-admin" replace />;
+    if (user.role === 'admin' || user.isProjectAdmin) return <Navigate to="/admin/projects" replace />;
+    if (user.role === 'manager') return <Navigate to="/choose-portal" replace />;
+    return <Navigate to="/employee-portal" replace />;
+  }
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!currentPassword) {
+      setError('Please enter your temporary password.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setError('New password must be different from your temporary password.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('New passwords do not match.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const token = typeof window !== 'undefined' ? window.localStorage.getItem('bper.auth.token') : null;
+      const res = await fetch(`${API_ENDPOINTS.AUTH}/me/change-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.message || 'Failed to update password.');
+      }
+
+      if (data?.token && typeof window !== 'undefined') {
+        window.localStorage.setItem('bper.auth.token', data.token);
+      }
+
+      const updatedUser: AppAuthUser = {
+        ...user,
+        name: data?.user?.name || user.name,
+        email: data?.user?.email || user.email,
+        role: (data?.user?.role || user.role) as PortalRole,
+        mustChangePassword: false,
+        isProjectAdmin: Boolean(data?.user?.isProjectAdmin ?? user.isProjectAdmin),
+        projectAdminProjectIds: Array.isArray(data?.user?.projectAdminProjectIds)
+          ? data.user.projectAdminProjectIds
+          : (user.projectAdminProjectIds || [])
+      };
+
+      saveAuthUser(updatedUser);
+      onLogin(updatedUser);
+
+      if (updatedUser.role === 'super_admin') {
+        navigate('/super-admin', { replace: true });
+      } else if (updatedUser.role === 'admin') {
+        navigate('/admin/projects', { replace: true });
+      } else if (updatedUser.role === 'manager' || updatedUser.isProjectAdmin) {
+        navigate('/choose-portal', { replace: true });
+      } else {
+        navigate('/employee-portal', { replace: true });
+      }
+    } catch (err: any) {
+      setError(err.message || 'Unable to change password.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[#165BAA]/5 p-4">
+      <Card className="w-full max-w-md border-none shadow-xl bg-card rounded-xl overflow-hidden">
+        <CardHeader className="space-y-1 pb-4 pt-6 px-7">
+          <div className="text-[11px] font-bold text-amber-700 uppercase tracking-wider">
+            Security Requirement
+          </div>
+          <CardTitle className="text-2xl font-bold text-[#1A1A1A]">Set Your Permanent Password</CardTitle>
+          <CardDescription className="text-xs text-[#666666]">
+            Your account ({user.email}) was created with a one-time temporary password. You must set your own permanent password before accessing any workspaces.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="px-7 pb-7">
+          {error && (
+            <Alert variant="destructive" className="mb-4 py-2 px-3 border-none bg-destructive/10 text-destructive">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription className="text-xs ml-2">{error}</AlertDescription>
+            </Alert>
+          )}
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-1">
+              <Label className="text-[11px] font-bold uppercase text-[#666666]">Temporary Password</Label>
+              <div className="relative">
+                <Input
+                  type={showPass ? 'text' : 'password'}
+                  value={currentPassword}
+                  onChange={e => setCurrentPassword(e.target.value)}
+                  placeholder="Enter temporary password"
+                  required
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] font-bold uppercase text-[#666666]">New Password (8+ chars)</Label>
+              <div className="relative">
+                <Input
+                  type={showPass ? 'text' : 'password'}
+                  value={newPassword}
+                  onChange={e => setNewPassword(e.target.value)}
+                  placeholder="Choose a strong new password"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass(!showPass)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] font-bold uppercase text-[#666666]">Confirm New Password</Label>
+              <Input
+                type={showPass ? 'text' : 'password'}
+                value={confirmPassword}
+                onChange={e => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter new password"
+                required
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={onLogout} className="text-xs h-10">
+                Sign Out
+              </Button>
+              <Button type="submit" disabled={submitting} className="flex-1 h-10 bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs font-bold">
+                {submitting ? 'Updating Password...' : 'Save Password & Continue'}
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 function ManagerChoosePortalRoute({ user }: { user: AppAuthUser | null }) {
   if (!user) {
     return <Navigate to="/auth/login" replace />;
   }
 
-  if (user.role === 'admin') {
-    return <Navigate to="/admin-portal" replace />;
+  if (user.mustChangePassword) {
+    return <Navigate to="/auth/change-password" replace />;
   }
 
-  if (user.role === 'employee') {
+  const role = String(user.role || '').toLowerCase();
+
+  if (role === 'super_admin') {
+    return <Navigate to="/super-admin" replace />;
+  }
+
+  if (role === 'admin') {
+    return <Navigate to="/admin/projects" replace />;
+  }
+
+  if (role === 'employee' && !user.isProjectAdmin) {
     return <Navigate to="/employee-portal" replace />;
   }
 
@@ -282,8 +469,20 @@ export default function App() {
     const handleAuthCleared = () => {
       setUser(null);
     };
+    const handlePasswordChangeRequired = () => {
+      setUser((prev) => {
+        if (!prev || prev.mustChangePassword) return prev;
+        const next = { ...prev, mustChangePassword: true };
+        saveAuthUser(next);
+        return next;
+      });
+    };
     window.addEventListener('bper:auth-cleared', handleAuthCleared);
-    return () => window.removeEventListener('bper:auth-cleared', handleAuthCleared);
+    window.addEventListener('bper:password-change-required', handlePasswordChangeRequired);
+    return () => {
+      window.removeEventListener('bper:auth-cleared', handleAuthCleared);
+      window.removeEventListener('bper:password-change-required', handlePasswordChangeRequired);
+    };
   }, []);
 
   const handleLogin = (userData: AppAuthUser) => {
@@ -318,13 +517,42 @@ export default function App() {
           element={<LoginPage onLogin={handleLogin} />}
         />
         <Route path="/auth/signup" element={<InviteSignupPage onLogin={handleLogin} />} />
+        <Route path="/auth/change-password" element={<ForceChangePasswordPage user={user} onLogin={handleLogin} onLogout={handleLogout} />} />
         <Route path="/register/invite/:token" element={<InviteRegistration />} />
+        <Route path="/register/:token" element={<InviteRegistration />} />
         <Route path="/choose-portal" element={<ManagerChoosePortalRoute user={user} />} />
+
+        {/* Super Admin Route */}
+        <Route
+          path="/super-admin/*"
+          element={
+            <ProtectedRoute user={user} allowedRoles={["super_admin"]}>
+              <Suspense fallback={<TablePageSkeleton rows={7} />}>
+                <SuperAdminDashboard onLogout={handleLogout} />
+              </Suspense>
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Company Admin / Project Admin Project Selection Hub (Super Admin has no operational/employee access) */}
+        <Route
+          path="/admin/projects"
+          element={
+            <ProtectedRoute user={user} allowedRoles={["admin", "project_admin"]}>
+              <Suspense fallback={<TablePageSkeleton rows={7} />}>
+                <ProjectSelectionHub user={user} onLogout={handleLogout} />
+              </Suspense>
+            </ProtectedRoute>
+          }
+        />
+
         <Route
           path="/employee-portal"
           element={
             user ? (
-              <Navigate to="/employee/dashboard" replace />
+              user.role === 'super_admin'
+                ? <Navigate to="/super-admin" replace />
+                : <Navigate to="/employee/dashboard" replace />
             ) : (
               <Navigate to="/auth/login" replace />
             )
@@ -337,8 +565,10 @@ export default function App() {
               user.role === 'manager'
                 ? <Navigate to="/manager/forms" replace />
                 : user.role === 'admin'
-                  ? <Navigate to="/admin/dashboard" replace />
-                  : <Navigate to="/employee-portal" replace />
+                  ? <Navigate to="/admin/projects" replace />
+                  : user.role === 'super_admin'
+                    ? <Navigate to="/super-admin" replace />
+                    : <Navigate to="/employee-portal" replace />
             ) : (
               <Navigate to="/auth/login" replace />
             )
@@ -348,9 +578,11 @@ export default function App() {
           path="/admin-portal"
           element={
             user ? (
-              user.role === 'admin'
-                ? <Navigate to="/admin/dashboard" replace />
-                : <Navigate to={user.role === 'manager' ? '/manager-portal' : '/employee-portal'} replace />
+              (user.role === 'admin' || user.isProjectAdmin)
+                ? <Navigate to="/admin/projects" replace />
+                : user.role === 'super_admin'
+                  ? <Navigate to="/super-admin" replace />
+                  : <Navigate to={user.role === 'manager' ? '/manager-portal' : '/employee-portal'} replace />
             ) : (
               <Navigate to="/auth/login" replace />
             )
@@ -362,21 +594,23 @@ export default function App() {
         <Route
           path="/employee/*"
           element={
-            <ProtectedRoute user={user} allowedRoles={["employee", "manager", "admin"]}>
-              <EmployeeLayout user={user} onLogout={handleLogout}>
-                <Suspense fallback={<TablePageSkeleton rows={7} />}>
-                  <Routes>
-                    <Route path="dashboard" element={<EmployeeDashboard />} />
-                    <Route path="profile" element={<EmployeeProfile />} />
-                    <Route path="form" element={<BPERForm />} />
-                    <Route path="form/:refId" element={<BPERForm />} />
-                    <Route path="status" element={<FormStatus />} />
-                    <Route path="activity-requests" element={<MyActivityRequests />} />
-                    <Route path="*" element={<Navigate to="dashboard" replace />} />
-                  </Routes>
-                </Suspense>
-              </EmployeeLayout>
-            </ProtectedRoute>
+            <div key={user?.id || user?.employeeId || 'anon'} className="contents">
+              <ProtectedRoute user={user} allowedRoles={["employee", "manager", "admin"]}>
+                <EmployeeLayout user={user} onLogout={handleLogout}>
+                  <Suspense fallback={<TablePageSkeleton rows={7} />}>
+                    <Routes>
+                      <Route path="dashboard" element={<EmployeeDashboard />} />
+                      <Route path="profile" element={<EmployeeProfile />} />
+                      <Route path="form" element={<BPERForm />} />
+                      <Route path="form/:refId" element={<BPERForm />} />
+                      <Route path="status" element={<FormStatus />} />
+                      <Route path="activity-requests" element={<MyActivityRequests />} />
+                      <Route path="*" element={<Navigate to="/employee/dashboard" replace />} />
+                    </Routes>
+                  </Suspense>
+                </EmployeeLayout>
+              </ProtectedRoute>
+            </div>
           }
         />
 
@@ -401,17 +635,17 @@ export default function App() {
           }
         />
 
-        {/* Admin Routes */}
+        {/* Admin, Project Admin & Super Admin Read-Only Workspace Routes */}
         <Route
           path="/admin/*"
           element={
-            <ProtectedRoute user={user} allowedRoles={["admin"]}>
+            <ProtectedRoute user={user} allowedRoles={["admin", "project_admin", "super_admin"]}>
               <ManagerLayout user={user} onLogout={handleLogout}>
                 <Suspense fallback={<TablePageSkeleton rows={7} />}>
                   <Routes>
                     <Route path="dashboard" element={<ManagerDashboard />} />
                     <Route path="all-records" element={<ManagerForms />} />
-                    <Route path="users" element={<ManagerUsers />} />
+                    <Route path="users" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <ManagerUsers />} />
                     <Route path="forms" element={<ManagerForms />} />
                     <Route path="wdt-analytics" element={<ManagerWDTAnalytics />} />
                     <Route path="workforce-capacity" element={<WorkforceCapacityPlanning />} />
@@ -423,10 +657,9 @@ export default function App() {
                     <Route path="taxonomy" element={<Navigate to="/admin/process-operations?tab=taxonomy" replace />} />
                     <Route path="audit-logs" element={<Navigate to="/admin/process-operations?tab=audit" replace />} />
                     <Route path="api-debug" element={<APIDebug />} />
-                    <Route path="my-profile" element={<PersonalProfile />} />
-                    <Route path="employee-invites" element={<EmployeeInvites />} />
-                    <Route path="fitment-scorer" element={<ManagerFitmentAnalytics />} />
-                    <Route path="fitment" element={<ManagerFitmentAnalytics />} />
+                    <Route path="my-profile" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <PersonalProfile />} />
+                    <Route path="employee-invites" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <EmployeeInvites />} />
+                    <Route path="fitment-scorer" element={<DeepAnalysis />} />
                     <Route path="process-analytics" element={<ProcessOperationsHub />} />
                     <Route path="employee-360" element={<PersonalProfile />} />
                     <Route path="calculation-center" element={<CalculationCenter />} />

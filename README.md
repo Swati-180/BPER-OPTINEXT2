@@ -138,8 +138,10 @@ MONGODB_URI=<your_mongodb_connection_string>
 JWT_SECRET=<your_strong_jwt_secret>
 PORT=5000
 NODE_ENV=development
-GMAIL_USER=<your_gmail@gmail.com>
-GMAIL_APP_PASSWORD=<your_gmail_app_password>
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=<your_gmail@gmail.com>
+SMTP_PASS=<your_gmail_app_password>
 FRONTEND_URL=http://localhost:3001
 ```
 
@@ -175,8 +177,8 @@ Frontend default URL: `http://localhost:3000`
 - `JWT_SECRET`: Secret key used to sign JWT tokens.
 - `PORT`: API port (default: `5000`).
 - `NODE_ENV`: Runtime mode.
-- `GMAIL_USER`: Gmail address used to send platform emails (WDT notifications, employee invites).
-- `GMAIL_APP_PASSWORD`: Gmail App Password for SMTP (requires 2-Step Verification on the Google account).
+- `SMTP_USER`: Gmail address used to send platform emails (WDT notifications, employee invites).
+- `SMTP_PASS`: Gmail App Password for SMTP (requires 2-Step Verification on the Google account). `SMTP_HOST` defaults to `smtp.gmail.com`.
 - `FRONTEND_URL`: Public frontend URL used in email links (default: `http://localhost:3001`).
 
 ### Client (`client/.env`)
@@ -194,17 +196,24 @@ npm run seed
 
 Quick sign-in credentials:
 
-1. Name: QG Admin  
+1. Name: Super Administrator  
+   Email: superadmin@bper.test  
+   Password: Password123!  
+   Role: super_admin (super admin portal access)
+
+2. Name: QG Admin  
    Email: admin@BPER.com  
    Password: Admin@123  
    Role: admin (manager portal access)
 
-2. Name: QG Employee  
+3. Name: QG Employee  
    Email: employee@bper.com  
    Password: Employee@123  
    Role: employee
 
-Use seeded accounts only for local development/testing.
+The same super admin account is seeded automatically when the app falls back
+to an in-memory database after the primary MongoDB connection fails (non-production
+only). Use seeded accounts only for local development/testing.
 
 ## API Surface (High Level)
 
@@ -239,8 +248,8 @@ Do not commit credentials or secrets to source control.
 | `NODE_ENV` | Yes | Set to `production` |
 | `CORS_ORIGIN` | Yes | Deployed frontend URL (e.g. `https://your-app.vercel.app`) |
 | `FRONTEND_URL` | Yes | Same frontend URL — used in email links |
-| `GMAIL_USER` | For email | Gmail sender address |
-| `GMAIL_APP_PASSWORD` | For email | Gmail App Password |
+| `SMTP_USER` | For email | Gmail sender address |
+| `SMTP_PASS` | For email | Gmail App Password |
 
 **Frontend** (Vercel / Azure Static Web Apps):
 

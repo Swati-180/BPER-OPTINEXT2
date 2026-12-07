@@ -1,0 +1,65 @@
+name: BPER Controlled Traffic Rollout
+
+on:
+  workflow_dispatch:
+    inputs:
+      rev43_weight:
+        description: 'Traffic weight for Revision 43 (e.g. 5 for canary, 100 for full rollout, 0 for rollback)'
+        required: true
+        default: '5'
+      rev39_weight:
+        description: 'Traffic weight for Revision 39 (rollback target)'
+        required: true
+        default: '95'
+
+env:
+  CONTAINER_APP_NAME: bper-backend
+  CONTAINER_APP_RESOURCE_GROUP: bper-rg
+
+jobs:
+  rollout-traffic:
+    name: Shift Traffic Between Revisions
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Pre-Shift Traffic State Inspection
+        run: |
+          set -euo pipefail
+          echo "================================================================"
+          echo "              PRE-SHIFT TRAFFIC CONFIGURATION                   "
+          echo "================================================================"
+          az containerapp show \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
+            --query "properties.configuration.ingress.traffic" \
+            -o json
+
+      - name: Apply Traffic Allocation
+        run: |
+          set -euo pipefail
+          W43="${{ github.event.inputs.rev43_weight }}"
+          W39="${{ github.event.inputs.rev39_weight }}"
+          echo "Applying traffic allocation: Revision 43 = ${W43}%, Revision 39 = ${W39}%..."
+          
+          az containerapp ingress traffic set \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
+            --revision-weight "bper-backend--0000043=${W43}" "bper-backend--0000039=${W39}"
+
+      - name: Post-Shift Traffic State Verification
+        run: |
+          set -euo pipefail
+          echo "================================================================"
+          echo "              POST-SHIFT TRAFFIC CONFIGURATION                  "
+          echo "================================================================"
+          TRAFFIC=$(az containerapp show \
+            -n "$CONTAINER_APP_NAME" \
+            -g "$CONTAINER_APP_RESOURCE_GROUP" \
+            --query "properties.configuration.ingress.traffic" \
+            -o json)
+          echo "$TRAFFIC"

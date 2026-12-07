@@ -7,7 +7,8 @@
     "start": "node index.js",
     "dev": "nodemon index.js",
     "seed": "node seed_bper.js",
-    "verify:reports": "node verify_reports.js"
+    "verify:reports": "node verify_reports.js",
+    "db:drop-legacy-email-index": "node scripts/drop_legacy_email_unique_index.js"
   },
   "dependencies": {
     "@xenova/transformers": "^2.17.2",

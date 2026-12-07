@@ -5,7 +5,7 @@
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 import * as XLSX from 'xlsx';
-import { clearAuthUser } from './authStorage';
+import { clearAuthUser, loadAuthUser, loadTenantContext } from './authStorage';
 import { queryCache, DEFAULT_STALE_TIME_MS, STATIC_STALE_TIME_MS, type QueryCacheOptions } from './queryCache';
 
 const BASE_URL = `${API_BASE_URL}/api`;
@@ -23,10 +23,16 @@ function debouncedClearAuth() {
 
 export async function apiFetch(endpoint: string, options: RequestInit = {}) {
   const token = localStorage.getItem('bper.auth.token');
+  const tenant = loadTenantContext();
+  const authUser = loadAuthUser();
+  const companyId = tenant?.companyId || (authUser as any)?.companyId;
+  const projectId = tenant?.projectId || (authUser as any)?.projectId;
   
   const headers = {
     'Content-Type': 'application/json',
     ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+    ...(companyId ? { 'x-company-id': companyId } : {}),
+    ...(projectId ? { 'x-project-id': projectId } : {}),
     ...options.headers,
   };
 
@@ -39,6 +45,32 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
       console.warn(`API 401 on ${endpoint}: Session expired or unauthorized.`);
       debouncedClearAuth();
       throw new Error('Unauthorized');
+    }
+
+    if (response.status === 403 && token && typeof window !== 'undefined') {
+      response
+        .clone()
+        .json()
+        .then((errData: any) => {
+          if (errData?.code === 'PASSWORD_CHANGE_REQUIRED') {
+            window.dispatchEvent(new CustomEvent('bper:password-change-required'));
+            return;
+          }
+          if (!tenant?.projectId) return;
+          const msg = String(errData?.message || '').toLowerCase();
+          if (
+            msg.includes('membership in this project') ||
+            msg.includes('project admin access in this company has been revoked') ||
+            msg.includes('project is archived')
+          ) {
+            window.dispatchEvent(
+              new CustomEvent('bper:project-access-revoked', {
+                detail: { projectId: tenant.projectId, message: errData?.message },
+              })
+            );
+          }
+        })
+        .catch(() => null);
     }
 
     return response;
@@ -381,6 +413,23 @@ export function exportToExcelClient(data: any[], filename: string, headers?: str
     XLSX.utils.sheet_add_aoa(ws, [headers], { origin: 'A1' });
   }
 
+  const colKeys = headers && headers.length > 0 ? headers : Object.keys(data[0] || {});
+  ws['!cols'] = colKeys.map((key) => {
+    let maxLen = key.length;
+    for (const row of data) {
+      const val = row?.[key];
+      const len = val === null || val === undefined ? 0 : String(val).length;
+      if (len > maxLen) maxLen = len;
+    }
+    return { wch: Math.min(44, Math.max(14, maxLen + 4)) };
+  });
+
+  if (ws['!ref']) {
+    ws['!autofilter'] = { ref: ws['!ref'] };
+  }
+  (ws as any)['!views'] = [{ state: 'frozen', xSplit: 0, ySplit: 1, topLeftCell: 'A2', activePane: 'bottomLeft' }];
+  ws['!rows'] = [{ hpt: 24 }];
+
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
 
@@ -531,8 +580,12 @@ export interface OrganizationAssumptions {
   };
   screeningSettings: {
     standardMonthlyHours: number;
+    workingDaysPerMonth?: number;
     screeningThresholdHours: number;
     screeningKeywords: string[];
+  };
+  inviteSettings?: {
+    expiryDays: number;
   };
   processCategoryMappings?: ProcessCategoryMapping[];
   unmappedProcesses?: string[];
@@ -548,8 +601,12 @@ export interface UpdateAssumptionsPayload {
   };
   screeningSettings?: {
     standardMonthlyHours?: number;
+    workingDaysPerMonth?: number;
     screeningThresholdHours?: number;
     screeningKeywords?: string[];
+  };
+  inviteSettings?: {
+    expiryDays?: number;
   };
   processCategoryMappings?: ProcessCategoryMapping[];
   unmappedProcesses?: string[];
@@ -573,3 +630,64 @@ export async function updateOrganizationAssumptions(
 }
 
 export { queryCache };
+
+export interface WdtFormDraftData {
+  _id?: string;
+  currentStep: number;
+  payload: any;
+  clientUpdatedAt: number;
+  updatedAt?: string;
+}
+
+export async function getWdtDraft(month?: number, year?: number): Promise<WdtFormDraftData | null> {
+  const qs = month && year ? `?month=${month}&year=${year}` : '';
+  const res = await apiFetch(`/wdt/draft${qs}`);
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  return data?.draft || null;
+}
+
+export async function saveWdtDraft(draft: {
+  currentStep: number;
+  payload: any;
+  clientUpdatedAt: number;
+  month?: number;
+  year?: number;
+}): Promise<{ ok: boolean; status: number; draft?: WdtFormDraftData; message?: string }> {
+  const res = await apiFetch('/wdt/draft', {
+    method: 'PUT',
+    body: JSON.stringify(draft),
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, draft: data?.draft, message: data?.message };
+}
+
+export async function deleteWdtDraft(month?: number, year?: number): Promise<boolean> {
+  const qs = month && year ? `?month=${month}&year=${year}` : '';
+  const res = await apiFetch(`/wdt/draft${qs}`, { method: 'DELETE' });
+  return res.ok;
+}
+
+export async function requestWdtEditAccess(
+  submissionId: string,
+  payload: { reason: string; targetArea: string; details: string }
+): Promise<{ ok: boolean; status: number; message?: string; submission?: any }> {
+  const res = await apiFetch(`/wdt/${encodeURIComponent(submissionId)}/request-edit`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, message: data?.message, submission: data?.submission };
+}
+
+export async function decideWdtEditRequest(
+  submissionId: string,
+  payload: { decision: 'approve' | 'reject'; comment?: string }
+): Promise<{ ok: boolean; status: number; message?: string; submission?: any }> {
+  const res = await apiFetch(`/wdt/${encodeURIComponent(submissionId)}/decide-edit`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, message: data?.message, submission: data?.submission };
+}

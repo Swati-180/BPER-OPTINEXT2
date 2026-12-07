@@ -3,6 +3,7 @@ const WDTSubmission = require('../models/WDTSubmission');
 const auditLogger = require('../utils/auditLogger');
 const { invalidateAssumptionsCache } = require('../services/assumptionsService');
 const { SYSTEM_TEST_ACCOUNT_IDS } = require('../utils/gradeStandardizer');
+const { normalizeExpiryDays } = require('../utils/inviteExpiry');
 
 function formatConfigResponse(doc, unmappedProcesses = []) {
   if (!doc) return { ...SystemConfig.getDefaults(), unmappedProcesses };
@@ -15,10 +16,14 @@ function formatConfigResponse(doc, unmappedProcesses = []) {
     },
     screeningSettings: {
       standardMonthlyHours: plain.screeningSettings?.standardMonthlyHours ?? SystemConfig.DEFAULT_SCREENING_SETTINGS.standardMonthlyHours,
+      workingDaysPerMonth: plain.screeningSettings?.workingDaysPerMonth ?? SystemConfig.DEFAULT_SCREENING_SETTINGS.workingDaysPerMonth,
       screeningThresholdHours: plain.screeningSettings?.screeningThresholdHours ?? SystemConfig.DEFAULT_SCREENING_SETTINGS.screeningThresholdHours,
       screeningKeywords: Array.isArray(plain.screeningSettings?.screeningKeywords)
         ? plain.screeningSettings.screeningKeywords
         : [...SystemConfig.DEFAULT_SCREENING_SETTINGS.screeningKeywords]
+    },
+    inviteSettings: {
+      expiryDays: normalizeExpiryDays(plain.inviteSettings?.expiryDays)
     },
     processCategoryMappings: Array.isArray(plain.processCategoryMappings) && plain.processCategoryMappings.length > 0
       ? plain.processCategoryMappings.map(m => ({
@@ -74,11 +79,11 @@ async function getAssumptions(req, res) {
 
 async function updateAssumptions(req, res) {
   try {
-    const { scenarioAssumptions, screeningSettings, processCategoryMappings } = req.body || {};
+    const { scenarioAssumptions, screeningSettings, processCategoryMappings, inviteSettings } = req.body || {};
 
-    if (!scenarioAssumptions && !screeningSettings && !processCategoryMappings) {
+    if (!scenarioAssumptions && !screeningSettings && !processCategoryMappings && !inviteSettings) {
       return res.status(400).json({
-        message: 'Request body must contain scenarioAssumptions, screeningSettings, or processCategoryMappings'
+        message: 'Request body must contain scenarioAssumptions, screeningSettings, processCategoryMappings, or inviteSettings'
       });
     }
 
@@ -127,6 +132,16 @@ async function updateAssumptions(req, res) {
         updates['screeningSettings.standardMonthlyHours'] = smh;
       }
 
+      if (screeningSettings.workingDaysPerMonth !== undefined) {
+        const wd = Number(screeningSettings.workingDaysPerMonth);
+        if (!Number.isFinite(wd) || wd < 1 || wd > 31) {
+          return res.status(400).json({
+            message: 'workingDaysPerMonth must be a finite number between 1 and 31 days'
+          });
+        }
+        updates['screeningSettings.workingDaysPerMonth'] = wd;
+      }
+
       if (screeningSettings.screeningThresholdHours !== undefined) {
         const sth = Number(screeningSettings.screeningThresholdHours);
         if (!Number.isFinite(sth) || sth < 0 || sth > 744) {
@@ -157,7 +172,26 @@ async function updateAssumptions(req, res) {
       }
     }
 
-    // 3. Validate processCategoryMappings if provided
+    // 3. Validate inviteSettings if provided (Super Admin only)
+    if (inviteSettings !== undefined) {
+      const actorRole = String(req.user?.role || '').toLowerCase();
+      if (actorRole !== 'super_admin' && actorRole !== 'superadmin') {
+        return res.status(403).json({ message: 'Only Super Admin can change invite expiry settings.' });
+      }
+      if (typeof inviteSettings !== 'object' || inviteSettings === null || Array.isArray(inviteSettings)) {
+        return res.status(400).json({ message: 'inviteSettings must be an object' });
+      }
+
+      if (inviteSettings.expiryDays !== undefined) {
+        const days = Number(inviteSettings.expiryDays);
+        if (!Number.isInteger(days) || days < 1 || days > 365) {
+          return res.status(400).json({ message: 'inviteSettings.expiryDays must be an integer between 1 and 365 days' });
+        }
+        updates['inviteSettings.expiryDays'] = days;
+      }
+    }
+
+    // 4. Validate processCategoryMappings if provided
     if (processCategoryMappings !== undefined) {
       if (!Array.isArray(processCategoryMappings)) {
         return res.status(400).json({ message: 'processCategoryMappings must be an array' });
@@ -260,6 +294,7 @@ async function updateAssumptions(req, res) {
               $set: {
                 scenarioAssumptions: existingDoc.scenarioAssumptions,
                 screeningSettings: existingDoc.screeningSettings,
+                ...(existingDoc.inviteSettings && { inviteSettings: existingDoc.inviteSettings }),
                 updatedBy: existingDoc.updatedBy,
                 updatedAt: existingDoc.updatedAt
               }

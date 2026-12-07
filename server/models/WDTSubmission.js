@@ -1,7 +1,23 @@
 const mongoose = require('mongoose');
+const { calculateMonthlyHours, DEFAULT_STANDARD_MONTHLY_HOURS } = require('../utils/workloadCalculations');
 
 const wdtSubmissionSchema = new mongoose.Schema({
+  companyId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Company',
+    default: null,
+    index: true
+  },
+  projectId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Project',
+    default: null,
+    index: true
+  },
   referenceId: { type: String, required: true, unique: true },
+  submittedByUserId: { type: String, default: undefined, index: true },
+  idempotencyKey: { type: String, default: undefined },
+  idempotencyPayloadHash: { type: String, default: undefined },
   batchId: { type: String, index: true },
   reportingPeriod: { type: String, index: true }, // e.g. '2026-10'
   importedAt: { type: Date, default: Date.now },
@@ -59,7 +75,18 @@ const wdtSubmissionSchema = new mongoose.Schema({
     managerName: String,
     status: String,
     comment: String
-  }]
+  }],
+  editRequest: {
+    status: { type: String, enum: ['none', 'pending', 'approved', 'rejected'], default: 'none' },
+    reason: { type: String, default: '' },
+    targetArea: { type: String, default: '' },
+    details: { type: String, default: '' },
+    requestedAt: { type: Date },
+    requestedBy: { type: String, default: '' },
+    decidedAt: { type: Date },
+    decidedBy: { type: String, default: '' },
+    decisionComment: { type: String, default: '' }
+  }
 }, { timestamps: true });
 
 wdtSubmissionSchema.pre('save', async function(next) {
@@ -77,7 +104,7 @@ wdtSubmissionSchema.pre('save', async function(next) {
   this.payload.rows.forEach(row => {
     // Total Hours = (Monthly Volume * Time per Transaction) / 60
     if (row.volumesMonthly && row.timePerTransactionMinutes) {
-      row.timeTakenHoursPerMonth = (row.volumesMonthly * row.timePerTransactionMinutes) / 60;
+      row.timeTakenHoursPerMonth = calculateMonthlyHours(row.volumesMonthly, row.timePerTransactionMinutes);
     }
     
     // FTE = Activity Hours / Standard Hours
@@ -122,5 +149,49 @@ wdtSubmissionSchema.pre('save', async function(next) {
 
   next();
 });
+
+wdtSubmissionSchema.pre('validate', function (next) {
+  const hasAnyIdemField =
+    this.idempotencyKey !== undefined ||
+    this.idempotencyPayloadHash !== undefined;
+
+  if (!hasAnyIdemField) {
+    return next();
+  }
+
+  if (typeof this.submittedByUserId !== 'string' || this.submittedByUserId.trim().length === 0) {
+    this.invalidate('submittedByUserId', 'submittedByUserId is required for idempotent submissions.');
+  }
+  if (!this.companyId || !mongoose.Types.ObjectId.isValid(this.companyId)) {
+    this.invalidate('companyId', 'Valid companyId ObjectId is required for idempotent submissions.');
+  }
+  if (!this.projectId || !mongoose.Types.ObjectId.isValid(this.projectId)) {
+    this.invalidate('projectId', 'Valid projectId ObjectId is required for idempotent submissions.');
+  }
+  if (typeof this.idempotencyKey !== 'string' || this.idempotencyKey.trim().length === 0) {
+    this.invalidate('idempotencyKey', 'idempotencyKey is required for idempotent submissions.');
+  }
+  if (
+    typeof this.idempotencyPayloadHash !== 'string' ||
+    !/^v1:[a-f0-9]{64}$/i.test(this.idempotencyPayloadHash)
+  ) {
+    this.invalidate('idempotencyPayloadHash', 'idempotencyPayloadHash must be a valid v1 SHA-256 hash.');
+  }
+
+  return next();
+});
+
+wdtSubmissionSchema.index(
+  { submittedByUserId: 1, companyId: 1, projectId: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      submittedByUserId: { $type: 'string' },
+      companyId: { $type: 'objectId' },
+      projectId: { $type: 'objectId' },
+      idempotencyKey: { $type: 'string' },
+    },
+  }
+);
 
 module.exports = mongoose.model('WDTSubmission', wdtSubmissionSchema);

@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, BarChart3, BriefcaseBusiness, Clock3, Download, Filter, Layers3, TrendingUp, UserRound } from 'lucide-react';
 import { downloadExcel, getUtilizationReport } from '../../lib/api';
+import { calculateFte } from '../../utils/workloadCalculations';
 import { formatDateISO } from '../employee/bperSubmissionStorage';
 import { DashboardSkeleton } from '../../components/PortalSkeletons';
 import { FTEBandChart } from '../../components/charts/FTECharts';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 type DepartmentFilter = 'All Departments' | string;
 
@@ -67,6 +69,9 @@ function getStatusClass(status: 'Under Review' | 'Approved' | 'Changes Requested
 }
 
 export default function WDTAnalyticsPage() {
+  const categoryChartRef = useRef<HTMLElement>(null);
+  const frequencyChartRef = useRef<HTMLElement>(null);
+  const submissionsTableRef = useRef<HTMLElement>(null);
   const [departmentFilter, setDepartmentFilter] = useState<DepartmentFilter>('All Departments');
   const [report, setReport] = useState<UtilizationReport | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -107,10 +112,12 @@ export default function WDTAnalyticsPage() {
     }, 120_000);
 
     window.addEventListener('bper:data-updated', refreshOnDataUpdate as EventListener);
+    window.addEventListener('bper:assumptions-updated', refreshOnDataUpdate as EventListener);
 
     return () => {
       window.clearInterval(refreshInterval);
       window.removeEventListener('bper:data-updated', refreshOnDataUpdate as EventListener);
+      window.removeEventListener('bper:assumptions-updated', refreshOnDataUpdate as EventListener);
     };
   }, [departmentFilter]);
 
@@ -165,12 +172,12 @@ export default function WDTAnalyticsPage() {
   const coreSupportTotal = safeNumber(coreSupport.totalHours) || coreHours + supportHours;
   const corePercent = coreSupportTotal === 0 ? 0 : (coreHours / coreSupportTotal) * 100;
   const supportPercent = coreSupportTotal === 0 ? 0 : (supportHours / coreSupportTotal) * 100;
-  const totalFte = coreSupportTotal / 160;
+  const totalFte = calculateFte(coreSupportTotal);
 
   // Build per-employee FTE data for band chart (using full named employee population if provided by API)
   const employeeFteData = Array.isArray(report?.charts?.employeeFteData) && report!.charts!.employeeFteData!.length > 0
     ? report!.charts!.employeeFteData!
-    : byEmployee.map(item => ({ label: item.label, fte: safeNumber(item.hours) / 160 }));
+    : byEmployee.map(item => ({ label: item.label, fte: calculateFte(safeNumber(item.hours)) }));
 
   async function handleExcelDownload() {
     setIsDownloading(true);
@@ -268,10 +275,10 @@ export default function WDTAnalyticsPage() {
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <KpiCard icon={Clock3} label="Total Hours" value={safeNumber(summary.totalHours).toFixed(2)} helper="Total Organizational Workload" />
-          <KpiCard icon={TrendingUp} label="Total FTE" value={totalFte.toFixed(2)} helper="Total Workload ÷ 160h baseline" />
-          <KpiCard icon={BriefcaseBusiness} label="Recorded Profiles" value={String(safeNumber(summary.totalSubmissions))} helper="248 Filled + 78 Vacant" />
+          <KpiCard icon={TrendingUp} label="Total FTE" value={calculateFte(safeNumber(summary.totalHours), Number(report?.standardMonthlyHours || (report as any)?.assumptions?.standardMonthlyHours || (report as any)?.summary?.standardMonthlyHours || 160)).toFixed(2)} helper={`Total Workload ÷ ${Number(report?.standardMonthlyHours || (report as any)?.assumptions?.standardMonthlyHours || (report as any)?.summary?.standardMonthlyHours || 160)}h baseline`} />
+          <KpiCard icon={BriefcaseBusiness} label="Recorded Profiles" value={String(safeNumber(summary.totalSubmissions))} helper={`${safeNumber((report as any)?.collectionStatus?.recordedProfiles?.filledCount, safeNumber(summary.totalStaff))} Filled · ${safeNumber((report as any)?.collectionStatus?.recordedProfiles?.vacantCount, safeNumber(summary.vacantPositions))} Vacant`} />
           <KpiCard icon={BarChart3} label="Avg Hours / Profile" value={safeNumber(summary.avgHoursPerSubmission).toFixed(1)} helper="Operational workload average" />
-          <KpiCard icon={Layers3} label="Employee Approval Rate" value={`${safeNumber(summary.approvalRatePct)}%`} helper="248 approved / 248 filled staff (78 vacancies separate)" />
+          <KpiCard icon={Layers3} label="Employee Approval Rate" value={`${safeNumber(summary.approvalRatePct)}%`} helper={`${safeNumber((report as any)?.collectionStatus?.recordedProfiles?.filledCount, safeNumber(summary.totalStaff))} filled staff (${safeNumber((report as any)?.collectionStatus?.recordedProfiles?.vacantCount, safeNumber(summary.vacantPositions))} vacancies)`} />
         </div>
       </section>
 
@@ -341,31 +348,33 @@ export default function WDTAnalyticsPage() {
             <div className="rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] p-3 text-center">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#0284C7]">WDT Profiles Recorded</p>
               <p className="mt-1 text-2xl font-extrabold text-[#0369A1]">
-                {(report as any)?.collectionStatus?.recordedProfiles?.count ?? 326}
+                {(report as any)?.collectionStatus?.recordedProfiles?.count ?? safeNumber(summary.totalSubmissions)}
               </p>
-              <p className="mt-0.5 text-[10px] text-[#0284C7]">248 Filled · 78 Vacant</p>
+              <p className="mt-0.5 text-[10px] text-[#0284C7]">
+                {safeNumber((report as any)?.collectionStatus?.recordedProfiles?.filledCount, safeNumber(summary.totalStaff))} Filled · {safeNumber((report as any)?.collectionStatus?.recordedProfiles?.vacantCount, safeNumber(summary.vacantPositions))} Vacant
+              </p>
               <p className="mt-1 text-[11px] font-bold text-[#0284C7]">
-                {(report as any)?.collectionStatus?.recordedProfiles?.pct ?? 65.2}%
+                {(report as any)?.collectionStatus?.recordedProfiles?.pct ?? 0}%
               </p>
             </div>
             <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-3 text-center">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#059669]">Filled Employee Profiles</p>
               <p className="mt-1 text-2xl font-extrabold text-[#047857]">
-                {(report as any)?.collectionStatus?.filledEmployees?.count ?? 248}
+                {(report as any)?.collectionStatus?.filledEmployees?.count ?? safeNumber(summary.totalStaff)}
               </p>
               <p className="mt-0.5 text-[10px] text-[#059669]">Named employees with WDT hours</p>
               <p className="mt-1 text-[11px] font-bold text-[#059669]">
-                {(report as any)?.collectionStatus?.filledEmployees?.pct ?? 49.6}%
+                {(report as any)?.collectionStatus?.filledEmployees?.pct ?? 0}%
               </p>
             </div>
             <div className="rounded-xl border border-[#FED7AA] bg-[#FFF7ED] p-3 text-center">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#EA580C]">Target Not Represented</p>
               <p className="mt-1 text-2xl font-extrabold text-[#C2410C]">
-                {(report as any)?.collectionStatus?.targetNotRepresented?.count ?? 174}
+                {(report as any)?.collectionStatus?.targetNotRepresented?.count ?? 0}
               </p>
-              <p className="mt-0.5 text-[10px] text-[#EA580C]">Remaining against 500 HC target</p>
+              <p className="mt-0.5 text-[10px] text-[#EA580C]">Remaining against target</p>
               <p className="mt-1 text-[11px] font-bold text-[#EA580C]">
-                {(report as any)?.collectionStatus?.targetNotRepresented?.pct ?? 34.8}%
+                {(report as any)?.collectionStatus?.targetNotRepresented?.pct ?? 0}%
               </p>
             </div>
           </div>
@@ -373,8 +382,20 @@ export default function WDTAnalyticsPage() {
       </section>
 
       <section className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_6px_16px_rgba(16,42,80,0.06)]">
-          <h3 className="text-lg font-bold text-[#102846]">Hours by Category</h3>
+        <article ref={categoryChartRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_6px_16px_rgba(16,42,80,0.06)]">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-bold text-[#102846]">Hours by Category</h3>
+            <UniversalDownloadButton
+              targetRef={categoryChartRef}
+              isChart={true}
+              title="Hours by Category Chart"
+              filename="hours-by-category"
+              getData={() => [
+                { Category: 'Core Activities', Hours: safeNumber(coreSupport.coreHours), Percentage: `${corePercent}%` },
+                { Category: 'Support Activities', Hours: safeNumber(coreSupport.supportHours), Percentage: `${supportPercent}%` }
+              ]}
+            />
+          </div>
           <p className="mt-1 text-xs text-[#6E86A3]">Core and support distribution from submissions</p>
 
           <div className="mt-4 grid grid-cols-[112px_1fr] items-center gap-4">
@@ -396,8 +417,20 @@ export default function WDTAnalyticsPage() {
           </div>
         </article>
 
-        <article className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_6px_16px_rgba(16,42,80,0.06)]">
-          <h3 className="text-lg font-bold text-[#102846]">Hours by Frequency</h3>
+        <article ref={frequencyChartRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_6px_16px_rgba(16,42,80,0.06)]">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-bold text-[#102846]">Hours by Frequency</h3>
+            <UniversalDownloadButton
+              targetRef={frequencyChartRef}
+              isChart={true}
+              title="Hours by Frequency Chart"
+              filename="hours-by-frequency"
+              getData={() => byFrequency.map(f => ({
+                'Frequency': f.label,
+                'Hours': Number((f.hours || 0).toFixed(2))
+              }))}
+            />
+          </div>
           <p className="mt-1 text-xs text-[#6E86A3]">Workload concentration across reporting frequencies</p>
 
           <div className="mt-4 space-y-3">
@@ -478,26 +511,41 @@ export default function WDTAnalyticsPage() {
         </article>
       </section>
 
-      <section className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_6px_16px_rgba(16,42,80,0.06)] overflow-hidden">
+      <section ref={submissionsTableRef} className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_6px_16px_rgba(16,42,80,0.06)] overflow-hidden">
         <div className="flex items-center justify-between border-b border-[#E3EBF6] px-5 py-3.5">
           <h3 className="text-lg font-bold text-[#102846]">Recent Submissions</h3>
           <div className="flex items-center gap-2">
             <StatusPill label="Under Review" value={safeNumber(statusCounts.underReview)} tone="blue" />
             <StatusPill label="Approved" value={safeNumber(statusCounts.approved)} tone="green" />
             <StatusPill label="Changes Requested" value={safeNumber(statusCounts.changesRequested)} tone="amber" />
+            <UniversalDownloadButton
+              targetRef={submissionsTableRef}
+              isChart={false}
+              title="Recent Submissions Table"
+              filename="recent-wdt-submissions"
+              getData={() => recentRecords.map(r => ({
+                'Form ID': r.referenceId,
+                'Employee Name': r.employeeName,
+                'Employee ID': r.employeeId,
+                'Department': r.department,
+                'Total Hours': safeNumber(r.totalHours).toFixed(1),
+                'Status': r.status,
+                'Submission Date': r.submittedAt ? formatDateISO(r.submittedAt) : '—'
+              }))}
+            />
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-180 border-collapse text-left">
+        <div className="bper-table-container">
+          <table className="w-full min-w-[780px] border-collapse text-left">
             <thead>
-              <tr className="bg-[#F5F8FD] text-[11px] font-bold uppercase tracking-[0.13em] text-[#617D9D] border-b border-[#E3EAF4]">
-                <th className="px-5 py-3">Form ID</th>
-                <th className="px-5 py-3">Employee</th>
-                <th className="px-5 py-3">Department</th>
-                <th className="px-5 py-3">Hours</th>
-                <th className="px-5 py-3">Status</th>
-                <th className="px-5 py-3">Date</th>
+              <tr className="bg-[#F5F8FD] text-[11px] font-bold uppercase tracking-[0.08em] text-[#557193] border-b border-[#E3EAF4]">
+                <th className="px-5 py-3.5 whitespace-nowrap min-w-[140px]">Form ID</th>
+                <th className="px-5 py-3.5 whitespace-nowrap min-w-[180px]">Employee</th>
+                <th className="px-5 py-3.5 whitespace-nowrap min-w-[160px]">Department</th>
+                <th className="px-5 py-3.5 whitespace-nowrap min-w-[100px]">Hours</th>
+                <th className="px-5 py-3.5 whitespace-nowrap min-w-[120px]">Status</th>
+                <th className="px-5 py-3.5 whitespace-nowrap min-w-[120px]">Date</th>
               </tr>
             </thead>
             <tbody>
@@ -531,7 +579,7 @@ export default function WDTAnalyticsPage() {
       {employeeFteData.length > 0 && (
         <section className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_6px_16px_rgba(16,42,80,0.06)]">
           <h3 className="text-lg font-bold text-[#102846]">Employee Capacity Distribution</h3>
-          <p className="mt-1 text-xs text-[#6E86A3]">Distribution of employees by capacity utilization, based on a 160-hour monthly baseline.</p>
+          <p className="mt-1 text-xs text-[#6E86A3]">{`Distribution of employees by capacity utilization, based on a ${Number(report?.standardMonthlyHours || (report as any)?.assumptions?.standardMonthlyHours || (report as any)?.summary?.standardMonthlyHours || 160)}-hour monthly baseline.`}</p>
           <div className="mt-4">
             <FTEBandChart data={employeeFteData} height={200} />
           </div>

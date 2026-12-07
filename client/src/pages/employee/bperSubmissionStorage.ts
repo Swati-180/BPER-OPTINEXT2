@@ -1,5 +1,6 @@
 import type { EmployeeSnapshot, WdtPayload } from "./formTypes";
 import { API_BASE_URL } from "../../lib/config";
+import { loadTenantContext } from "../../lib/authStorage";
 
 export type BperSubmissionStatus = "Under Review" | "Approved" | "Changes Requested";
 
@@ -89,33 +90,58 @@ export function buildBperSubmission(payload: WdtPayload, profile?: EmployeeSnaps
   };
 }
 
-export async function loadBperSubmissions(options?: { summary?: boolean; department?: string }): Promise<BperSubmissionRecord[]> {
-  try {
-    const token = localStorage.getItem('bper.auth.token');
-    const params = new URLSearchParams();
-    if (options?.summary) {
-      params.append('summary', 'true');
-    }
-    if (options?.department && options.department !== 'All Departments') {
-      params.append('department', options.department);
-    }
-    const queryString = params.toString() ? `?${params.toString()}` : '';
-    const response = await fetch(`${API_BASE_URL}/api/wdt/submissions${queryString}`, {
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    const data = await readJson<BperSubmissionRecord[]>(response);
-    return response.ok ? (Array.isArray(data) ? data : []) : [];
-  } catch (error) {
-    console.error('Failed to load submissions:', error);
-    return [];
+export async function loadBperSubmissions(options?: {
+  summary?: boolean;
+  department?: string;
+  mine?: boolean;
+  signal?: AbortSignal;
+}): Promise<BperSubmissionRecord[]> {
+  const token = localStorage.getItem('bper.auth.token');
+  const tenant = loadTenantContext();
+  const params = new URLSearchParams();
+  if (options?.summary) {
+    params.append('summary', 'true');
   }
+  if (options?.mine) {
+    params.append('mine', 'true');
+  }
+  if (options?.department && options.department !== 'All Departments') {
+    params.append('department', options.department);
+  }
+  const queryString = params.toString() ? `?${params.toString()}` : '';
+  const response = await fetch(`${API_BASE_URL}/api/wdt/submissions${queryString}`, {
+    signal: options?.signal,
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      ...(tenant?.companyId ? { 'x-company-id': tenant.companyId } : {}),
+      ...(tenant?.projectId ? { 'x-project-id': tenant.projectId } : {})
+    }
+  });
+  if (!response.ok) {
+    const message =
+      response.status === 401
+        ? 'Authentication required. Please log in again.'
+        : response.status === 403
+          ? 'You are not authorized to view these submissions.'
+          : `Failed to load submissions (${response.status}).`;
+    const err = new Error(message) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
+  }
+  const data = await readJson<BperSubmissionRecord[]>(response);
+  return Array.isArray(data) ? data : [];
 }
 
 export async function loadBperSubmissionDetail(referenceId: string): Promise<BperSubmissionRecord | null> {
   try {
     const token = localStorage.getItem('bper.auth.token');
+    const tenant = loadTenantContext();
     const response = await fetch(`${API_BASE_URL}/api/wdt/submissions/${encodeURIComponent(referenceId)}`, {
-      headers: { 'Authorization': `Bearer ${token}` }
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        ...(tenant?.companyId ? { 'x-company-id': tenant.companyId } : {}),
+        ...(tenant?.projectId ? { 'x-project-id': tenant.projectId } : {})
+      }
     });
     const data = await readJson<BperSubmissionRecord>(response);
     return response.ok && data ? data : null;
@@ -125,21 +151,37 @@ export async function loadBperSubmissionDetail(referenceId: string): Promise<Bpe
   }
 }
 
-export async function saveBperSubmission(record: BperSubmissionRecord) {
+export async function saveBperSubmission(
+  record: BperSubmissionRecord,
+  options?: { idempotencyKey?: string }
+) {
   try {
     const token = localStorage.getItem('bper.auth.token');
+    const tenant = loadTenantContext();
+    const idempotencyKey = options?.idempotencyKey;
     const response = await fetch(`${API_BASE_URL}/api/wdt/submit`, {
       method: 'POST',
       headers: { 
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
+        'Authorization': `Bearer ${token}`,
+        ...(tenant?.companyId ? { 'x-company-id': tenant.companyId } : {}),
+        ...(tenant?.projectId ? { 'x-project-id': tenant.projectId } : {}),
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {})
       },
-      body: JSON.stringify(record)
+      body: JSON.stringify(
+        idempotencyKey ? { ...record, idempotencyKey } : record
+      )
     });
     
     if (!response.ok) {
-      const errorData = await readJson<{ message?: string }>(response);
-      throw new Error(errorData?.message || `Server error: ${response.status}`);
+      const errorData = await readJson<{ message?: string; code?: string }>(response);
+      const err = new Error(errorData?.message || `Server error: ${response.status}`) as Error & {
+        status?: number;
+        code?: string;
+      };
+      err.status = response.status;
+      if (errorData?.code) err.code = errorData.code;
+      throw err;
     }
     
     const data = await readJson<{ referenceId?: string }>(response);
@@ -190,11 +232,14 @@ export async function applyManagerReviewToSubmission(input: {
 }) {
   try {
     const token = localStorage.getItem('bper.auth.token');
+    const tenant = loadTenantContext();
     const response = await fetch(`${API_BASE_URL}/api/wdt/submissions/${input.referenceId}`, {
       method: 'PATCH',
       headers: { 
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
+        'Authorization': `Bearer ${token}`,
+        ...(tenant?.companyId ? { 'x-company-id': tenant.companyId } : {}),
+        ...(tenant?.projectId ? { 'x-project-id': tenant.projectId } : {})
       },
       body: JSON.stringify({
         status: input.status,

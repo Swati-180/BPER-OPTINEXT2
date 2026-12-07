@@ -42,7 +42,9 @@ const logAction = async ({ req, action, targetType, targetId, description, prev,
       metadata: {
         previousValue: prev,
         newValue: next,
-        ip: req.ip
+        ip: req.ip,
+        ...(req.tenantScope?.companyId ? { companyId: String(req.tenantScope.companyId) } : {}),
+        ...(req.tenantScope?.projectId ? { projectId: String(req.tenantScope.projectId) } : {})
       }
     });
 

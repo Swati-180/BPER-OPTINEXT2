@@ -2,9 +2,107 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const WDTSubmission = require('../models/WDTSubmission');
 const AdminWhitelist = require('../models/AdminWhitelist');
+const CompanyMembership = require('../models/CompanyMembership');
+const UserProjectMembership = require('../models/UserProjectMembership');
+const Project = require('../models/Project');
 const { logAction } = require('../utils/auditLogger');
 const { invalidateFitmentSummaryCache } = require('./reportsController');
 const { getEffectiveStandardMonthlyHours } = require('../services/assumptionsService');
+
+async function resolveUserProjectAdminFlags(userId) {
+  if (!userId) return { isProjectAdmin: false, projectAdminProjectIds: [] };
+  const [compMems, projMems] = await Promise.all([
+    CompanyMembership.find({ userId }).select('companyId role isActive').lean(),
+    UserProjectMembership.find({ userId, role: 'project_admin', isActive: true }).select('projectId companyId').lean()
+  ]);
+
+  if (!projMems || projMems.length === 0) {
+    return { isProjectAdmin: false, projectAdminProjectIds: [] };
+  }
+
+  const activeCompSet = new Set(compMems.filter(cm => cm.isActive).map(cm => String(cm.companyId)));
+  const deactivatedPaCompSet = new Set(
+    compMems.filter(cm => !cm.isActive && cm.role === 'project_admin').map(cm => String(cm.companyId))
+  );
+
+  const candidateIds = projMems
+    .filter(pm => !(pm.companyId && deactivatedPaCompSet.has(String(pm.companyId)) && !activeCompSet.has(String(pm.companyId))))
+    .map(pm => pm.projectId);
+
+  if (candidateIds.length === 0) {
+    return { isProjectAdmin: false, projectAdminProjectIds: [] };
+  }
+
+  const activeProjects = await Project.find({
+    _id: { $in: candidateIds },
+    status: { $ne: 'archived' },
+    isArchivedDemo: { $ne: true }
+  }).populate('companyId', 'isActive').select('_id companyId').lean();
+
+  const validIds = activeProjects
+    .filter(p => p.companyId && p.companyId.isActive !== false)
+    .map(p => String(p._id));
+
+  return {
+    isProjectAdmin: validIds.length > 0,
+    projectAdminProjectIds: validIds
+  };
+}
+
+async function verifyActorCanManageTargetUser(req, targetUserId) {
+  const actorRole = String(req.user?.role || '').toLowerCase();
+  const actorId = req.user?.userId || req.user?.id || req.user?._id;
+  if (!actorId || actorRole === 'super_admin' || actorRole === 'superadmin') {
+    return { allowed: true };
+  }
+  if (req.isCompanyAdmin === true) {
+    if (req.tenantScope?.projectId) {
+      const inProject = await UserProjectMembership.exists({
+        projectId: req.tenantScope.projectId,
+        userId: targetUserId,
+        isActive: true
+      });
+      if (!inProject) {
+        return { allowed: false, status: 403, message: 'Forbidden: Target user is not an active member of this project.' };
+      }
+    }
+    return { allowed: true };
+  }
+
+  if (req.tenantScope?.projectId) {
+    const inProject = await UserProjectMembership.exists({
+      projectId: req.tenantScope.projectId,
+      userId: targetUserId,
+      isActive: true
+    });
+    if (!inProject) {
+      return { allowed: false, status: 403, message: 'Forbidden: Target user is not an active member of this project.' };
+    }
+    return { allowed: true };
+  }
+
+  const [actorCompAdmins, actorProjMems] = await Promise.all([
+    CompanyMembership.find({ userId: actorId, role: 'company_admin', isActive: true }).select('companyId').lean(),
+    UserProjectMembership.find({ userId: actorId, role: { $in: ['project_admin', 'manager'] }, isActive: true }).select('projectId').lean()
+  ]);
+
+  if (actorCompAdmins.length > 0) {
+    const compIds = actorCompAdmins.map(c => c.companyId);
+    const [inCompMem, inCompProj] = await Promise.all([
+      CompanyMembership.exists({ companyId: { $in: compIds }, userId: targetUserId, isActive: true }),
+      UserProjectMembership.exists({ companyId: { $in: compIds }, userId: targetUserId, isActive: true })
+    ]);
+    if (inCompMem || inCompProj) return { allowed: true };
+  }
+
+  if (actorProjMems.length > 0) {
+    const projIds = actorProjMems.map(p => p.projectId);
+    const inProj = await UserProjectMembership.exists({ projectId: { $in: projIds }, userId: targetUserId, isActive: true });
+    if (inProj) return { allowed: true };
+  }
+
+  return { allowed: false, status: 403, message: 'Forbidden: You do not have permission to manage this user.' };
+}
 
 function isMissingValue(value) {
   if (value === null || value === undefined) return true;
@@ -177,21 +275,33 @@ const login = async (req, res) => {
     user.lastLoginAt = new Date();
     await user.save();
 
-    const standardMonthlyHours = await getEffectiveStandardMonthlyHours();
+    const [standardMonthlyHours, projectAdminFlags] = await Promise.all([
+      getEffectiveStandardMonthlyHours(),
+      resolveUserProjectAdminFlags(user._id)
+    ]);
     const token = jwt.sign(
-      { userId: user._id, role: user.role, email: user.email },
+      {
+        userId: user._id,
+        role: user.role,
+        email: user.email,
+        mustChangePassword: Boolean(user.mustChangePassword)
+      },
       process.env.JWT_SECRET,
       { expiresIn: '30d' }
     );
 
     res.json({
       token,
+      mustChangePassword: Boolean(user.mustChangePassword),
       user: {
         _id: user._id,
         id: user._id,
         name: user.name,
         email: user.email,
         role: user.role,
+        mustChangePassword: Boolean(user.mustChangePassword),
+        isProjectAdmin: projectAdminFlags.isProjectAdmin,
+        projectAdminProjectIds: projectAdminFlags.projectAdminProjectIds,
         organization: user.organization,
         department: user.department || user.organization,
         employeeId: user.employeeId,
@@ -214,7 +324,10 @@ const getMe = async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: 'User not found.' });
     }
-    const standardMonthlyHours = await getEffectiveStandardMonthlyHours();
+    const [standardMonthlyHours, projectAdminFlags] = await Promise.all([
+      getEffectiveStandardMonthlyHours(),
+      resolveUserProjectAdminFlags(user._id)
+    ]);
     const userObj = user.toObject();
     const hasExplicitOverride = Boolean(
       userObj.hasCustomMaxHours &&
@@ -223,6 +336,9 @@ const getMe = async (req, res) => {
     );
     userObj.effectiveMaxMonthlyHours = hasExplicitOverride ? userObj.maxMonthlyHours : standardMonthlyHours;
     userObj.standardMonthlyHours = standardMonthlyHours;
+    userObj.mustChangePassword = Boolean(user.mustChangePassword);
+    userObj.isProjectAdmin = projectAdminFlags.isProjectAdmin;
+    userObj.projectAdminProjectIds = projectAdminFlags.projectAdminProjectIds;
     if (!hasExplicitOverride) {
       userObj.maxMonthlyHours = standardMonthlyHours;
     }
@@ -300,6 +416,10 @@ const changeMyPassword = async (req, res) => {
       return res.status(400).json({ message: 'New password must be at least 8 characters.' });
     }
 
+    if (newPassword === currentPassword) {
+      return res.status(400).json({ message: 'New password must be different from your temporary password.' });
+    }
+
     const user = await User.findById(req.user.userId);
     if (!user) return res.status(404).json({ message: 'User not found.' });
 
@@ -309,6 +429,7 @@ const changeMyPassword = async (req, res) => {
     }
 
     user.password = newPassword;
+    user.mustChangePassword = false;
     await user.save();
 
     await logAction({
@@ -319,29 +440,85 @@ const changeMyPassword = async (req, res) => {
       description: 'User changed own password.',
     });
 
-    return res.json({ message: 'Password updated successfully.' });
+    const [standardMonthlyHours, projectAdminFlags] = await Promise.all([
+      getEffectiveStandardMonthlyHours(),
+      resolveUserProjectAdminFlags(user._id)
+    ]);
+
+    const freshToken = jwt.sign(
+      {
+        userId: user._id,
+        role: user.role,
+        email: user.email,
+        mustChangePassword: false
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: '30d' }
+    );
+
+    const hasExplicitOverride = Boolean(
+      user.hasCustomMaxHours &&
+      Number.isFinite(user.maxMonthlyHours) &&
+      user.maxMonthlyHours > 0
+    );
+
+    return res.json({
+      message: 'Password updated successfully.',
+      token: freshToken,
+      mustChangePassword: false,
+      user: {
+        _id: user._id,
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        mustChangePassword: false,
+        isProjectAdmin: projectAdminFlags.isProjectAdmin,
+        projectAdminProjectIds: projectAdminFlags.projectAdminProjectIds,
+        organization: user.organization,
+        department: user.department || user.organization,
+        employeeId: user.employeeId,
+        designation: user.designation,
+        band: user.band,
+        location: user.location,
+        maxMonthlyHours: hasExplicitOverride ? user.maxMonthlyHours : standardMonthlyHours,
+        hasCustomMaxHours: Boolean(user.hasCustomMaxHours),
+        effectiveMaxMonthlyHours: hasExplicitOverride ? user.maxMonthlyHours : standardMonthlyHours
+      }
+    });
   } catch (err) {
     return res.status(500).json({ message: err.message });
   }
 };
 
+function isExcludedTestAccount(record = {}) {
+  const empId = String(record.employeeId || '').trim();
+  const email = String(record.email || '').trim().toLowerCase();
+  return /^TEST-EMP-/i.test(empId) || email.endsWith('@optinext.test');
+}
+
 const getAllUsers = async (req, res) => {
   try {
-    const { recordType, role, department, status, search } = req.query;
+    const { recordType, role, department, status, search, companyId, projectId, page, limit, includeMemberships } = req.query;
 
     const baseQuery = {};
+
+    // Global platform accounts (e.g. super_admin) must NEVER be included in ordinary project operational rosters
+    baseQuery.role = { $ne: 'super_admin' };
 
     // Record Type Filter:
     // 'all' | 'login_accounts' | 'operational_staff' | 'vacancies' | 'archived_demos'
     if (recordType === 'login_accounts') {
       baseQuery.isRosterOnly = { $ne: true };
       baseQuery.isVacant = { $ne: true };
-      baseQuery.role = { $nin: ['position', 'archived_demo'] };
+      baseQuery.role = { $nin: ['position', 'archived_demo', 'super_admin'] };
       baseQuery.password = { $exists: true, $ne: '' };
     } else if (recordType === 'operational_staff') {
       baseQuery.role = 'employee';
       baseQuery.isVacant = { $ne: true };
       baseQuery.isArchivedDemo = { $ne: true };
+      baseQuery.employeeId = { $not: /^TEST-EMP-/i };
+      baseQuery.email = { $not: /@optinext\.test$/i };
     } else if (recordType === 'vacancies') {
       baseQuery.$or = [{ role: 'position' }, { isVacant: true }];
     } else if (recordType === 'archived_demos') {
@@ -372,11 +549,92 @@ const getAllUsers = async (req, res) => {
       ];
     }
 
+    // Scope users by active project membership or query filter
+    let activeMemberIds = null;
+    const actorRole = String(req.user?.role || '').toLowerCase();
+    const isSuperAdminActor = actorRole === 'super_admin' || actorRole === 'superadmin';
+    const actorId = req.user?.userId || req.user?.id || req.user?._id;
+    const effectiveProjectId = (req.tenantScope && req.tenantScope.projectId) || (projectId && projectId !== 'all' ? projectId : null);
+    const effectiveCompanyId = (req.tenantScope && req.tenantScope.companyId) || (companyId && companyId !== 'all' ? companyId : null);
+
+    if (isSuperAdminActor) {
+      // Super Admin manages governance roles ONLY (Company Admins & Project Admins), never employee records
+      const [govCompMembers, govProjMembers] = await Promise.all([
+        CompanyMembership.find({ role: { $in: ['company_admin', 'project_admin'] } }).select('userId').lean(),
+        UserProjectMembership.find({ role: 'project_admin' }).select('userId').lean()
+      ]);
+      const govIdSet = new Set();
+      govCompMembers.forEach(m => govIdSet.add(m.userId));
+      govProjMembers.forEach(m => govIdSet.add(m.userId));
+      baseQuery.$and = baseQuery.$and || [];
+      baseQuery.$and.push({
+        $or: [
+          { role: 'admin' },
+          { _id: { $in: Array.from(govIdSet) } }
+        ]
+      });
+    }
+
+    if (effectiveProjectId) {
+      const projectMembers = await UserProjectMembership.find({
+        projectId: effectiveProjectId,
+        isActive: true
+      }).select('userId');
+      activeMemberIds = projectMembers.map(m => m.userId);
+      baseQuery._id = { $in: activeMemberIds };
+    } else if (effectiveCompanyId) {
+      if (actorId && actorRole !== 'super_admin' && !req.isCompanyAdmin) {
+        const isCompAdmin = await CompanyMembership.exists({
+          companyId: effectiveCompanyId,
+          userId: actorId,
+          role: 'company_admin',
+          isActive: true
+        });
+        if (!isCompAdmin) {
+          return res.status(403).json({ message: 'Forbidden: Please select an authorized project.' });
+        }
+      }
+      const [compMembers, projMembers] = await Promise.all([
+        CompanyMembership.find({ companyId: effectiveCompanyId, isActive: true }).select('userId'),
+        UserProjectMembership.find({ companyId: effectiveCompanyId, isActive: true }).select('userId')
+      ]);
+      const set = new Set();
+      compMembers.forEach(m => set.add(m.userId.toString()));
+      projMembers.forEach(m => set.add(m.userId.toString()));
+      activeMemberIds = Array.from(set);
+      baseQuery._id = { $in: activeMemberIds };
+    } else if (actorId && actorRole !== 'super_admin' && !req.isCompanyAdmin) {
+      // Non-super-admin without explicit projectId: restrict strictly to projects they administer/manage
+      const [compAdminMems, actorProjMems] = await Promise.all([
+        CompanyMembership.find({ userId: actorId, role: 'company_admin', isActive: true }).select('companyId'),
+        UserProjectMembership.find({ userId: actorId, role: { $in: ['project_admin', 'manager'] }, isActive: true }).select('projectId')
+      ]);
+      if (compAdminMems.length > 0) {
+        const cIds = compAdminMems.map(c => c.companyId);
+        const [compMembers, projMembers] = await Promise.all([
+          CompanyMembership.find({ companyId: { $in: cIds }, isActive: true }).select('userId'),
+          UserProjectMembership.find({ companyId: { $in: cIds }, isActive: true }).select('userId')
+        ]);
+        const set = new Set();
+        compMembers.forEach(m => set.add(m.userId.toString()));
+        projMembers.forEach(m => set.add(m.userId.toString()));
+        activeMemberIds = Array.from(set);
+        baseQuery._id = { $in: activeMemberIds };
+      } else {
+        const pIds = actorProjMems.map(p => p.projectId);
+        const projectMembers = pIds.length > 0
+          ? await UserProjectMembership.find({ projectId: { $in: pIds }, isActive: true }).select('userId')
+          : [];
+        activeMemberIds = projectMembers.map(m => m.userId);
+        baseQuery._id = { $in: activeMemberIds };
+      }
+    }
+
     const users = await User.find(baseQuery).sort({ createdAt: -1 });
 
-    const existingBperIds = users
+    const allAssignedBperUsers = await User.find({ employeeId: { $regex: /^BPER-\d+$/ } }, 'employeeId').lean();
+    const existingBperIds = allAssignedBperUsers
       .map((user) => user.employeeId)
-      .filter((id) => /^BPER-\d+$/.test(String(id)))
       .map((id) => Number(String(id).split('-')[1]))
       .filter((num) => Number.isFinite(num));
 
@@ -384,7 +642,7 @@ const getAllUsers = async (req, res) => {
 
     for (const user of users) {
       // Do not mutate or auto-assign BPER IDs to roster-only records, vacancies, or archived demo accounts
-      if (user.isRosterOnly || user.isVacant || user.role === 'position' || user.isArchivedDemo) {
+      if (user.isRosterOnly || user.isVacant || user.role === 'position' || user.isArchivedDemo || !user.password) {
         continue;
       }
 
@@ -421,28 +679,88 @@ const getAllUsers = async (req, res) => {
       }
     }
 
-    // Compute workforce breakdown summary for tabs and metrics
+    // Compute workforce breakdown summary for tabs and metrics scoped by tenant
+    let breakdownFilter = {};
+    if (activeMemberIds !== null) {
+      breakdownFilter._id = { $in: activeMemberIds };
+    }
+
     const [
       authoritativeRosterCount,
       loginAccountsCount,
       operationalStaffCount,
       vacanciesCount,
+      projectAdminsCount,
+      managersCount,
       archivedDemosCount
     ] = await Promise.all([
-      User.countDocuments({ role: 'employee', isActive: true, isRosterOnly: true, isArchivedDemo: { $ne: true } }),
+      User.countDocuments({ ...breakdownFilter, role: 'employee', isActive: true, isRosterOnly: true, isArchivedDemo: { $ne: true } }),
       User.countDocuments({
+        ...breakdownFilter,
         isRosterOnly: { $ne: true },
         isVacant: { $ne: true },
-        role: { $nin: ['position', 'archived_demo'] },
+        role: { $nin: ['position', 'archived_demo', 'super_admin'] },
         password: { $exists: true, $ne: '' }
       }),
-      User.countDocuments({ role: 'employee', isVacant: { $ne: true }, isArchivedDemo: { $ne: true } }),
-      User.countDocuments({ $or: [{ role: 'position' }, { isVacant: true }] }),
-      User.countDocuments({ $or: [{ isArchivedDemo: true }, { role: 'archived_demo' }] })
+      User.countDocuments({
+        ...breakdownFilter,
+        role: 'employee',
+        isVacant: { $ne: true },
+        isArchivedDemo: { $ne: true },
+        employeeId: { $not: /^TEST-EMP-/i },
+        email: { $not: /@optinext\.test$/i }
+      }),
+      User.countDocuments({ ...breakdownFilter, $or: [{ role: 'position' }, { isVacant: true }] }),
+      User.countDocuments({ ...breakdownFilter, role: { $in: ['admin', 'project_admin'] }, isVacant: { $ne: true }, isArchivedDemo: { $ne: true } }),
+      User.countDocuments({ ...breakdownFilter, role: 'manager', isVacant: { $ne: true }, isArchivedDemo: { $ne: true } }),
+      User.countDocuments({ ...breakdownFilter, $or: [{ isArchivedDemo: true }, { role: 'archived_demo' }] })
     ]);
+
+    // Total workforce positions represents actual filled operational positions + marked vacancies
+    const totalWorkforcePositions = operationalStaffCount + vacanciesCount;
 
     const hasAuthoritativeRoster = authoritativeRosterCount > 0;
     const standardMonthlyHours = await getEffectiveStandardMonthlyHours();
+
+    // Populate company and project memberships for user inspection
+    const userIds = users.map(u => u._id);
+
+    const [allCompMemberships, allProjMemberships] = await Promise.all([
+      CompanyMembership.find({ userId: { $in: userIds }, isActive: true }).populate('companyId', 'name code').lean(),
+      UserProjectMembership.find({ userId: { $in: userIds }, isActive: true }).populate('projectId', 'name code department').populate('companyId', 'name code').lean()
+    ]);
+
+    const compMap = {};
+    for (const cm of allCompMemberships) {
+      const uid = cm.userId.toString();
+      if (!compMap[uid]) compMap[uid] = [];
+      compMap[uid].push({
+        _id: cm._id,
+        companyId: cm.companyId?._id,
+        companyName: cm.companyId?.name,
+        companyCode: cm.companyId?.code,
+        role: cm.role,
+        canCreateProjects: cm.canCreateProjects,
+        isActive: cm.isActive
+      });
+    }
+
+    const projMap = {};
+    for (const pm of allProjMemberships) {
+      const uid = pm.userId.toString();
+      if (!projMap[uid]) projMap[uid] = [];
+      projMap[uid].push({
+        _id: pm._id,
+        projectId: pm.projectId?._id,
+        projectName: pm.projectId?.name,
+        projectCode: pm.projectId?.code,
+        department: pm.projectId?.department,
+        companyId: pm.companyId?._id,
+        companyName: pm.companyId?.name,
+        role: pm.role,
+        isActive: pm.isActive
+      });
+    }
 
     let sanitizedUsers = users.map((user) => {
       const hasPassword = Boolean(user.password && user.password.length > 0);
@@ -471,21 +789,37 @@ const getAllUsers = async (req, res) => {
       } else {
         next.recordCategory = 'login_account';
       }
+      const uid = String(next._id);
+      next.companyMemberships = compMap[uid] || [];
+      next.projectMemberships = projMap[uid] || [];
+      next.primaryCompany = next.companyMemberships[0]?.companyName || (next.projectMemberships[0]?.companyName || 'Unassigned');
+      next.primaryProject = next.projectMemberships.map(p => p.projectName).join(', ') || 'Unassigned';
       return next;
     });
 
     let finalCounts = {
       total: users.length,
+      totalWorkforcePositions,
       loginAccounts: loginAccountsCount,
       operationalStaff: operationalStaffCount,
       vacancies: vacanciesCount,
+      administrators: projectAdminsCount,
+      managers: managersCount,
       archivedDemos: archivedDemosCount
     };
 
     // Fallback: If no authoritative roster is synced to the users collection,
-    // dynamically supplement with unique participants from WDT submissions (Option A - read only)
-    if (!hasAuthoritativeRoster) {
-      const wdtSubmissions = await WDTSubmission.find({}, { employee: 1, submittedAt: 1 })
+    // dynamically supplement with unique participants from tenant-scoped WDT submissions
+    const hasTenantScope = Boolean(req.tenantScope && (req.tenantScope.projectId || req.tenantScope.companyId));
+    let wdtScopeFilter = {};
+    if (req.tenantScope?.projectId) {
+      wdtScopeFilter.projectId = req.tenantScope.projectId;
+    } else if (req.tenantScope?.companyId) {
+      wdtScopeFilter.companyId = req.tenantScope.companyId;
+    }
+
+    if (!isSuperAdminActor && !hasAuthoritativeRoster && (!hasTenantScope || req.tenantScope?.projectId)) {
+      const wdtSubmissions = await WDTSubmission.find(wdtScopeFilter, { employee: 1, submittedAt: 1 })
         .sort({ submittedAt: -1 })
         .lean();
       
@@ -528,13 +862,17 @@ const getAllUsers = async (req, res) => {
 
       const allParticipants = Array.from(participantMap.values());
       const participantNamedStaff = allParticipants.filter(p => !p.isVacant);
+      const operationalParticipants = participantNamedStaff.filter(p => !isExcludedTestAccount(p));
       const participantVacancies = allParticipants.filter(p => p.isVacant);
 
       finalCounts = {
         total: loginAccountsCount + allParticipants.length,
+        totalWorkforcePositions: operationalParticipants.length + participantVacancies.length,
         loginAccounts: loginAccountsCount,
-        operationalStaff: participantNamedStaff.length,
+        operationalStaff: operationalParticipants.length,
         vacancies: participantVacancies.length,
+        administrators: projectAdminsCount,
+        managers: managersCount,
         archivedDemos: archivedDemosCount
       };
 
@@ -543,7 +881,7 @@ const getAllUsers = async (req, res) => {
       if (recordType === 'login_accounts') {
         supplementalRecords = [];
       } else if (recordType === 'operational_staff') {
-        supplementalRecords = participantNamedStaff;
+        supplementalRecords = operationalParticipants;
       } else if (recordType === 'vacancies') {
         supplementalRecords = participantVacancies;
       } else if (recordType === 'archived_demos') {
@@ -608,6 +946,23 @@ const updateUser = async (req, res) => {
     const existingUser = await User.findById(req.params.id);
     if (!existingUser) return res.status(404).json({ message: 'User not found.' });
 
+    const scopeCheck = await verifyActorCanManageTargetUser(req, existingUser._id);
+    if (!scopeCheck.allowed) {
+      return res.status(scopeCheck.status).json({ message: scopeCheck.message });
+    }
+
+    const actorRolePre = String(req.user?.role || '').toLowerCase();
+    if (actorRolePre === 'super_admin' || actorRolePre === 'superadmin') {
+      const targetIsGov = existingUser.role === 'admin' || existingUser.role === 'super_admin' ||
+        Boolean(await CompanyMembership.exists({ userId: existingUser._id, role: { $in: ['company_admin', 'project_admin'] } })) ||
+        Boolean(await UserProjectMembership.exists({ userId: existingUser._id, role: 'project_admin' }));
+      if (!targetIsGov) {
+        return res.status(403).json({
+          message: 'Forbidden: Super Admin manages companies, projects, and Company/Project Admins — not employee records.'
+        });
+      }
+    }
+
     const updateData = { ...req.body };
 
     // Prevent turning a vacant position or archived demo record into an active operational employee or granting login
@@ -625,12 +980,22 @@ const updateUser = async (req, res) => {
       }
     }
     
-    // Explicitly reject if a non-admin tries to alter the role
-    if (updateData.role && updateData.role !== existingUser.role && req.user.role !== 'admin') {
-      return res.status(403).json({ message: 'Only administrators can change user roles.' });
+    const actorRole = String(req.user.role || '').toLowerCase();
+    const isProjectAdminActor = String(req.userProjectRole || '').toLowerCase() === 'project_admin';
+    const isGlobalOrCompanyAdmin = actorRole === 'admin' || actorRole === 'super_admin' || actorRole === 'superadmin' || req.isCompanyAdmin === true;
+    const isAuthorizedAdmin = isGlobalOrCompanyAdmin || isProjectAdminActor;
+
+    // Explicitly reject if a non-admin tries to alter the role, or if a project_admin attempts to elevate global User.role
+    if (updateData.role && updateData.role !== existingUser.role) {
+      if (!isAuthorizedAdmin) {
+        return res.status(403).json({ message: 'Only administrators can change user roles.' });
+      }
+      if (isProjectAdminActor && !isGlobalOrCompanyAdmin && ['admin', 'super_admin', 'superadmin'].includes(String(updateData.role).toLowerCase())) {
+        return res.status(403).json({ message: 'Project Admins cannot elevate global administrator roles.' });
+      }
     }
 
-    if (req.user.role !== 'admin') {
+    if (!isAuthorizedAdmin) {
       delete updateData.role;
       // Non-admins cannot alter employee monthly hour limits or overrides
       delete updateData.maxMonthlyHours;
@@ -671,6 +1036,21 @@ const resetUserPassword = async (req, res) => {
     const { tempPassword } = req.body;
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ message: 'User not found.' });
+    const scopeCheck = await verifyActorCanManageTargetUser(req, user._id);
+    if (!scopeCheck.allowed) {
+      return res.status(scopeCheck.status).json({ message: scopeCheck.message });
+    }
+    const actorRoleReset = String(req.user?.role || '').toLowerCase();
+    if (actorRoleReset === 'super_admin' || actorRoleReset === 'superadmin') {
+      const targetIsGov = user.role === 'admin' || user.role === 'super_admin' ||
+        Boolean(await CompanyMembership.exists({ userId: user._id, role: { $in: ['company_admin', 'project_admin'] } })) ||
+        Boolean(await UserProjectMembership.exists({ userId: user._id, role: 'project_admin' }));
+      if (!targetIsGov) {
+        return res.status(403).json({
+          message: 'Forbidden: Super Admin does not manage employee passwords.'
+        });
+      }
+    }
     user.password = tempPassword;
     await user.save();
     return res.json({ message: 'Password reset successful.' });
@@ -682,12 +1062,35 @@ const resetUserPassword = async (req, res) => {
 const bulkUpdateUsers = async (req, res) => {
   try {
     const { userIds, action, role } = req.body;
-    
-    if (action === 'change_role' && req.user.role !== 'admin') {
+    const actorRole = String(req.user?.role || '').toLowerCase();
+    if (actorRole === 'super_admin' || actorRole === 'superadmin') {
+      return res.status(403).json({
+        message: 'Forbidden: Super Admin does not perform operational workforce bulk updates.'
+      });
+    }
+    const isProjectAdmin = String(req.userProjectRole || '').toLowerCase() === 'project_admin';
+
+    if (action === 'change_role' && actorRole !== 'admin' && actorRole !== 'super_admin') {
       return res.status(403).json({ message: 'Only administrators can change user roles.' });
     }
+    if (action === 'change_role' && isProjectAdmin && !req.isCompanyAdmin && actorRole !== 'super_admin' && ['admin', 'super_admin', 'superadmin'].includes(String(role || '').toLowerCase())) {
+      return res.status(403).json({ message: 'Project Admins cannot elevate global administrator roles.' });
+    }
 
-    const query = { _id: { $in: userIds } };
+    let scopedUserIds = Array.isArray(userIds) ? userIds : [];
+    if (req.tenantScope?.projectId && actorRole !== 'super_admin') {
+      const activeProjectMembers = await UserProjectMembership.find({
+        projectId: req.tenantScope.projectId,
+        userId: { $in: scopedUserIds },
+        isActive: true
+      }).select('userId').lean();
+      const allowedSet = new Set(activeProjectMembers.map(m => String(m.userId)));
+      if (scopedUserIds.some(id => !allowedSet.has(String(id)))) {
+        return res.status(403).json({ message: 'Forbidden: One or more target users do not belong to this project.' });
+      }
+    }
+
+    const query = { _id: { $in: scopedUserIds } };
     if (action === 'deactivate') {
       await User.updateMany(query, { $set: { isActive: false, status: 'deactivated' } });
     } else if (action === 'activate') {
@@ -720,6 +1123,12 @@ const bulkUpdateUsers = async (req, res) => {
 
 const uploadUsers = async (req, res) => {
   try {
+    const actorRole = String(req.user?.role || '').toLowerCase();
+    if (actorRole === 'super_admin' || actorRole === 'superadmin') {
+      return res.status(403).json({
+        message: 'Forbidden: Super Admin does not upload or manage employee rosters.'
+      });
+    }
     const { users } = req.body;
     if (!Array.isArray(users)) {
       return res.status(400).json({ message: 'Users array is required.' });

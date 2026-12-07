@@ -80,6 +80,15 @@ async function getScopedSubmissions(req) {
     year: year != null ? Number(year) : 2026,
     'employee.employeeId': { $nin: SYSTEM_TEST_ACCOUNT_IDS },
   };
+
+  // Enforce tenant scoping from req.tenantScope
+  if (req.tenantScope?.companyId) {
+    match.companyId = req.tenantScope.companyId;
+  }
+  if (req.tenantScope?.projectId) {
+    match.projectId = req.tenantScope.projectId;
+  }
+
   if (department && department !== 'All Departments') {
     match['employee.department'] = department;
   }
@@ -96,12 +105,22 @@ async function getScopedSubmissions(req) {
 async function exportWDTSubmissionsExcel(req, res) {
   try {
     const manager = await resolveManager(req);
-    if (!manager || (manager.role !== 'manager' && manager.role !== 'admin')) {
-      return res.status(403).json({ message: 'Manager access required.' });
+    const userRole = String(req.user?.role || '').toLowerCase();
+    const projectRole = String(req.userProjectRole || '').toLowerCase();
+    const isAuthorized =
+      userRole === 'super_admin' ||
+      req.isCompanyAdmin === true ||
+      projectRole === 'project_admin' ||
+      projectRole === 'manager' ||
+      (!projectRole && manager && ['manager', 'admin', 'company_admin', 'super_admin'].includes(manager.role));
+    if (!isAuthorized) {
+      return res.status(403).json({ message: 'Manager or administrator access required.' });
     }
 
     // Parallelize independent data fetches across all 4 sheets
     let pamQuery = {};
+    if (req.tenantScope?.companyId) pamQuery.companyId = req.tenantScope.companyId;
+    if (req.tenantScope?.projectId) pamQuery.projectId = req.tenantScope.projectId;
     if (req.query.department && req.query.department !== 'All Departments') {
       pamQuery.department = req.query.department;
     }
@@ -470,8 +489,16 @@ async function exportWDTSubmissionsExcel(req, res) {
 async function exportFTEReportExcel(req, res) {
   try {
     const manager = await resolveManager(req);
-    if (!manager || (manager.role !== 'manager' && manager.role !== 'admin')) {
-      return res.status(403).json({ message: 'Manager access required.' });
+    const userRole = String(req.user?.role || '').toLowerCase();
+    const projectRole = String(req.userProjectRole || '').toLowerCase();
+    const isAuthorized =
+      userRole === 'super_admin' ||
+      req.isCompanyAdmin === true ||
+      projectRole === 'project_admin' ||
+      projectRole === 'manager' ||
+      (!projectRole && manager && ['manager', 'admin', 'company_admin', 'super_admin'].includes(manager.role));
+    if (!isAuthorized) {
+      return res.status(403).json({ message: 'Manager or administrator access required.' });
     }
 
     const [assumptions, submissions] = await Promise.all([
@@ -521,7 +548,7 @@ async function exportFTEReportExcel(req, res) {
         });
       });
     });
-    autoWidth(actSheet);
+    autoWidth(actSheet, 100);
 
     const dateStr = new Date().toISOString().slice(0, 10);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

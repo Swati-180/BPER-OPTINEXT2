@@ -20,6 +20,7 @@ import {
   type ActivityRequestItem,
   type TaxonomyItem
 } from '../../lib/api';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 export interface RequestModalProps {
   isOpen: boolean;
@@ -441,8 +442,24 @@ export default function MyActivityRequests() {
           />
         </div>
 
-        <div className="text-xs text-slate-500">
-          Showing <span className="font-semibold text-slate-800">{filteredRequests.length}</span> of {requests.length} requests
+        <div className="flex items-center gap-3">
+          <div className="text-xs text-slate-500">
+            Showing <span className="font-semibold text-slate-800">{filteredRequests.length}</span> of {requests.length} requests
+          </div>
+          <UniversalDownloadButton
+            isChart={false}
+            title="My Activity Requests Table"
+            filename="my-activity-requests"
+            getData={() => filteredRequests.map(r => ({
+              'Activity Name': r.activityName,
+              'Major Process / Tower': r.majorProcess,
+              'Process': r.process,
+              'Status': r.status,
+              'Justification': r.justification || '—',
+              'Submission Date': r.createdAt ? new Date(r.createdAt).toISOString() : '',
+              'Review Remarks': r.reviewRemarks || '—'
+            }))}
+          />
         </div>
       </div>
 

@@ -1,11 +1,12 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Link2, MailPlus, Search, Users, X, Pencil, Trash2, FileUp, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { apiFetch } from '../../lib/api';
 import { getInviteSignupLink, loadAuthUser } from '../../lib/authStorage';
 import { TableLoadingRow } from '../../components/PortalSkeletons';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 type UserRole = 'employee' | 'manager' | 'admin' | 'position' | 'archived_demo';
 type UserStatus = 'Active' | 'Inactive';
@@ -67,7 +68,7 @@ const initialCreateUserForm: CreateUserFormState = {
 	email: '',
 	role: 'employee',
 	jobTitle: '',
-	jobBand: 'L1',
+	jobBand: 'E1–E4',
 	department: '',
 	location: '',
 	employeeType: 'Full-time',
@@ -78,11 +79,23 @@ const initialCreateUserForm: CreateUserFormState = {
 	confirmPassword: '',
 };
 
+function isOperationalStaffRecord(user: { isVacant?: boolean; isArchivedDemo?: boolean; role?: string; employeeId?: string; email?: string }) {
+	const empId = String(user.employeeId || '').trim();
+	const email = String(user.email || '').trim().toLowerCase();
+	const isTestAccount = /^TEST-EMP-/i.test(empId) || email.endsWith('@optinext.test');
+	return !user.isVacant && !user.isArchivedDemo && user.role === 'employee' && !isTestAccount;
+}
+
 export default function UsersPage() {
+	const usersTableRef = useRef<HTMLDivElement>(null);
 	const navigate = useNavigate();
+	const [searchParams] = useSearchParams();
 	const [userRows, setUserRows] = useState<UserRow[]>([]);
 	const [isLoading, setIsLoading] = useState(true);
-	const [categoryFilter, setCategoryFilter] = useState<RecordCategory>('all');
+	const initialCat = (searchParams.get('category') as RecordCategory) || 'all';
+	const [categoryFilter, setCategoryFilter] = useState<RecordCategory>(
+		['all', 'operational_staff', 'login_accounts', 'vacancies', 'archived_demos'].includes(initialCat) ? initialCat : 'all'
+	);
 	const [workforceCounts, setWorkforceCounts] = useState<WorkforceCounts>({
 		total: 0,
 		operationalStaff: 0,
@@ -159,7 +172,7 @@ export default function UsersPage() {
 				// Calculate exact counts across the loaded dataset
 				const counts: WorkforceCounts = {
 					total: mapped.length,
-					operationalStaff: mapped.filter(u => !u.isVacant && !u.isArchivedDemo && u.role === 'employee').length,
+					operationalStaff: mapped.filter(isOperationalStaffRecord).length,
 					loginAccounts: mapped.filter(u => u.recordCategory === 'login_account').length,
 					vacancies: mapped.filter(u => u.isVacant || u.role === 'position' || u.recordCategory === 'position').length,
 					archivedDemos: mapped.filter(u => u.isArchivedDemo || u.role === 'archived_demo' || u.recordCategory === 'archived_demo').length,
@@ -175,7 +188,19 @@ export default function UsersPage() {
 	};
 
 	useEffect(() => {
+		const cat = searchParams.get('category') as RecordCategory;
+		if (cat && ['all', 'operational_staff', 'login_accounts', 'vacancies', 'archived_demos'].includes(cat)) {
+			setCategoryFilter(cat);
+		}
+	}, [searchParams]);
+
+	useEffect(() => {
 		fetchUsers();
+		const onTenantChanged = () => {
+			fetchUsers();
+		};
+		window.addEventListener('bper:tenant-changed', onTenantChanged);
+		return () => window.removeEventListener('bper:tenant-changed', onTenantChanged);
 	}, []);
 
 	// Reset page to 1 whenever any filter or search query changes
@@ -188,7 +213,7 @@ export default function UsersPage() {
 		return userRows.filter((user) => {
 			// 1. Record Category Filter
 			if (categoryFilter === 'operational_staff') {
-				if (user.isVacant || user.isArchivedDemo || user.role !== 'employee') return false;
+				if (!isOperationalStaffRecord(user)) return false;
 			} else if (categoryFilter === 'login_accounts') {
 				if (user.recordCategory !== 'login_account') return false;
 			} else if (categoryFilter === 'vacancies') {
@@ -501,11 +526,10 @@ export default function UsersPage() {
 					<button
 						type="button"
 						onClick={() => setCategoryFilter('all')}
-						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-							categoryFilter === 'all'
+						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${categoryFilter === 'all'
 								? 'bg-[#102B52] text-white shadow-sm'
 								: 'bg-[#F2F6FB] text-[#4E6787] hover:bg-[#E5EEF9]'
-						}`}
+							}`}
 					>
 						<span>All Records</span>
 						<span className="rounded-full bg-white/20 px-1.5 py-0.2 text-[10px] font-semibold">
@@ -516,11 +540,10 @@ export default function UsersPage() {
 					<button
 						type="button"
 						onClick={() => setCategoryFilter('operational_staff')}
-						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-							categoryFilter === 'operational_staff'
+						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${categoryFilter === 'operational_staff'
 								? 'bg-[#1A5AA6] text-white shadow-sm'
 								: 'bg-[#EEF5FF] text-[#1A5AA6] hover:bg-[#E0EEFF]'
-						}`}
+							}`}
 					>
 						<span>Operational Staff</span>
 						<span className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${categoryFilter === 'operational_staff' ? 'bg-white/20' : 'bg-blue-100 text-[#1A5AA6]'}`}>
@@ -531,11 +554,10 @@ export default function UsersPage() {
 					<button
 						type="button"
 						onClick={() => setCategoryFilter('login_accounts')}
-						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-							categoryFilter === 'login_accounts'
+						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${categoryFilter === 'login_accounts'
 								? 'bg-[#2E7D32] text-white shadow-sm'
 								: 'bg-[#E8F5E9] text-[#2E7D32] hover:bg-[#C8E6C9]'
-						}`}
+							}`}
 					>
 						<span>Active Login Accounts</span>
 						<span className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${categoryFilter === 'login_accounts' ? 'bg-white/20' : 'bg-green-100 text-[#2E7D32]'}`}>
@@ -546,11 +568,10 @@ export default function UsersPage() {
 					<button
 						type="button"
 						onClick={() => setCategoryFilter('vacancies')}
-						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-							categoryFilter === 'vacancies'
+						className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${categoryFilter === 'vacancies'
 								? 'bg-[#E65100] text-white shadow-sm'
 								: 'bg-[#FFF3E0] text-[#E65100] hover:bg-[#FFE0B2]'
-						}`}
+							}`}
 					>
 						<span>Vacant Positions</span>
 						<span className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${categoryFilter === 'vacancies' ? 'bg-white/20' : 'bg-orange-100 text-[#E65100]'}`}>
@@ -562,11 +583,10 @@ export default function UsersPage() {
 						<button
 							type="button"
 							onClick={() => setCategoryFilter('archived_demos')}
-							className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-								categoryFilter === 'archived_demos'
+							className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${categoryFilter === 'archived_demos'
 									? 'bg-[#546E7A] text-white shadow-sm'
 									: 'bg-[#ECEFF1] text-[#546E7A] hover:bg-[#CFD8DC]'
-							}`}
+								}`}
 						>
 							<span>Archived Demo Accounts</span>
 							<span className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${categoryFilter === 'archived_demos' ? 'bg-white/20' : 'bg-gray-200 text-[#546E7A]'}`}>
@@ -595,7 +615,7 @@ export default function UsersPage() {
 						<select
 							value={roleFilter}
 							onChange={(event) => setRoleFilter(event.target.value as 'All' | UserRole)}
-							className="h-9 w-full rounded-lg border border-[#D6E0EE] bg-white px-3 text-xs font-medium text-[#243A59] outline-none transition-all focus:border-[#6E97CB] focus:ring-2 focus:ring-[#D7E6F7]"
+							className="h-9 w-full rounded-lg border border-[#D6E0EE] bg-white pl-3 pr-8 text-xs font-medium text-[#243A59] outline-none transition-all focus:border-[#6E97CB] focus:ring-2 focus:ring-[#D7E6F7]"
 						>
 							<option value="All">All Roles</option>
 							<option value="Manager">Manager</option>
@@ -608,7 +628,7 @@ export default function UsersPage() {
 						<select
 							value={departmentFilter}
 							onChange={(event) => setDepartmentFilter(event.target.value)}
-							className="h-9 w-full rounded-lg border border-[#D6E0EE] bg-white px-3 text-xs font-medium text-[#243A59] outline-none transition-all focus:border-[#6E97CB] focus:ring-2 focus:ring-[#D7E6F7]"
+							className="h-9 w-full rounded-lg border border-[#D6E0EE] bg-white pl-3 pr-8 text-xs font-medium text-[#243A59] outline-none transition-all focus:border-[#6E97CB] focus:ring-2 focus:ring-[#D7E6F7]"
 						>
 							<option value="All">All Departments</option>
 							{Array.from(new Set(userRows.map(u => u.department))).filter(d => d && d !== 'Unassigned').map(dept => (
@@ -622,7 +642,7 @@ export default function UsersPage() {
 						<select
 							value={statusFilter}
 							onChange={(event) => setStatusFilter(event.target.value as 'All' | UserStatus)}
-							className="h-9 w-full rounded-lg border border-[#D6E0EE] bg-white px-3 text-xs font-medium text-[#243A59] outline-none transition-all focus:border-[#6E97CB] focus:ring-2 focus:ring-[#D7E6F7]"
+							className="h-9 w-full rounded-lg border border-[#D6E0EE] bg-white pl-3 pr-8 text-xs font-medium text-[#243A59] outline-none transition-all focus:border-[#6E97CB] focus:ring-2 focus:ring-[#D7E6F7]"
 						>
 							<option value="All">Any Status</option>
 							<option value="Active">Active</option>
@@ -631,20 +651,44 @@ export default function UsersPage() {
 					</label>
 				</div>
 
-				<div className="mt-3 overflow-hidden rounded-xl border border-[#DCE6F3]">
-					<div className="overflow-x-auto">
-						<table className="w-full min-w-240 border-collapse text-left">
+				<div className="mt-3 flex items-center justify-between">
+					<div className="text-xs font-semibold text-[#577292]">
+						Showing {filteredUsers.length} workforce records
+					</div>
+					<UniversalDownloadButton
+						targetRef={usersTableRef}
+						isChart={false}
+						title="Workforce Users Table"
+						filename="workforce-users-directory"
+						getData={() => filteredUsers.map(u => ({
+							'Employee ID': u.employeeId,
+							'Full Name': u.name,
+							'Email': u.email || '',
+							'Department': u.department,
+							'Band': u.band,
+							'Designation': u.designation,
+							'Role': u.role,
+							'Status': u.status,
+							'Category': u.recordCategory,
+							'Max Monthly Hours': u.maxMonthlyHours
+						}))}
+					/>
+				</div>
+
+				<div ref={usersTableRef} className="mt-3 overflow-hidden rounded-xl border border-[#DCE6F3] bg-white shadow-2xs">
+					<div className="overflow-x-auto w-full custom-scrollbar">
+						<table className="w-full min-w-[1140px] border-collapse text-left">
 							<thead>
-								<tr className="bg-[#F5F8FD] text-[10px] font-bold uppercase tracking-[0.14em] text-[#617D9D] border-b border-[#E3EAF4]">
-									<th className="px-4 py-3">Employee ID</th>
-									<th className="px-4 py-3">Name / Role</th>
-									<th className="px-4 py-3">Record Type</th>
-									<th className="px-4 py-3">Contact</th>
-									<th className="px-4 py-3">Department</th>
-									<th className="px-4 py-3">Band</th>
-									<th className="px-4 py-3">Max Hrs</th>
-									<th className="px-4 py-3">Status</th>
-									<th className="px-4 py-3 text-right min-w-[130px]">Actions</th>
+								<tr className="bg-[#F5F8FD] text-[11px] font-bold uppercase tracking-[0.08em] text-[#557193] border-b border-[#E3EAF4]">
+									<th className="px-4 py-3.5 whitespace-nowrap min-w-[120px]">Employee ID</th>
+									<th className="px-4 py-3.5 whitespace-nowrap min-w-[220px]">Name / Role</th>
+									<th className="px-4 py-3.5 whitespace-nowrap min-w-[170px]">Record Type</th>
+									<th className="px-4 py-3.5 whitespace-nowrap min-w-[200px]">Contact Email</th>
+									<th className="px-4 py-3.5 whitespace-nowrap min-w-[150px]">Department</th>
+									<th className="px-4 py-3.5 whitespace-nowrap min-w-[80px]">Band</th>
+									<th className="px-4 py-3.5 whitespace-nowrap min-w-[120px]" title="Maximum Monthly Allowable Workload Hours">Max Monthly Hours</th>
+									<th className="px-4 py-3.5 whitespace-nowrap min-w-[100px]">Status</th>
+									<th className="px-4 py-3.5 text-right whitespace-nowrap min-w-[140px] sticky right-0 bg-[#F5F8FD] shadow-[-6px_0_10px_rgba(0,0,0,0.02)]">Actions</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -667,15 +711,14 @@ export default function UsersPage() {
 											</td>
 											<td className="px-4 py-3">
 												<div className="flex items-center gap-2.5">
-													<div className={`h-8 w-8 rounded-full font-bold text-[11px] flex items-center justify-center border ${
-														user.isVacant
+													<div className={`h-8 w-8 rounded-full font-bold text-[11px] flex items-center justify-center border ${user.isVacant
 															? 'bg-orange-100 text-orange-700 border-orange-200'
 															: user.isArchivedDemo
-															? 'bg-gray-100 text-gray-500 border-gray-300'
-															: user.isRosterOnly
-															? 'bg-blue-50 text-blue-700 border-blue-200'
-															: 'bg-linear-to-br from-[#CFE1F6] to-[#A8C3EA] text-[#123E73] border-[#BCD2ED]'
-													}`}>
+																? 'bg-gray-100 text-gray-500 border-gray-300'
+																: user.isRosterOnly
+																	? 'bg-blue-50 text-blue-700 border-blue-200'
+																	: 'bg-linear-to-br from-[#CFE1F6] to-[#A8C3EA] text-[#123E73] border-[#BCD2ED]'
+														}`}>
 														{user.isVacant ? 'VP' : user.name.split(' ').filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('')}
 													</div>
 													<div>
@@ -731,13 +774,12 @@ export default function UsersPage() {
 												</span>
 											</td>
 											<td className="px-4 py-3 text-sm text-[#6A82A0]">
-												<span className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ${
-													user.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'
-												}`}>
+												<span className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold ${user.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'
+													}`}>
 													{user.status}
 												</span>
 											</td>
-											<td className="px-4 py-3 text-right whitespace-nowrap">
+											<td className="px-4 py-3 text-right whitespace-nowrap sticky right-0 bg-white group-hover:bg-[#FAFCFF] shadow-[-6px_0_10px_rgba(0,0,0,0.02)]">
 												{user.isVacant ? (
 													<span className="inline-flex items-center rounded bg-orange-50 border border-orange-200 px-2 py-0.5 text-[11px] font-semibold text-orange-800" title="Budgeted vacant position. Unfilled.">
 														Vacant Position
@@ -849,11 +891,10 @@ export default function UsersPage() {
 												key={`page-${item}`}
 												type="button"
 												onClick={() => setCurrentPage(item)}
-												className={`h-7 min-w-7 rounded-md px-2 text-xs font-bold transition-colors ${
-													safeCurrentPage === item
+												className={`h-7 min-w-7 rounded-md px-2 text-xs font-bold transition-colors ${safeCurrentPage === item
 														? 'bg-[#165BAA] text-white shadow-xs'
 														: 'border border-[#CCD8E8] bg-white text-[#254366] hover:bg-[#F0F4FA]'
-												}`}
+													}`}
 											>
 												{item}
 											</button>
@@ -980,9 +1021,12 @@ export default function UsersPage() {
 											onChange={(event) => setCreateUserForm((prev) => ({ ...prev, jobBand: event.target.value }))}
 											className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm font-medium text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]"
 										>
-											<option>L1</option>
-											<option>L2</option>
-											<option>M4</option>
+											<option value="VP & AVP">VP & AVP</option>
+											<option value="GM">GM</option>
+											<option value="E1–E4">E1–E4</option>
+											<option value="O3–O5">O3–O5</option>
+											<option value="O2 and Below + Intern">O2 and Below + Intern</option>
+											<option value="Outsourced / Contractual">Outsourced / Contractual</option>
 										</select>
 									</label>
 
@@ -1125,27 +1169,27 @@ export default function UsersPage() {
 								<form onSubmit={handleUpdateUser} className="grid grid-cols-1 gap-5 md:grid-cols-6">
 									<label className="md:col-span-2 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Employee ID</span>
-										<input type="text" value={editingUser.employeeId} onChange={(e) => setEditingUser(prev => prev ? {...prev, employeeId: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
+										<input type="text" value={editingUser.employeeId} onChange={(e) => setEditingUser(prev => prev ? { ...prev, employeeId: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
 									</label>
 
 									<label className="md:col-span-4 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Full Name</span>
-										<input type="text" value={editingUser.name} onChange={(e) => setEditingUser(prev => prev ? {...prev, name: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
+										<input type="text" value={editingUser.name} onChange={(e) => setEditingUser(prev => prev ? { ...prev, name: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
 									</label>
 
 									<label className="md:col-span-3 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Email Address</span>
-										<input type="email" value={editingUser.email} onChange={(e) => setEditingUser(prev => prev ? {...prev, email: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
+										<input type="email" value={editingUser.email} onChange={(e) => setEditingUser(prev => prev ? { ...prev, email: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
 									</label>
 
 									<label className="md:col-span-3 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Designation</span>
-										<input type="text" value={editingUser.designation} onChange={(e) => setEditingUser(prev => prev ? {...prev, designation: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
+										<input type="text" value={editingUser.designation} onChange={(e) => setEditingUser(prev => prev ? { ...prev, designation: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
 									</label>
 
 									<label className="md:col-span-2 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Department</span>
-										<select value={editingUser.department} onChange={(e) => setEditingUser(prev => prev ? {...prev, department: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]">
+										<select value={editingUser.department} onChange={(e) => setEditingUser(prev => prev ? { ...prev, department: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]">
 											<option value="" disabled>Select Department</option>
 											<option value="F&A">F&A</option>
 											<option value="HR">HR</option>
@@ -1154,7 +1198,7 @@ export default function UsersPage() {
 
 									<label className="md:col-span-2 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Role</span>
-										<select disabled={currentUser?.role !== 'admin'} value={editingUser.role} onChange={(e) => setEditingUser(prev => prev ? {...prev, role: e.target.value as UserRole} : null)} className={`h-11 w-full rounded-xl border border-[#D8E2F0] ${currentUser?.role !== 'admin' ? 'bg-[#F3F7FC] cursor-not-allowed opacity-70' : 'bg-white'} px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]`}>
+										<select disabled={currentUser?.role !== 'admin'} value={editingUser.role} onChange={(e) => setEditingUser(prev => prev ? { ...prev, role: e.target.value as UserRole } : null)} className={`h-11 w-full rounded-xl border border-[#D8E2F0] ${currentUser?.role !== 'admin' ? 'bg-[#F3F7FC] cursor-not-allowed opacity-70' : 'bg-white'} px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]`}>
 											<option value="employee">Employee</option>
 											<option value="manager">Manager</option>
 											<option value="admin">Admin</option>
@@ -1163,7 +1207,7 @@ export default function UsersPage() {
 
 									<label className="md:col-span-2 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Band</span>
-										<input type="text" value={editingUser.band} onChange={(e) => setEditingUser(prev => prev ? {...prev, band: e.target.value} : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
+										<input type="text" value={editingUser.band} onChange={(e) => setEditingUser(prev => prev ? { ...prev, band: e.target.value } : null)} className="h-11 w-full rounded-xl border border-[#D8E2F0] bg-white px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]" />
 									</label>
 
 									<label className="md:col-span-2 space-y-1.5">

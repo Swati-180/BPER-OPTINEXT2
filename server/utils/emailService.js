@@ -11,41 +11,64 @@
  *   2. Go to myaccount.google.com/apppasswords
  *   3. Create a new App Password → Name it "BPER Server" → copy the 16-char key
  *   4. In server/.env set:
- *        GMAIL_USER=your_gmail@gmail.com
- *        GMAIL_APP_PASSWORD=xxxx xxxx xxxx xxxx   (the 16-char key, spaces OK)
+ *        SMTP_HOST=smtp.gmail.com
+ *        SMTP_USER=your_gmail@gmail.com
+ *        SMTP_PASS=xxxx xxxx xxxx xxxx   (the 16-char key, spaces OK)
  */
 
 const nodemailer = require('nodemailer');
+const { normalizeExpiryDays } = require('./inviteExpiry');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3001';
 
-// ─── Transporter (created once, reused) ──────────────────────────────────────
+// ─── Transporter (created once, reused or refreshed if config changes) ─────────
 
 let _transporter = null;
+let _transporterSignature = null;
+
+function stripWrappingQuotes(value) {
+  const s = String(value || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function getEmailCredentials() {
+  const host = stripWrappingQuotes(process.env.SMTP_HOST) || 'smtp.gmail.com';
+  const port = parseInt(stripWrappingQuotes(process.env.SMTP_PORT) || '587', 10);
+  const secure = port === 465;
+  const user = stripWrappingQuotes(process.env.SMTP_USER);
+  const pass = stripWrappingQuotes(process.env.SMTP_PASS || '').replace(/\s/g, '');
+  const rawFrom = stripWrappingQuotes(process.env.SMTP_FROM);
+  const from = rawFrom || (user ? `"BPER Platform" <${user}>` : '"BPER Platform" <no-reply@bper.local>');
+
+  return { host, port, secure, user, pass, from };
+}
 
 function getTransporter() {
-  const user = process.env.GMAIL_USER;
-  const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s/g, ''); // remove spaces
+  const { host, port, secure, user, pass } = getEmailCredentials();
 
   if (!user || !pass) {
-    console.warn('[Email] GMAIL_USER or GMAIL_APP_PASSWORD not set — emails will be skipped.');
+    console.warn('[Email] SMTP user or password not set — email delivery will be skipped.');
     return null;
   }
 
-  if (!_transporter) {
+  const signature = `${host}|${port}|${secure}|${user}|${pass.length}`;
+  if (!_transporter || _transporterSignature !== signature) {
     _transporter = nodemailer.createTransport({
-      host: 'smtp.gmail.com',
-      port: 587,
-      secure: false,
+      host,
+      port,
+      secure,
       auth: { user, pass },
     });
+    _transporterSignature = signature;
   }
   return _transporter;
 }
 
 function isEmailConfigured() {
-  const user = process.env.GMAIL_USER;
-  const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s/g, '');
+  const { user, pass } = getEmailCredentials();
   return Boolean(user && pass);
 }
 
@@ -55,9 +78,11 @@ async function sendEmail({ to, subject, html }) {
   const transporter = getTransporter();
   if (!transporter) return;
 
+  const { from } = getEmailCredentials();
+
   try {
     const info = await transporter.sendMail({
-      from: `"BPER Platform" <${process.env.GMAIL_USER}>`,
+      from,
       to,
       subject,
       html,
@@ -81,12 +106,13 @@ function statusColors(status) {
 function baseTemplate(content) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-<table width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:36px 16px;">
+<body style="margin:0;padding:0;background:#EAF2FB;font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#EAF2FB;padding:36px 16px;">
 <tr><td align="center">
-<table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.09);">
-  <tr><td style="background:linear-gradient(135deg,#0d2445 0%,#1a56a4 100%);padding:28px 36px;">
-    <p style="margin:0;color:#93c5fd;font-size:11px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;">Business Process Excellence Review</p>
+  <img src="https://quintesglobal.com/wp-content/uploads/2021/11/logo-quintesglobal-1.png" alt="QG Tools" height="56" style="display:block;height:56px;width:auto;margin:0 auto 18px auto;">
+<table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border:1px solid #D9E4F2;border-radius:14px;overflow:hidden;box-shadow:0 4px 24px rgba(16,42,80,0.08);">
+  <tr><td style="background:linear-gradient(135deg,#102846 0%,#165BAA 100%);padding:28px 36px;">
+    <p style="margin:0;color:#93c5fd;font-size:11px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;">QG Tools</p>
     <p style="margin:8px 0 0;color:#fff;font-size:22px;font-weight:800;">BPER Platform</p>
   </td></tr>
   <tr><td style="padding:36px;">${content}</td></tr>
@@ -104,7 +130,7 @@ function refBox(id, bg = '#eff6ff', color = '#1e3a8a') {
 }
 
 function cta(href, label) {
-  return `<a href="${href}" style="display:inline-block;background:#1a56a4;color:#fff;text-decoration:none;font-size:14px;font-weight:700;padding:13px 30px;border-radius:9px;margin-top:8px;">${label} →</a>`;
+  return `<a href="${href}" style="display:inline-block;background:#165BAA;color:#fff;text-decoration:none;font-size:14px;font-weight:700;padding:13px 30px;border-radius:9px;margin-top:8px;">${label} →</a>`;
 }
 
 // ─── Email templates ──────────────────────────────────────────────────────────
@@ -119,7 +145,7 @@ async function sendSubmissionConfirmationEmail(employee, referenceId) {
     subject: `[BPER] Submission Confirmed — ${referenceId}`,
     html: baseTemplate(`
       <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Form Submitted</p>
-      <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#0d2445;">Submission Confirmed ✓</h2>
+      <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#102846;">Submission Confirmed ✓</h2>
       <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${employee.name || 'there'}</strong>,<br><br>
         Your BPER Work Detail Template has been submitted successfully and is now <strong>pending manager review</strong>.</p>
       ${refBox(referenceId)}
@@ -143,7 +169,7 @@ async function sendReviewNotificationEmail(employee, referenceId, status, commen
     subject: `[BPER] ${label} — ${referenceId}`,
     html: baseTemplate(`
       <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Manager Review</p>
-      <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#0d2445;">Your Form Has Been Reviewed</h2>
+      <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#102846;">Your Form Has Been Reviewed</h2>
       <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${employee.name || 'there'}</strong>,<br><br>
         ${isChanges
           ? `<strong>${managerName || 'Your manager'}</strong> has reviewed your form and requested some changes.`
@@ -177,7 +203,7 @@ async function sendResubmissionEmail(employee, referenceId) {
     subject: `[BPER] Resubmission Received — ${referenceId}`,
     html: baseTemplate(`
       <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Resubmission</p>
-      <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#0d2445;">Form Resubmitted</h2>
+      <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#102846;">Form Resubmitted</h2>
       <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${employee.name || 'there'}</strong>,<br><br>
         Your updated BPER submission has been sent back for manager review.</p>
       ${refBox(referenceId, '#f0fdf4', '#166534')}
@@ -187,31 +213,128 @@ async function sendResubmissionEmail(employee, referenceId) {
   });
 }
 
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 /**
- * Sent when a manager invites a new employee to register.
+ * Sent when an administrator invites or creates an onboarding/activation link for a user.
+ * Never includes any plain-text password — only a secure, expiring, single-use activation link.
  */
 async function sendInviteEmail(invite) {
   if (!invite?.email) return { sent: false, reason: 'Invite email is missing' };
   if (!isEmailConfigured()) return { sent: false, reason: 'Email service not configured' };
 
   try {
-    await sendEmail({
+    const transporter = getTransporter();
+    if (!transporter) return { sent: false, reason: 'SMTP Transporter unavailable' };
+
+    const { from } = getEmailCredentials();
+    const expiryDays = normalizeExpiryDays(invite.expiryDays);
+    const isProjectAdminInvite = String(invite.role || '').toLowerCase() === 'project_admin';
+    const isCompanyAdminInvite = String(invite.role || '').toLowerCase() === 'company_admin';
+    const roleLabel = isProjectAdminInvite
+      ? 'Project Administrator'
+      : isCompanyAdminInvite
+        ? 'Company Administrator'
+        : String(invite.role || '').toLowerCase() === 'manager'
+          ? 'Operations Manager'
+          : 'Employee';
+
+    const companyName = invite.companyName ? escapeHtml(invite.companyName) : '';
+    const projectNames = Array.isArray(invite.projectNames)
+      ? invite.projectNames.map(n => escapeHtml(n)).filter(Boolean)
+      : [];
+
+    const scopeHtml = (companyName || projectNames.length > 0)
+      ? `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 18px;margin:18px 0;">
+          <p style="margin:0 0 6px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.1em;">Assigned Access Scope</p>
+          ${companyName ? `<p style="margin:0 0 4px;font-size:13px;color:#1e293b;"><strong>Company:</strong> ${companyName}</p>` : ''}
+          <p style="margin:0 0 4px;font-size:13px;color:#1e293b;"><strong>Role:</strong> ${roleLabel}</p>
+          ${projectNames.length > 0 ? `<p style="margin:4px 0 0;font-size:13px;color:#1e293b;"><strong>Assigned Project(s):</strong> ${projectNames.join(', ')}</p>` : ''}
+        </div>`
+      : '';
+
+    const subject = isProjectAdminInvite
+      ? `[BPER] Activate Your Project Admin Account${invite.companyName ? ` — ${invite.companyName}` : ''}`
+      : 'You are invited to join BPER Platform';
+
+    const eybrowText = isProjectAdminInvite
+      ? 'Project Admin Account Activation'
+      : 'User Onboarding';
+
+    const headlineText = isProjectAdminInvite
+      ? 'Activate Your BPER Account'
+      : 'Welcome to BPER Platform';
+
+    const ctaLabel = isProjectAdminInvite ? 'Set Password & Activate Account' : 'Complete Registration';
+
+    const info = await transporter.sendMail({
+      from,
       to: invite.email,
-      subject: 'You are invited to join BPER Platform',
+      subject,
       html: baseTemplate(`
-        <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Employee Onboarding</p>
-        <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#0d2445;">Welcome to BPER Platform</h2>
-        <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${invite.name || 'there'}</strong>,<br><br>
-          You've been invited to register on the BPER Platform by your administrator.</p>
+        <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">${eybrowText}</p>
+        <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#102846;">${headlineText}</h2>
+        <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${escapeHtml(invite.name || 'there')}</strong>,<br><br>
+          ${isProjectAdminInvite
+            ? 'Your BPER Project Administrator account has been provisioned by the Platform Super Admin.'
+            : "You've been invited to register on the BPER Platform by your administrator."}</p>
+        ${scopeHtml}
         <p style="font-size:14px;color:#4b5563;line-height:1.65;margin-bottom:24px;">
-          Click the button below to complete your registration. This link expires in <strong>7 days</strong>.
+          Click the button below to set your own password and activate your account. This link is <strong>single-use</strong> and expires in <strong>${expiryDays} day${expiryDays === 1 ? '' : 's'}</strong>.
         </p>
-        ${cta(invite.inviteLink, 'Complete Registration')}
-        <p style="font-size:12px;color:#94a3b8;margin-top:24px;">Or copy this link: <a href="${invite.inviteLink}" style="color:#1a56a4;">${invite.inviteLink}</a></p>
-        <p style="font-size:12px;color:#94a3b8;margin-top:12px;">If you did not expect this email, you can safely ignore it.</p>
+        ${cta(invite.inviteLink, ctaLabel)}
+        <p style="font-size:12px;color:#94a3b8;margin-top:24px;">Or copy this link: <a href="${invite.inviteLink}" style="color:#165BAA;">${invite.inviteLink}</a></p>
+        <p style="font-size:12px;color:#94a3b8;margin-top:12px;">For security, no password is ever sent in this email. If you did not expect this invitation, please disregard it.</p>
       `),
     });
-    return { sent: true };
+
+    // Check messageId from SMTP provider to confirm message was accepted
+    if (info && (info.messageId || info.accepted?.length > 0)) {
+      return { sent: true, messageId: info.messageId, response: info.response };
+    } else {
+      return { sent: false, reason: 'SMTP server did not accept message delivery' };
+    }
+  } catch (err) {
+    return { sent: false, reason: err.message };
+  }
+}
+
+/**
+ * Sent when a new user requests an email ownership verification code
+ */
+async function sendVerificationCodeEmail({ email, name, code }) {
+  if (!email) return { sent: false, reason: 'Email is required' };
+  if (!isEmailConfigured()) return { sent: false, reason: 'Email service not configured' };
+
+  try {
+    const transporter = getTransporter();
+    if (!transporter) return { sent: false, reason: 'SMTP Transporter unavailable' };
+
+    const { from } = getEmailCredentials();
+    const info = await transporter.sendMail({
+      from: from.includes('<') ? from.replace(/<.*>/, `<${getEmailCredentials().user}>`) : `"BPER Security" <${getEmailCredentials().user}>`,
+      to: email,
+      subject: `[BPER] Verification Code: ${code}`,
+      html: baseTemplate(`
+        <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Security Verification</p>
+        <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#102846;">Verify Your Email Address</h2>
+        <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${name || 'there'}</strong>,<br><br>
+          Please enter the following 6-digit verification code to confirm ownership of your email address and complete your BPER account activation:</p>
+        <div style="background:#eff6ff;border:2px dashed #93c5fd;border-radius:12px;padding:18px;text-align:center;margin:24px 0;">
+          <p style="margin:0;font-size:32px;font-weight:900;letter-spacing:0.25em;color:#1e40af;font-family:monospace;">${code}</p>
+        </div>
+        <p style="font-size:13px;color:#64748b;line-height:1.6;">This code is valid for <strong>15 minutes</strong>. If you did not initiate this activation, please contact your company administrator immediately.</p>
+      `),
+    });
+
+    return { sent: true, messageId: info.messageId };
   } catch (err) {
     return { sent: false, reason: err.message };
   }
@@ -223,4 +346,5 @@ module.exports = {
   sendReviewNotificationEmail,
   sendResubmissionEmail,
   sendInviteEmail,
+  sendVerificationCodeEmail,
 };

@@ -91,7 +91,7 @@ export function Step3({ payload, onPrev, onSubmit, onSaveDraft, onEditSection, s
             <div className="px-8 py-5 bg-blue-700 relative flex justify-between items-center">
               <div>
                 <p className="text-[10px] font-semibold text-slate-200 tracking-[0.2em] uppercase mb-1">Total FTE Equivalent</p>
-                <p className="text-xl font-medium text-white tabular-nums">{totalFte.toFixed(2)}</p>
+                <p className="text-xl font-medium text-white tabular-nums">{totalFte.toFixed(3)}</p>
               </div>
               <div className="text-right">
                 <p className="text-[10px] font-semibold text-slate-200 tracking-[0.2em] uppercase mb-1">Consistency</p>
@@ -107,11 +107,11 @@ export function Step3({ payload, onPrev, onSubmit, onSaveDraft, onEditSection, s
             <div className="space-y-3 text-sm">
               <div className="flex justify-between">
                 <span className="text-slate-600">Core Processes</span>
-                <span className="font-medium text-slate-900 tabular-nums">{coreHours.toFixed(1)}h ({(coreHours / maxHours).toFixed(2)} FTE)</span>
+                <span className="font-medium text-slate-900 tabular-nums">{coreHours.toFixed(1)}h ({(coreHours / maxHours).toFixed(3)} FTE)</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-600">Support Functions</span>
-                <span className="font-medium text-slate-900 tabular-nums">{supportHours.toFixed(1)}h ({(supportHours / maxHours).toFixed(2)} FTE)</span>
+                <span className="font-medium text-slate-900 tabular-nums">{supportHours.toFixed(1)}h ({(supportHours / maxHours).toFixed(3)} FTE)</span>
               </div>
               <div className="pt-3 mt-2 border-t border-slate-100 space-y-2">
                 <div className="flex justify-between text-xs">
@@ -161,13 +161,15 @@ export function Step3({ payload, onPrev, onSubmit, onSaveDraft, onEditSection, s
             >
               <Send size={18} /> {submitDisabled ? "Form has been submitted" : "Submit BPER Form"}
             </button>
-            <button
-              type="button"
-              onClick={onSaveDraft}
-              className="w-full bg-transparent border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold py-4 px-6 rounded-md transition-colors flex items-center justify-center gap-3"
-            >
-              <Save size={18} /> Save as Draft
-            </button>
+            {!submitDisabled && (
+              <button
+                type="button"
+                onClick={onSaveDraft}
+                className="w-full bg-transparent border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold py-4 px-6 rounded-md transition-colors flex items-center justify-center gap-3"
+              >
+                <Save size={18} /> Save as Draft
+              </button>
+            )}
           </div>
         </div>
       </div>

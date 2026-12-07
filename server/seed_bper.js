@@ -5,12 +5,24 @@ const Fitment = require('./models/Fitment');
 const WDTSubmission = require('./models/WDTSubmission');
 const Taxonomy = require('./models/Taxonomy');
 const ProcessAnalysis = require('./models/ProcessAnalysis');
+const SystemConfig = require('./models/SystemConfig');
 const bcrypt = require('bcryptjs');
 const mockProcessData = require('./utils/mockProcessData');
 
 dotenv.config({ path: './.env' });
 
 const users = [
+  {
+    name: 'Super Administrator',
+    email: 'superadmin@bper.test',
+    password: 'Password123!',
+    role: 'super_admin',
+    designation: 'Super Administrator',
+    band: 'EXEC',
+    department: 'Executive Governance',
+    isActive: true,
+    formAccessGranted: true
+  },
   {
     name: 'QG Admin',
     email: 'admin@BPER.com',
@@ -159,10 +171,30 @@ const taxonomyData = [
 
 async function seed() {
   try {
+    // Unconditional Production Environment Safeguard
+    // Blocks execution unconditionally whenever running in production or staging, regardless of database record count.
+    const isProductionOrStaging = process.env.NODE_ENV === 'production' ||
+                                  process.env.NODE_ENV === 'staging' ||
+                                  String(process.env.MONGODB_URI || '').includes('mongodb.net');
+
+    if (isProductionOrStaging) {
+      console.error('CRITICAL SECURITY GUARD: seed_bper is permanently disabled against remote/production databases to prevent data loss or sample pollution.');
+      if (require.main === module) process.exit(1);
+      return;
+    }
+
     const connStr = process.env.MONGODB_URI;
     console.log('Connecting to:', connStr);
     await mongoose.connect(connStr);
-    console.log('Connected to MongoDB Atlas');
+    console.log('Connected to MongoDB');
+
+    // Secondary safety check: do not clear if operational data exists
+    const existingWdtCount = await WDTSubmission.countDocuments();
+    if (existingWdtCount > 0) {
+      console.error(`CRITICAL: Database contains ${existingWdtCount} operational submissions. Seeding aborted to prevent data loss.`);
+      if (require.main === module) process.exit(1);
+      return;
+    }
 
     // Clear existing
     await User.deleteMany({});
@@ -217,6 +249,21 @@ async function seed() {
       await User.create(u);
     }
     console.log('Inserted Seed Users');
+
+    // Mark the one-time super admin bootstrap as already completed so the
+    // seeded super admin is reflected in SystemConfig (notably on the
+    // in-memory fallback path, where no bootstrap endpoint is called).
+    await SystemConfig.findOneAndUpdate(
+      { key: 'super_admin_bootstrap_state' },
+      {
+        $set: {
+          key: 'super_admin_bootstrap_state',
+          bootstrapCompleted: true,
+          completedAt: new Date()
+        }
+      },
+      { upsert: true, new: true }
+    );
 
     // Load 6x6 data to extract real processes for seeding submissions
     // [WDT Submissions seeding has been disabled to prevent legacy data pollution]

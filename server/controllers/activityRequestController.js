@@ -7,6 +7,9 @@ const Taxonomy = require('../models/Taxonomy');
  */
 exports.createRequest = async (req, res) => {
   try {
+    if (String(req.user?.role || '').toLowerCase() === 'super_admin') {
+      return res.status(403).json({ message: 'Forbidden: Super Admin does not have access to employee activity requests.' });
+    }
     const { majorProcess, process, activityName, justification } = req.body;
 
     if (!majorProcess || !String(majorProcess).trim()) {
@@ -63,6 +66,8 @@ exports.createRequest = async (req, res) => {
     }
 
     const activityRequest = new ActivityRequest({
+      companyId: req.tenantScope?.companyId || null,
+      projectId: req.tenantScope?.projectId || null,
       employee: {
         userId: user._id,
         name: user.name || 'Employee',
@@ -96,6 +101,9 @@ exports.createRequest = async (req, res) => {
  */
 exports.getMyRequests = async (req, res) => {
   try {
+    if (String(req.user?.role || '').toLowerCase() === 'super_admin') {
+      return res.status(403).json({ message: 'Forbidden: Super Admin does not have access to employee activity requests.' });
+    }
     const User = require('../models/User');
     const user = await User.findById(req.user.userId || req.user.id);
     if (!user) {
@@ -124,8 +132,17 @@ exports.getMyRequests = async (req, res) => {
  */
 exports.getAdminRequests = async (req, res) => {
   try {
+    if (String(req.user?.role || '').toLowerCase() === 'super_admin') {
+      return res.status(403).json({ message: 'Forbidden: Super Admin does not manage employee activity requests.' });
+    }
     const { status, search } = req.query;
     const filter = {};
+
+    if (req.tenantScope?.projectId && String(req.user?.role || '').toLowerCase() !== 'super_admin') {
+      filter.projectId = req.tenantScope.projectId;
+    } else if (req.tenantScope?.companyId && String(req.user?.role || '').toLowerCase() !== 'super_admin') {
+      filter.companyId = req.tenantScope.companyId;
+    }
 
     if (status && ['Pending', 'Approved', 'Rejected'].includes(status)) {
       filter.status = status;
@@ -159,6 +176,9 @@ exports.getAdminRequests = async (req, res) => {
  */
 exports.approveRequest = async (req, res) => {
   try {
+    if (String(req.user?.role || '').toLowerCase() === 'super_admin') {
+      return res.status(403).json({ message: 'Forbidden: Super Admin does not manage employee activity requests.' });
+    }
     const { id } = req.params;
     const { remarks } = req.body;
 
@@ -169,6 +189,17 @@ exports.approveRequest = async (req, res) => {
     };
     const reviewedAt = new Date();
     const adminRemarks = remarks ? String(remarks).trim() : 'Approved';
+
+    // Enforce tenant boundary before modifying an activity request
+    if (req.tenantScope?.projectId && String(req.user?.role || '').toLowerCase() !== 'super_admin') {
+      const targetDoc = await ActivityRequest.findById(id).select('projectId');
+      if (targetDoc && targetDoc.projectId && String(targetDoc.projectId) !== String(req.tenantScope.projectId)) {
+        return res.status(403).json({ message: 'Forbidden: Activity request belongs to a different project.' });
+      }
+      if (targetDoc && !targetDoc.projectId) {
+        return res.status(403).json({ message: 'Forbidden: Activity request does not belong to this project.' });
+      }
+    }
 
     // Step 1: Atomic conditional update of the request status from 'Pending' to 'Approved'
     const updatedRequest = await ActivityRequest.findOneAndUpdate(
@@ -252,6 +283,9 @@ exports.approveRequest = async (req, res) => {
  */
 exports.rejectRequest = async (req, res) => {
   try {
+    if (String(req.user?.role || '').toLowerCase() === 'super_admin') {
+      return res.status(403).json({ message: 'Forbidden: Super Admin does not manage employee activity requests.' });
+    }
     const { id } = req.params;
     const { reason, remarks } = req.body;
 
@@ -267,6 +301,13 @@ exports.rejectRequest = async (req, res) => {
     const reviewedAt = new Date();
     const rejectionReason = String(reason).trim();
     const adminRemarks = remarks ? String(remarks).trim() : rejectionReason;
+
+    if (req.tenantScope?.projectId && String(req.user?.role || '').toLowerCase() !== 'super_admin') {
+      const targetDoc = await ActivityRequest.findById(id).select('projectId');
+      if (targetDoc && String(targetDoc.projectId || '') !== String(req.tenantScope.projectId)) {
+        return res.status(403).json({ message: 'Forbidden: Activity request belongs to a different project.' });
+      }
+    }
 
     // Atomic conditional status transition
     const updatedRequest = await ActivityRequest.findOneAndUpdate(

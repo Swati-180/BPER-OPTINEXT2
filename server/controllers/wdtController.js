@@ -1,12 +1,45 @@
+const crypto = require('crypto');
+const mongoose = require('mongoose');
 const WDTSubmission = require('../models/WDTSubmission');
+const WDTFormDraft = require('../models/WDTFormDraft');
+const AuditLog = require('../models/AuditLog');
+const UserProjectMembership = require('../models/UserProjectMembership');
 const { getEffectiveStandardMonthlyHours } = require('../services/assumptionsService');
 const User = require('../models/User');
+
+const ALLOW_MULTIPLE_SUBMISSIONS_PER_PERIOD = process.env.ALLOW_MULTIPLE_SUBMISSIONS_PER_PERIOD !== 'false';
+
+async function resolveEffectiveTenantScope(userId, reqTenantScope) {
+  const cid = reqTenantScope?.companyId;
+  const pid = reqTenantScope?.projectId;
+  if (cid && pid && mongoose.Types.ObjectId.isValid(cid) && mongoose.Types.ObjectId.isValid(pid)) {
+    return { companyId: cid, projectId: pid };
+  }
+  if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+    return null;
+  }
+  const memberships = await UserProjectMembership.find({ userId, isActive: true })
+    .select('companyId projectId')
+    .lean();
+  if (memberships.length === 1 && memberships[0].companyId && memberships[0].projectId) {
+    return {
+      companyId: memberships[0].companyId,
+      projectId: memberships[0].projectId,
+    };
+  }
+  return null;
+}
 const { logAction } = require('../utils/auditLogger');
 const { invalidateScopedReportsCache } = require('./reportsController');
 const { invalidateSixBySixCache } = require('./analysisController');
 
 const submitWDT = async (req, res) => {
   try {
+    if (String(req.user?.role || '').toLowerCase() === 'super_admin') {
+      return res.status(403).json({
+        message: 'Forbidden: Super Admin does not have access to employee WDT submissions or employee portal workflows.'
+      });
+    }
     const { employee, month, year, payload } = req.body;
     
     // TEMP-DISABLED (window-date limit): Check Submission Window (20th to 31st)
@@ -91,7 +124,7 @@ const submitWDT = async (req, res) => {
       year 
     });
 
-    if (existing) {
+    if (!ALLOW_MULTIPLE_SUBMISSIONS_PER_PERIOD && existing) {
       if (existing.status === 'Approved') {
         return res.status(409).json({ message: `Submission for ${month}/${year} is already approved and locked.` });
       }
@@ -119,7 +152,127 @@ const submitWDT = async (req, res) => {
       return res.status(409).json({ message: `A submission for ${month}/${year} already exists and is under review.` });
     }
 
-    const record = await WDTSubmission.create(req.body);
+    // Scoped submission creation: require valid companyId and projectId from verified tenant context
+    // or auto-resolve when the user has exactly one active project membership.
+    const effectiveScope = await resolveEffectiveTenantScope(req.user?.userId || req.user?.id, req.tenantScope);
+    if (!effectiveScope) {
+      return res.status(400).json({
+        message: 'Active company and project context are required to submit a WDT form.'
+      });
+    }
+
+    const submittedByUserId = String(req.user?.userId || req.user?.id || '');
+    if (!submittedByUserId) {
+      return res.status(401).json({ message: 'Authenticated user identity is required to submit a WDT form.' });
+    }
+
+    const canonicalizeForHash = (val) => {
+      if (val === null || typeof val !== 'object') return val;
+      if (Array.isArray(val)) return val.map(canonicalizeForHash);
+      const sorted = {};
+      for (const key of Object.keys(val).sort()) {
+        if (val[key] !== undefined) {
+          sorted[key] = canonicalizeForHash(val[key]);
+        }
+      }
+      return sorted;
+    };
+
+    const idempotencyKey = req.body?.idempotencyKey || req.headers?.['idempotency-key'];
+    const payloadHash = idempotencyKey
+      ? 'v1:' +
+        crypto
+          .createHash('sha256')
+          .update(
+            JSON.stringify(
+              canonicalizeForHash({
+                submittedByUserId,
+                companyId: String(effectiveScope.companyId),
+                projectId: String(effectiveScope.projectId),
+                month: Number(month),
+                year: Number(year),
+                employeeId: employee?.employeeId || '',
+                email: (employee?.email || '').toLowerCase(),
+                payload: req.body?.payload || {},
+              })
+            )
+          )
+          .digest('hex')
+      : undefined;
+
+    if (idempotencyKey) {
+      const existingByKey = await WDTSubmission.findOne({
+        submittedByUserId,
+        companyId: effectiveScope.companyId,
+        projectId: effectiveScope.projectId,
+        idempotencyKey: String(idempotencyKey),
+      }).lean();
+      if (existingByKey) {
+        if (!existingByKey.idempotencyPayloadHash) {
+          console.warn('[WDT Submit] Legacy unhashed idempotency match encountered', {
+            companyId: effectiveScope.companyId,
+            projectId: effectiveScope.projectId,
+          });
+          return res.status(409).json({
+            code: 'IDEMPOTENCY_CONFLICT',
+            message: 'A previous submission with this key could not be verified. Please refresh your Form Status to confirm whether it was recorded before retrying.',
+          });
+        }
+        if (existingByKey.idempotencyPayloadHash !== payloadHash) {
+          return res.status(409).json({
+            code: 'IDEMPOTENCY_PAYLOAD_MISMATCH',
+            message: 'This submission key was already used for a different payload. Please check your Form Status to confirm whether your previous attempt was recorded.',
+          });
+        }
+        return res.status(200).json(existingByKey);
+      }
+    }
+
+    const submissionData = {
+      ...req.body,
+      submittedByUserId,
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+      ...(idempotencyKey ? { idempotencyKey: String(idempotencyKey), idempotencyPayloadHash: payloadHash } : {}),
+    };
+
+    let record;
+    try {
+      record = await WDTSubmission.create(submissionData);
+    } catch (createErr) {
+      if (createErr?.code === 11000 && idempotencyKey) {
+        const raced = await WDTSubmission.findOne({
+          submittedByUserId,
+          companyId: effectiveScope.companyId,
+          projectId: effectiveScope.projectId,
+          idempotencyKey: String(idempotencyKey),
+        }).lean();
+        if (raced) {
+          if (!raced.idempotencyPayloadHash) {
+            return res.status(409).json({
+              code: 'IDEMPOTENCY_CONFLICT',
+              message: 'A previous submission with this key could not be verified. Please refresh your Form Status to confirm whether it was recorded before retrying.',
+            });
+          }
+          if (raced.idempotencyPayloadHash !== payloadHash) {
+            return res.status(409).json({
+              code: 'IDEMPOTENCY_PAYLOAD_MISMATCH',
+              message: 'This submission key was already used for a different payload. Please check your Form Status to confirm whether your previous attempt was recorded.',
+            });
+          }
+          return res.status(200).json(raced);
+        }
+      }
+      throw createErr;
+    }
+    const submitterId = req.user?.userId || req.user?.id;
+    if (submitterId) {
+      await WDTFormDraft.deleteOne({
+        userId: submitterId,
+        companyId: effectiveScope.companyId,
+        projectId: effectiveScope.projectId,
+      }).catch(() => {});
+    }
     invalidateScopedReportsCache();
     invalidateSixBySixCache();
 
@@ -140,22 +293,48 @@ const submitWDT = async (req, res) => {
 const getSubmissionWindowStatus = async (req, res) => {
   try {
     const today = new Date();
-    // TEMP-DISABLED (window-date limit): submission enabled for now, always open
-    // const date = today.getDate();
-    // const isOverride = process.env.FORCE_WINDOW_OPEN === 'true';
-    // const isOpen = date >= 20 || isOverride;
-    // const daysUntilNext = isOpen ? 0 : 20 - date;
+    const currentMonth = Number(req.query?.month) || (today.getMonth() + 1);
+    const currentYear = Number(req.query?.year) || today.getFullYear();
     const isOpen = true;
     const daysUntilNext = 0;
-    
+
+    const userId = req.user?.userId || req.user?.id;
+    const currentUser = userId ? await User.findById(userId).select('employeeId email').lean() : null;
+    if (!currentUser) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+
+    const effectiveScope = await resolveEffectiveTenantScope(currentUser._id, req.tenantScope);
+    let existing = null;
+    if (effectiveScope?.companyId && effectiveScope?.projectId) {
+      const empOr = [];
+      if (currentUser.employeeId) empOr.push({ 'employee.employeeId': currentUser.employeeId });
+      if (currentUser.email) empOr.push({ 'employee.email': currentUser.email.toLowerCase() });
+      if (empOr.length > 0) {
+        existing = await WDTSubmission.findOne({
+          companyId: effectiveScope.companyId,
+          projectId: effectiveScope.projectId,
+          month: currentMonth,
+          year: currentYear,
+          $or: empOr,
+        })
+          .select('status referenceId month year')
+          .lean();
+      }
+    }
+
     res.json({
       isOpen,
-      currentMonth: today.getMonth() + 1,
-      currentYear: today.getFullYear(),
+      currentMonth,
+      currentYear,
       daysUntilNext,
+      hasSubmitted: ALLOW_MULTIPLE_SUBMISSIONS_PER_PERIOD ? false : Boolean(existing),
+      existingStatus: ALLOW_MULTIPLE_SUBMISSIONS_PER_PERIOD ? null : (existing?.status || null),
+      referenceId: ALLOW_MULTIPLE_SUBMISSIONS_PER_PERIOD ? null : (existing?.referenceId || null),
+      allowMultipleSubmissions: ALLOW_MULTIPLE_SUBMISSIONS_PER_PERIOD,
+      month: currentMonth,
+      year: currentYear,
       message: 'Submission Window is Open (Temp Enabled)'
-      // TEMP-DISABLED (window-date limit) original message:
-      // message: isOpen ? (isOverride ? 'Submission Window is Open (Admin Override)' : 'Submission Window is Open') : `Opens in ${daysUntilNext} days`
     });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -170,23 +349,46 @@ const getSubmissions = async (req, res) => {
     const currentUser = await User.findById(req.user.userId || req.user.id);
     if (!currentUser) return res.status(404).json({ message: 'User not found' });
 
+    if (String(currentUser.role || '').toLowerCase() === 'super_admin') {
+      return res.status(403).json({
+        message: 'Forbidden: Super Admin does not have access to employee WDT submissions.'
+      });
+    }
+
     let query = {};
+
+    // Apply tenant scoping if present in req.tenantScope, or auto-resolve single active membership
+    const effectiveScope = await resolveEffectiveTenantScope(currentUser._id, req.tenantScope);
+    if (effectiveScope?.companyId) {
+      query.companyId = effectiveScope.companyId;
+    }
+    if (effectiveScope?.projectId) {
+      query.projectId = effectiveScope.projectId;
+    }
 
     // Standard filter by department if provided via query param
     if (department && department !== 'All Departments') {
        query['employee.department'] = department;
     }
 
+    const isPersonalView = req.query.mine === 'true' || req.query.mine === '1';
+
     // Role-based filtering
-    const isAdmin = currentUser.role === 'admin' || currentUser.email === 'admin@bper.com';
+    const isAdmin =
+      !isPersonalView && (
+        currentUser.role === 'super_admin' ||
+        req.isCompanyAdmin === true ||
+        req.userProjectRole === 'project_admin' ||
+        (!req.userProjectRole && (
+          currentUser.role === 'admin' ||
+          currentUser.role === 'company_admin' ||
+          currentUser.email === 'admin@bper.com'
+        ))
+      );
     
     if (!isAdmin) {
-       if (currentUser.userType === 'manager' || currentUser.role === 'manager') {
-         // Managers see their own department OR forms explicitly pending from them
-         query['$or'] = [
-            { 'employee.department': currentUser.department },
-            { pendingFrom: currentUser.name }
-         ];
+       if (!isPersonalView && (req.userProjectRole === 'manager' || currentUser.userType === 'manager' || currentUser.role === 'manager')) {
+         // Authorized managers see all submissions within their assigned companyId + projectId scope
        } else {
          // Employees only see their own submissions
          const employeeQuery = [];
@@ -227,6 +429,7 @@ const getSubmissions = async (req, res) => {
         supportCount: 1,
         pendingFrom: 1,
         reviewHistory: 1,
+        editRequest: 1,
         createdAt: 1,
         updatedAt: 1
       });
@@ -246,6 +449,86 @@ const updateSubmissionStatus = async (req, res) => {
     
     const submission = await WDTSubmission.findOne({ referenceId });
     if (!submission) return res.status(404).json({ message: 'Submission not found' });
+
+    // Server-side Tenant Authorization: Verify reviewer has active authority in submission's company/project
+    const actorId = req.user?.userId || req.user?.id;
+    let userRole = String(req.user?.role || '').toLowerCase();
+    if (!userRole && actorId) {
+      const actorDoc = await User.findById(actorId).select('role');
+      userRole = String(actorDoc?.role || '').toLowerCase();
+    }
+
+    if (userRole === 'super_admin' || userRole === 'employee') {
+      return res.status(403).json({
+        message: 'Forbidden: Only authorized managers or administrators can review WDT submissions.'
+      });
+    }
+
+    if (submission.status !== 'Under Review') {
+      return res.status(400).json({
+        message: `Invalid status transition: Submission is currently '${submission.status}' and cannot be reviewed.`
+      });
+    }
+
+    if (!['Approved', 'Changes Requested'].includes(status)) {
+      return res.status(400).json({
+        message: 'Invalid status. Must be Approved or Changes Requested.'
+      });
+    }
+
+    if (userRole !== 'super_admin' && req.tenantScope?.projectId && submission.projectId && String(req.tenantScope.projectId) !== String(submission.projectId)) {
+      return res.status(403).json({
+        message: 'Access denied: Submission does not belong to the active project scope.'
+      });
+    }
+
+    if (userRole !== 'super_admin' && (submission.companyId || submission.projectId)) {
+      const CompanyMembership = require('../models/CompanyMembership');
+      const UserProjectMembership = require('../models/UserProjectMembership');
+
+      let hasAuthority = false;
+      if (submission.companyId) {
+        const isCompAdmin = await CompanyMembership.exists({
+          companyId: submission.companyId,
+          userId: actorId,
+          role: 'company_admin',
+          isActive: true
+        });
+        if (isCompAdmin) hasAuthority = true;
+      }
+
+      if (!hasAuthority && submission.projectId) {
+        const projMem = await UserProjectMembership.findOne({
+          projectId: submission.projectId,
+          userId: actorId,
+          role: { $in: ['project_admin', 'manager'] },
+          isActive: true
+        });
+        if (projMem) {
+          if (projMem.role === 'project_admin' && submission.companyId) {
+            const revokedCompPa = await CompanyMembership.exists({
+              companyId: submission.companyId,
+              userId: actorId,
+              role: 'project_admin',
+              isActive: false
+            });
+            hasAuthority = !revokedCompPa;
+          } else {
+            hasAuthority = true;
+          }
+        }
+      }
+
+      if (!hasAuthority) {
+        return res.status(403).json({
+          message: 'Access denied: You do not have review permissions in this company or project.'
+        });
+      }
+    } else if (userRole !== 'super_admin' && !['manager', 'admin', 'company_admin'].includes(userRole)) {
+      return res.status(403).json({
+        message: 'Insufficient permissions to review submissions.'
+      });
+    }
     
     // Support granting edit by putting it back to 'Changes Requested' so employee can edit
     let finalStatus = status;
@@ -273,22 +556,34 @@ const updateSubmissionStatus = async (req, res) => {
       }
     }
 
-    submission.status = finalStatus;
-    submission.reviewHistory.unshift({
+    const reviewEvent = {
       reviewedAt: new Date(),
       managerName,
       status: finalStatus,
-      comment: actualComment
-    });
-    
-    // Provide a way to revert or re-assign pendingFrom if changes requested
-    if (finalStatus === 'Changes Requested') {
-      submission.pendingFrom = submission.employee.name; // sending it back to employee
-    } else if (finalStatus === 'Approved') {
-      submission.pendingFrom = 'NA';
+      comment: actualComment,
+    };
+    const nextPendingFrom =
+      finalStatus === 'Changes Requested'
+        ? submission.employee.name
+        : finalStatus === 'Approved'
+          ? 'NA'
+          : submission.pendingFrom;
+
+    const updated = await WDTSubmission.findOneAndUpdate(
+      { _id: submission._id, referenceId, status: 'Under Review' },
+      {
+        $set: { status: finalStatus, pendingFrom: nextPendingFrom },
+        $push: { reviewHistory: { $each: [reviewEvent], $position: 0 } },
+      },
+      { new: true, runValidators: true }
+    );
+
+    if (!updated) {
+      return res.status(409).json({
+        message: 'Submission has already been reviewed by another user.',
+      });
     }
-    
-    await submission.save();
+
     invalidateScopedReportsCache();
     invalidateSixBySixCache();
 
@@ -323,12 +618,75 @@ const getSubmissionByRefId = async (req, res) => {
     const submission = await WDTSubmission.findOne({ referenceId });
     if (!submission) return res.status(404).json({ message: 'Submission not found' });
 
-    // Authorization check: Employees can only view their own submissions
     const currentUser = await User.findById(req.user.userId || req.user.id);
     if (!currentUser) return res.status(404).json({ message: 'User not found' });
 
-    const isAdmin = currentUser.role === 'admin' || currentUser.email === 'admin@bper.com';
-    const isManager = currentUser.userType === 'manager' || currentUser.role === 'manager';
+    const currentRole = String(currentUser.role || '').toLowerCase();
+    if (currentRole === 'super_admin') {
+      return res.status(403).json({
+        message: 'Forbidden: Super Admin does not have access to employee WDT submissions.'
+      });
+    }
+
+    if (currentRole !== 'super_admin' && req.tenantScope?.projectId && submission.projectId && String(req.tenantScope.projectId) !== String(submission.projectId)) {
+      return res.status(403).json({
+        message: 'Access denied: Submission does not belong to the active project scope.'
+      });
+    }
+
+    let isAdmin = currentRole === 'super_admin';
+    let isManager = false;
+
+    if (!isAdmin && (submission.companyId || submission.projectId)) {
+      const CompanyMembership = require('../models/CompanyMembership');
+      const UserProjectMembership = require('../models/UserProjectMembership');
+
+      const isCompAdmin = submission.companyId
+        ? await CompanyMembership.exists({
+            companyId: submission.companyId,
+            userId: currentUser._id,
+            role: 'company_admin',
+            isActive: true
+          })
+        : false;
+
+      if (isCompAdmin) {
+        isAdmin = true;
+      } else if (submission.projectId) {
+        const projMem = await UserProjectMembership.findOne({
+          projectId: submission.projectId,
+          userId: currentUser._id,
+          isActive: true
+        });
+        if (!projMem) {
+          return res.status(403).json({
+            message: 'Access denied: You do not have permissions in this company or project.'
+          });
+        }
+        if (projMem.role === 'project_admin') {
+          const revokedCompPa = submission.companyId
+            ? await CompanyMembership.exists({
+                companyId: submission.companyId,
+                userId: currentUser._id,
+                role: 'project_admin',
+                isActive: false
+              })
+            : false;
+          if (!revokedCompPa) {
+            isAdmin = true;
+          }
+        } else if (projMem.role === 'manager') {
+          isManager = true;
+        }
+      } else {
+        return res.status(403).json({
+          message: 'Access denied: You do not have permissions in this company or project.'
+        });
+      }
+    } else if (!isAdmin) {
+      isAdmin = ['admin', 'company_admin'].includes(currentRole) || currentUser.email === 'admin@bper.com';
+      isManager = currentUser.userType === 'manager' || currentRole === 'manager';
+    }
 
     if (!isAdmin && !isManager) {
       const isOwnByEmpId = currentUser.employeeId && submission.employee?.employeeId === currentUser.employeeId;
@@ -353,10 +711,268 @@ const getSubmissionByRefId = async (req, res) => {
   }
 };
 
+const getDraft = async (req, res) => {
+  try {
+    const userId = req.user?.userId || req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+    const effectiveScope = await resolveEffectiveTenantScope(userId, req.tenantScope);
+    if (!effectiveScope) {
+      return res.status(400).json({ message: 'Active company and project context are required.' });
+    }
+    const today = new Date();
+    const month = Number(req.query?.month) || (today.getMonth() + 1);
+    const year = Number(req.query?.year) || today.getFullYear();
+    const draft = await WDTFormDraft.findOne({
+      userId,
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+      month,
+      year,
+    }).lean();
+    return res.json({ draft: draft || null });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+const saveDraft = async (req, res) => {
+  try {
+    const userId = req.user?.userId || req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+    const effectiveScope = await resolveEffectiveTenantScope(userId, req.tenantScope);
+    if (!effectiveScope) {
+      return res.status(400).json({ message: 'Active company and project context are required.' });
+    }
+    const today = new Date();
+    const {
+      currentStep = 1,
+      payload = {},
+      clientUpdatedAt = Date.now(),
+      month: bodyMonth,
+      year: bodyYear,
+    } = req.body || {};
+    const month = Number(bodyMonth) || (today.getMonth() + 1);
+    const year = Number(bodyYear) || today.getFullYear();
+    const draftFilter = {
+      userId,
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+      month,
+      year,
+    };
+    const existing = await WDTFormDraft.findOne(draftFilter).lean();
+    if (existing && Number(clientUpdatedAt) < Number(existing.clientUpdatedAt || 0)) {
+      return res.status(409).json({ message: 'Stale autosave ignored.' });
+    }
+    const updateDoc = { $set: { currentStep, payload, clientUpdatedAt: Number(clientUpdatedAt), month, year } };
+    let draft;
+    try {
+      draft = await WDTFormDraft.findOneAndUpdate(draftFilter, updateDoc, { upsert: true, new: true }).lean();
+    } catch (upsertErr) {
+      if (upsertErr?.code === 11000) {
+        draft = await WDTFormDraft.findOneAndUpdate(draftFilter, updateDoc, { new: true }).lean();
+      } else {
+        throw upsertErr;
+      }
+    }
+    return res.json({ draft });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+const deleteDraft = async (req, res) => {
+  try {
+    const userId = req.user?.userId || req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+    const effectiveScope = await resolveEffectiveTenantScope(userId, req.tenantScope);
+    if (!effectiveScope) {
+      return res.status(400).json({ message: 'Active company and project context are required.' });
+    }
+    const today = new Date();
+    const month = Number(req.query?.month) || (today.getMonth() + 1);
+    const year = Number(req.query?.year) || today.getFullYear();
+    await WDTFormDraft.deleteOne({
+      userId,
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+      month,
+      year,
+    });
+    return res.json({ deleted: true });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+const requestEditAccess = async (req, res) => {
+  try {
+    const userId = req.user?.userId || req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+    const effectiveScope = await resolveEffectiveTenantScope(userId, req.tenantScope);
+    if (!effectiveScope) {
+      return res.status(400).json({ message: 'Active company and project context are required.' });
+    }
+    const { reason, targetArea, details } = req.body || {};
+    if (!String(reason || '').trim() || !String(targetArea || '').trim() || !String(details || '').trim()) {
+      return res.status(400).json({ message: 'Reason, target process/area, and requested correction details are required.' });
+    }
+
+    const currentUser = await User.findById(userId).select('employeeId email name').lean();
+    if (!currentUser) return res.status(401).json({ message: 'User not found' });
+
+    const submission = await WDTSubmission.findOne({
+      _id: req.params.id,
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+    });
+    if (!submission) return res.status(404).json({ message: 'Submission not found.' });
+
+    const ownsByUserId = submission.userId && String(submission.userId) === String(userId);
+    const ownsByEmpId = currentUser.employeeId && String(submission.employee?.employeeId || '').toUpperCase() === String(currentUser.employeeId).toUpperCase();
+    const ownsByEmail = currentUser.email && String(submission.employee?.email || '').toLowerCase() === String(currentUser.email).toLowerCase();
+    if (!ownsByUserId && !ownsByEmpId && !ownsByEmail) {
+      return res.status(403).json({ message: 'Forbidden: You can only request edit access for your own submission.' });
+    }
+    if (submission.status === 'Changes Requested') {
+      return res.status(409).json({ message: 'This submission is already unlocked for editing.' });
+    }
+    if (submission.editRequest?.status === 'pending') {
+      return res.status(409).json({ message: 'An edit access request is already pending for this submission.' });
+    }
+
+    const updated = await WDTSubmission.findOneAndUpdate(
+      { _id: submission._id, companyId: effectiveScope.companyId, projectId: effectiveScope.projectId },
+      {
+        $set: {
+          editRequest: {
+            status: 'pending',
+            reason: String(reason).trim(),
+            targetArea: String(targetArea).trim(),
+            details: String(details).trim(),
+            requestedAt: new Date(),
+            requestedBy: currentUser.name || currentUser.email || currentUser.employeeId,
+            decidedAt: null,
+            decidedBy: '',
+            decisionComment: '',
+          },
+        },
+      },
+      { new: true }
+    ).lean();
+
+    await AuditLog.create({
+      actor: currentUser.name || currentUser.email,
+      action: 'WDT Edit Access Requested',
+      entityType: 'WDTSubmission',
+      entityId: String(submission._id),
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+      description: `Employee ${currentUser.employeeId || currentUser.email} requested edit access for ${submission.referenceId} (${submission.month}/${submission.year}): ${String(reason).trim()}`,
+    }).catch(() => {});
+
+    return res.json({ submission: updated });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+const decideEditRequest = async (req, res) => {
+  try {
+    const userId = req.user?.userId || req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+    const effectiveScope = await resolveEffectiveTenantScope(userId, req.tenantScope);
+    if (!effectiveScope) {
+      return res.status(400).json({ message: 'Active company and project context are required.' });
+    }
+
+    const actor = await User.findById(userId).select('role userType name email').lean();
+    if (!actor) return res.status(401).json({ message: 'User not found' });
+    const isAuthorized =
+      req.isCompanyAdmin ||
+      req.userProjectRole === 'project_admin' ||
+      req.userProjectRole === 'manager' ||
+      ['admin', 'company_admin', 'super_admin', 'manager'].includes(actor.role) ||
+      actor.userType === 'manager';
+    if (!isAuthorized) {
+      return res.status(403).json({ message: 'Forbidden: Manager or Admin authorization required.' });
+    }
+
+    const { decision, comment = '' } = req.body || {};
+    if (!['approve', 'reject'].includes(decision)) {
+      return res.status(400).json({ message: 'Invalid decision. Must be approve or reject.' });
+    }
+
+    const submission = await WDTSubmission.findOne({
+      _id: req.params.id,
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+    });
+    if (!submission) return res.status(404).json({ message: 'Submission not found.' });
+    if (submission.editRequest?.status !== 'pending') {
+      return res.status(409).json({ message: 'No pending edit request found for this submission.' });
+    }
+
+    const actorName = actor.name || actor.email || 'Manager';
+    const now = new Date();
+    const nextEditRequest = {
+      ...(submission.editRequest?.toObject ? submission.editRequest.toObject() : submission.editRequest || {}),
+      status: decision === 'approve' ? 'approved' : 'rejected',
+      decidedAt: now,
+      decidedBy: actorName,
+      decisionComment: String(comment || '').trim(),
+    };
+    const nextHistoryEntry = decision === 'approve'
+      ? {
+          reviewedAt: now,
+          managerName: actorName,
+          status: 'Changes Requested',
+          comment: `[Edit Request Approved] ${String(comment || '').trim() || 'Edit access granted.'}`,
+        }
+      : {
+          reviewedAt: now,
+          managerName: actorName,
+          status: submission.status,
+          comment: `[Edit Request Rejected] ${String(comment || '').trim() || 'Edit request declined.'}`,
+        };
+
+    const updated = await WDTSubmission.findOneAndUpdate(
+      { _id: submission._id, companyId: effectiveScope.companyId, projectId: effectiveScope.projectId },
+      {
+        $set: {
+          editRequest: nextEditRequest,
+          ...(decision === 'approve' ? { status: 'Changes Requested' } : {}),
+        },
+        $push: { reviewHistory: nextHistoryEntry },
+      },
+      { new: true }
+    ).lean();
+
+    await AuditLog.create({
+      actor: actorName,
+      action: decision === 'approve' ? 'WDT Edit Request Approved' : 'WDT Edit Request Rejected',
+      entityType: 'WDTSubmission',
+      entityId: String(submission._id),
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+      description: `${actorName} ${decision === 'approve' ? 'approved' : 'rejected'} edit access for ${submission.referenceId} (${submission.month}/${submission.year}).`,
+    }).catch(() => {});
+
+    return res.json({ submission: updated });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
 module.exports = { 
   submitWDT, 
   getSubmissions, 
   updateSubmissionStatus, 
   getSubmissionByRefId,
-  getSubmissionWindowStatus 
+  getSubmissionWindowStatus,
+  getDraft,
+  saveDraft,
+  deleteDraft,
+  requestEditAccess,
+  decideEditRequest,
 };
