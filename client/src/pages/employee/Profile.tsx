@@ -254,7 +254,7 @@ export default function Profile() {
             </div>
 
             <div className="grid grid-cols-2 gap-3 lg:w-[18rem]">
-              <ProfilePill label="Employee Type" value="Full-Time" />
+              <ProfilePill label="Employee Type" value="Full-Time (FTE)" />
               <ProfilePill label="Client" value={profile?.client || 'BPER'} />
             </div>
           </div>

@@ -79,7 +79,9 @@ export function Step1({ employee, windowStatus, onNext, onPrev }: StepProps) {
           </div>
           <div className={fieldClass}>
             <p className={labelClass}>Employee Type</p>
-            <p className={valueClass}>{employee.employeeType || "N/A"}</p>
+            <p className={valueClass}>
+              {employee.employeeType === "FTE" ? "Full-Time (FTE)" : (employee.employeeType || "N/A")}
+            </p>
           </div>
           <div className={fieldClass}>
             <p className={labelClass}>Assigned Client</p>

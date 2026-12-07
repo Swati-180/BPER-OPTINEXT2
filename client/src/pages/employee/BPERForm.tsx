@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, CheckCircle2, Download, ExternalLink, X } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Step1 } from "./Step1";
@@ -14,7 +14,7 @@ import {
 } from "./bperSubmissionStorage";
 import { useEmployeeDraftGuard } from "../../layouts/EmployeeLayout";
 import { FormPageSkeleton } from "../../components/PortalSkeletons";
-import { apiFetch } from "../../lib/api";
+import { apiFetch, getWdtDraft, saveWdtDraft, deleteWdtDraft, type WdtFormDraftData } from "../../lib/api";
 
 export default function BPERForm() {
   const navigate = useNavigate();
@@ -26,10 +26,14 @@ export default function BPERForm() {
   const [currentStep, setCurrentStep] = useState(1);
   const [payload, setPayload] = useState<WdtPayload | null>(null);
   const [showSuccessOverlay, setShowSuccessOverlay] = useState(false);
+  const [confirmedReferenceId, setConfirmedReferenceId] = useState<string | null>(null);
+  const submitInFlightRef = useRef(false);
   const [submittedCount, setSubmittedCount] = useState(0);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [showSavedIndicator, setShowSavedIndicator] = useState(false);
   const [windowStatus, setWindowStatus] = useState<any>(null);
+  const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [pendingDraft, setPendingDraft] = useState<WdtFormDraftData | null>(null);
 
   useEffect(() => {
     async function fetchProfile() {
@@ -70,7 +74,14 @@ export default function BPERForm() {
         }
 
         if (windowRes.ok) {
-          setWindowStatus(await windowRes.json().catch(() => null));
+          const wData = await windowRes.json().catch(() => null);
+          setWindowStatus(wData);
+          if (!refId && (!wData?.hasSubmitted || wData?.existingStatus === 'Changes Requested')) {
+            const existingDraft = await getWdtDraft().catch(() => null);
+            if (existingDraft && existingDraft.payload) {
+              setPendingDraft(existingDraft);
+            }
+          }
         }
       } catch (error) {
         console.error("Failed to fetch profile/window for form:", error);
@@ -136,7 +147,7 @@ export default function BPERForm() {
   );
 
   const handleSubmit = async () => {
-    if (!payload || !profile) return;
+    if (!payload || !profile || submitInFlightRef.current) return;
     const rows = payload.rows || [];
     const meaningfulRows = rows.filter(r => (r.subProcess?.trim() || r.activityCategory) && Number(r.timeTakenHoursPerMonth || 0) > 0);
     if (rows.length === 0 || meaningfulRows.length === 0 || totalHours <= 0) {
@@ -148,19 +159,89 @@ export default function BPERForm() {
       alert(`Cannot submit: Total monthly hours (${totalHours.toFixed(1)}h) exceed the configured limit of ${maxAllowedHours}h. Please review your entries.`);
       return;
     }
+    submitInFlightRef.current = true;
     setIsSubmitting(true);
+    let attemptStorageKey = '';
     try {
-      const submission = buildBperSubmission(payload, profile, refId);
+      let companyScope = 'default';
+      let projectScope = 'default';
+      try {
+        const rawTenant = window.localStorage.getItem('bper.tenant.context');
+        if (rawTenant) {
+          const parsed = JSON.parse(rawTenant);
+          if (parsed?.companyId) companyScope = String(parsed.companyId);
+          if (parsed?.projectId) projectScope = String(parsed.projectId);
+        }
+      } catch {
+        // Ignore malformed tenant context
+      }
+      const userScope = String((profile as any).id || profile.employeeId || profile.email || 'anonymous');
+      attemptStorageKey = `bper.submit.attempt.${userScope}.${companyScope}.${projectScope}`;
 
-      setSubmittedCount(payload.rows?.length || 0);
-      await saveBperSubmission(submission);
+      let idempotencyKey = '';
+      let attemptPayload = payload;
+      const rawAttempt = window.localStorage.getItem(attemptStorageKey);
+      if (rawAttempt) {
+        try {
+          const parsedAttempt = JSON.parse(rawAttempt);
+          if (parsedAttempt?.idempotencyKey && parsedAttempt?.payloadSnapshot) {
+            idempotencyKey = String(parsedAttempt.idempotencyKey);
+            attemptPayload = parsedAttempt.payloadSnapshot;
+          }
+        } catch {
+          // Legacy string-only key fallback
+          idempotencyKey = rawAttempt;
+        }
+      }
+
+      if (!idempotencyKey) {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+          idempotencyKey = crypto.randomUUID();
+        } else if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+          const bytes = new Uint8Array(16);
+          crypto.getRandomValues(bytes);
+          bytes[6] = (bytes[6] & 0x0f) | 0x40;
+          bytes[8] = (bytes[8] & 0x3f) | 0x80;
+          const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+          idempotencyKey = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+        } else {
+          throw new Error('Secure cryptographic randomness is unavailable in this browser. Cannot submit safely.');
+        }
+        window.localStorage.setItem(
+          attemptStorageKey,
+          JSON.stringify({ idempotencyKey, payloadSnapshot: attemptPayload })
+        );
+      }
+
+      const submission = buildBperSubmission(attemptPayload, profile, refId);
+
+      setSubmittedCount(attemptPayload.rows?.length || 0);
+      const saved = await saveBperSubmission(submission, { idempotencyKey });
+      if (!saved?.referenceId) {
+        throw new Error(
+          'Submission response did not include a reference ID. Please check Form Status to reconcile.'
+        );
+      }
+      setConfirmedReferenceId(saved.referenceId);
+      window.localStorage.removeItem(attemptStorageKey);
       await saveBperDraft(null); // Clear draft on success
       setIsSubmitted(true);
       setHasUnsavedDraft(false);
       setShowSuccessOverlay(true);
     } catch (err: any) {
-      alert(err.message || "Failed to submit form. Please try again.");
+      if (attemptStorageKey && err?.status === 400) {
+        window.localStorage.removeItem(attemptStorageKey);
+      }
+      if (err?.status === 409 && (err?.code === 'IDEMPOTENCY_PAYLOAD_MISMATCH' || err?.code === 'IDEMPOTENCY_CONFLICT')) {
+        alert(
+          err.message ||
+            'A previous submission attempt with this key may already have been processed. Please check your Form Status before starting a new submission.'
+        );
+      } else {
+        alert(err.message || 'Failed to submit form. Please try again.');
+      }
     } finally {
+      submitInFlightRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -243,12 +324,57 @@ export default function BPERForm() {
     closeSuccessOverlay();
   };
 
-  const handleSaveDraft = () => {
+  const triggerDraftSave = async (stepToSave = currentStep, payloadToSave = payload): Promise<boolean> => {
+    if (!payloadToSave || refId) return true;
+    if (windowStatus?.hasSubmitted && windowStatus?.existingStatus !== 'Changes Requested') return true;
+    setDraftStatus('saving');
+    try {
+      saveBperDraft(payloadToSave);
+      const res = await saveWdtDraft({
+        currentStep: stepToSave,
+        payload: payloadToSave,
+        clientUpdatedAt: Date.now(),
+      });
+      if (res.ok) {
+        setDraftStatus('saved');
+        setHasUnsavedDraft(false);
+        return true;
+      } else if (res.status !== 409) {
+        setDraftStatus('error');
+        return false;
+      }
+      return true;
+    } catch {
+      setDraftStatus('error');
+      return false;
+    }
+  };
+
+  useEffect(() => {
+    (window as any).__bperSaveDraftBeforeLeave = () => triggerDraftSave(currentStep, payload);
+    return () => {
+      delete (window as any).__bperSaveDraftBeforeLeave;
+    };
+  }, [currentStep, payload]);
+
+  useEffect(() => {
+    if (!payload || refId || pendingDraft) return;
+    if (windowStatus?.hasSubmitted && windowStatus?.existingStatus !== 'Changes Requested') return;
+    const timer = setTimeout(() => {
+      triggerDraftSave(currentStep, payload);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [payload, currentStep]);
+
+  const handleSaveDraft = async () => {
     if (payload) {
-      saveBperDraft(payload);
-      setShowSavedIndicator(true);
-      setTimeout(() => setShowSavedIndicator(false), 2000);
-      alert("Draft saved successfully! You can resume this form later.");
+      const ok = await triggerDraftSave(currentStep, payload);
+      if (ok) {
+        setShowSavedIndicator(true);
+        setTimeout(() => setShowSavedIndicator(false), 2000);
+      } else {
+        setShowSavedIndicator(false);
+      }
     }
   };
 
@@ -347,6 +473,79 @@ export default function BPERForm() {
               <div style={{display: 'none'}} id="debug-profile">
                 {JSON.stringify({ currentStep, hasProfile: !!profile, isLoadingProfile })}
               </div>
+              {pendingDraft && !refId && (
+                <div className="mb-6 rounded-xl border border-blue-200 bg-blue-50 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-blue-900">Saved Draft Found</p>
+                    <p className="text-xs text-blue-800 mt-0.5">
+                      You have an unfinished draft at Step {pendingDraft.currentStep || 1}. Would you like to continue where you left off?
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPayload(pendingDraft.payload);
+                        setCurrentStep(pendingDraft.currentStep || 1);
+                        setPendingDraft(null);
+                        setDraftStatus('saved');
+                      }}
+                      className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-700 transition-colors"
+                    >
+                      Continue Previous Draft
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (window.confirm('Start a new form? Your previous saved draft will be discarded.')) {
+                          await deleteWdtDraft().catch(() => false);
+                          setPendingDraft(null);
+                          setDraftStatus('idle');
+                        }
+                      }}
+                      className="rounded-lg border border-blue-300 bg-white px-3.5 py-2 text-xs font-bold text-blue-800 hover:bg-blue-100 transition-colors"
+                    >
+                      Start New Form
+                    </button>
+                  </div>
+                </div>
+              )}
+              {draftStatus !== 'idle' && (
+                <div className="mb-4 flex items-center justify-end gap-2 text-xs">
+                  {draftStatus === 'saving' && <span className="text-slate-500 font-medium">Saving…</span>}
+                  {draftStatus === 'saved' && <span className="text-emerald-700 font-semibold">Draft saved</span>}
+                  {draftStatus === 'error' && (
+                    <button
+                      type="button"
+                      onClick={() => triggerDraftSave(currentStep, payload)}
+                      className="text-red-600 font-semibold hover:underline"
+                    >
+                      Save failed – Retry
+                    </button>
+                  )}
+                </div>
+              )}
+              {!refId && windowStatus?.hasSubmitted && windowStatus?.existingStatus !== 'Changes Requested' && (
+                <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-amber-900">
+                      Submission Already Exists ({windowStatus.existingStatus || 'Under Review'})
+                    </p>
+                    <p className="text-xs text-amber-800 mt-0.5">
+                      A submission for {windowStatus.month}/{windowStatus.year} is already {String(windowStatus.existingStatus || 'Under Review').toLowerCase()}. Duplicate submissions for this period are locked.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/employee/status')}
+                    className="shrink-0 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 transition-colors"
+                  >
+                    View Form Status
+                  </button>
+                </div>
+              )}
+              {(!refId && windowStatus?.hasSubmitted && windowStatus?.existingStatus !== 'Changes Requested') ? null : (
+                <>
               {currentStep === 1 && !profile && !isLoadingProfile && (
                 <div className="p-8 text-center text-red-600 bg-red-50 border border-red-200 rounded-md shadow-sm m-4">
                   <h3 className="font-bold text-lg mb-2">Profile failed to load</h3>
@@ -460,8 +659,13 @@ export default function BPERForm() {
                   onSubmit={handleSubmit}
                   onSaveDraft={handleSaveDraft}
                   onEditSection={() => setCurrentStep(3)}
-                  submitDisabled={isSubmitted}
+                  submitDisabled={
+                    isSubmitted ||
+                    (!refId && Boolean(windowStatus?.hasSubmitted) && windowStatus?.existingStatus !== 'Changes Requested')
+                  }
                 />
+              )}
+                </>
               )}
             </div>
           </div>
@@ -500,6 +704,11 @@ export default function BPERForm() {
 
                   <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <SummaryChip
+                      label="Reference"
+                      value={confirmedReferenceId || "-"}
+                      tone="blue"
+                    />
+                    <SummaryChip
                       label="Entries"
                       value={`${submittedCount}`}
                       tone="blue"
@@ -509,8 +718,7 @@ export default function BPERForm() {
                       value={`${totalHours.toFixed(1)}`}
                       tone="slate"
                     />
-                    <SummaryChip label="Step" value="3/3" tone="emerald" />
-                    <SummaryChip label="Status" value="Submitted" tone="blue" />
+                    <SummaryChip label="Status" value="Submitted" tone="emerald" />
                   </div>
                 </div>
 

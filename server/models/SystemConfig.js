@@ -9,6 +9,7 @@ const DEFAULT_SCENARIO_ASSUMPTIONS = {
 
 const DEFAULT_SCREENING_SETTINGS = {
   standardMonthlyHours: 160,
+  workingDaysPerMonth: 22,
   screeningThresholdHours: 26,
   screeningKeywords: ['automation', 'rpa', 'repeat']
 };

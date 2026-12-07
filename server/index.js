@@ -75,7 +75,7 @@ app.use(compression({
     return compression.filter(req, res);
   }
 }));
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 // Health check endpoint for container readiness and deployment verification
 app.get('/api/health', (req, res) => {
@@ -129,11 +129,11 @@ async function startServer() {
 
   try {
     console.log(`Connecting to MongoDB at: ${mongoUri.replace(/:([^:@]{4})[^:@]*@/, ':****@')}...`);
-    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
+    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000, autoIndex: false });
     console.log('Connected to MongoDB successfully.');
   } catch (err) {
-    if (process.env.NODE_ENV === 'production') {
-      console.error('CRITICAL: Primary MongoDB connection failed in production mode. Refusing in-memory fallback or seed in production.');
+    if (process.env.NODE_ENV === 'production' || process.env.ALLOW_INMEMORY_FALLBACK !== 'true') {
+      console.error('CRITICAL: Primary MongoDB connection failed. Refusing silent in-memory fallback (set ALLOW_INMEMORY_FALLBACK=true for isolated local QA).', err?.message || err);
       process.exit(1);
     }
     console.log('Primary MongoDB connection failed. Attempting In-Memory fallback for local development...');
@@ -142,7 +142,7 @@ async function startServer() {
       const mongoServer = await MongoMemoryServer.create();
       mongoUri = mongoServer.getUri();
       process.env.MONGODB_URI = mongoUri; 
-      await mongoose.connect(mongoUri);
+      await mongoose.connect(mongoUri, { autoIndex: false });
       console.log('Connected to In-Memory MongoDB.');
       
       const { seed } = require('./seed_bper');
