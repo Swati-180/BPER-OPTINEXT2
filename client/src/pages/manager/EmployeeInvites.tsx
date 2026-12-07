@@ -307,7 +307,7 @@ export default function EmployeeInvites({ inviteRole = 'employee' }: { inviteRol
       const emailedCount = result.results.filter(r => r.deliveryStatus === 'email_sent').length;
       const fallbackCount = result.results.filter(r => r.inviteLink).length;
       await loadInvites();
-      if (fallbackCount === 0 && !(data.failed > 0) && result.invalidRows.length === 0) {
+      if (emailedCount > 0 && fallbackCount === 0 && !(data.failed > 0) && result.invalidRows.length === 0) {
         setSendAllResult(`${emailedCount} ${roleLabel.toLowerCase()} invitation email${emailedCount === 1 ? '' : 's'} sent successfully. Invitation links expire in ${data.expiresInDays || 7} days.`);
         setTab('status');
         setCsvText('');
@@ -315,6 +315,8 @@ export default function EmployeeInvites({ inviteRole = 'employee' }: { inviteRol
         setInvalidRows([]);
         setPreviewDone(false);
         setBulkResult(null);
+      } else if (emailedCount === 0) {
+        setSendAllResult(data.message || `No ${roleLabel.toLowerCase()} invitation emails were sent. Check the rows below or resend the invitations.`);
       }
     } catch (e) {
       setSendAllResult('Failed to send invitations.');
