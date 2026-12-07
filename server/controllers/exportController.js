@@ -111,6 +111,7 @@ async function exportWDTSubmissionsExcel(req, res) {
       userRole === 'super_admin' ||
       req.isCompanyAdmin === true ||
       projectRole === 'project_admin' ||
+      projectRole === 'super_manager' ||
       projectRole === 'manager' ||
       (!projectRole && manager && ['manager', 'admin', 'company_admin', 'super_admin'].includes(manager.role));
     if (!isAuthorized) {
@@ -495,6 +496,7 @@ async function exportFTEReportExcel(req, res) {
       userRole === 'super_admin' ||
       req.isCompanyAdmin === true ||
       projectRole === 'project_admin' ||
+      projectRole === 'super_manager' ||
       projectRole === 'manager' ||
       (!projectRole && manager && ['manager', 'admin', 'company_admin', 'super_admin'].includes(manager.role));
     if (!isAuthorized) {

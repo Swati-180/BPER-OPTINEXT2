@@ -45,7 +45,7 @@ const employeeInviteSchema = new mongoose.Schema({
   employeeId: { type: String, default: null, trim: true },
   role: {
     type: String,
-    enum: ['company_admin', 'project_admin', 'manager', 'employee'],
+    enum: ['company_admin', 'project_admin', 'super_manager', 'manager', 'employee'],
     default: 'employee',
     index: true
   },
@@ -128,7 +128,7 @@ employeeInviteSchema.index(
 );
 employeeInviteSchema.index(
   { email: 1, companyId: 1, projectId: 1, role: 1 },
-  { unique: true, partialFilterExpression: { role: { $in: ['project_admin', 'manager', 'employee'] } }, name: 'uniq_project_invite' }
+  { unique: true, partialFilterExpression: { role: { $in: ['project_admin', 'super_manager', 'manager', 'employee'] } }, name: 'uniq_project_invite' }
 );
 
 // Helper static to hash tokens

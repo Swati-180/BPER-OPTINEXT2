@@ -28,6 +28,7 @@ function hashToken(token) {
 
 function inviteRoleLabel(role) {
   if (role === 'project_admin') return 'Project Admin';
+  if (role === 'super_manager') return 'Super Manager';
   if (role === 'company_admin') return 'Company Admin';
   return String(role || '').replace(/_/g, ' ');
 }
@@ -109,7 +110,7 @@ const createEnterpriseInvite = async (req, res) => {
       return res.status(403).json({ message: 'Super Admin accounts cannot be created via invitation.' });
     }
 
-    const validRoles = ['company_admin', 'project_admin', 'manager', 'employee'];
+    const validRoles = ['company_admin', 'project_admin', 'super_manager', 'manager', 'employee'];
     if (!validRoles.includes(cleanRole)) {
       return res.status(400).json({ message: `Invalid invitation role: ${cleanRole}` });
     }
@@ -201,10 +202,10 @@ const createEnterpriseInvite = async (req, res) => {
             if (!matched) {
               return res.status(403).json({ message: 'Forbidden: You do not have invitation permissions for the selected project.' });
             }
-            if (matched.role === 'project_admin' && !['manager', 'employee'].includes(cleanRole)) {
-              return res.status(403).json({ message: 'Project Admins can only invite Managers or Employees.' });
+            if (matched.role === 'project_admin' && !['super_manager', 'manager', 'employee'].includes(cleanRole)) {
+              return res.status(403).json({ message: 'Project Admins can only invite Super Managers, Managers, or Employees.' });
             }
-            if (matched.role === 'manager' && cleanRole !== 'employee') {
+            if ((matched.role === 'manager' || matched.role === 'super_manager') && cleanRole !== 'employee') {
               return res.status(403).json({ message: 'Managers can only invite Employees.' });
             }
             if (matched.role === 'employee') {
@@ -217,10 +218,10 @@ const createEnterpriseInvite = async (req, res) => {
         } else if (validProjMemberships.length === 1) {
           activeMembership = validProjMemberships[0];
           if (activeMembership.role === 'project_admin') {
-            if (!['manager', 'employee'].includes(cleanRole)) {
-              return res.status(403).json({ message: 'Project Admins can only invite Managers or Employees.' });
+            if (!['super_manager', 'manager', 'employee'].includes(cleanRole)) {
+              return res.status(403).json({ message: 'Project Admins can only invite Super Managers, Managers, or Employees.' });
             }
-          } else if (activeMembership.role === 'manager') {
+          } else if (activeMembership.role === 'manager' || activeMembership.role === 'super_manager') {
             if (cleanRole !== 'employee') {
               return res.status(403).json({ message: 'Managers can only invite Employees.' });
             }
@@ -480,7 +481,7 @@ const listPlatformInvites = async (req, res) => {
         const projMemberships = await UserProjectMembership.find({
           userId: actorId,
           isActive: true,
-          role: { $in: ['project_admin', 'manager'] }
+          role: { $in: ['project_admin', 'super_manager', 'manager'] }
         });
 
         const authorizedProjectIds = projMemberships
@@ -1196,7 +1197,7 @@ const registerViaInvite = async (req, res) => {
         targetUser.mustChangePassword = false;
         targetUser.isRosterOnly = false;
         targetUser.isActive = true;
-        targetUser.role = assignedRole === 'company_admin' ? 'admin' : (assignedRole === 'project_admin' ? 'admin' : assignedRole);
+        targetUser.role = assignedRole === 'company_admin' ? 'admin' : (assignedRole === 'project_admin' ? 'admin' : (assignedRole === 'super_manager' ? 'manager' : assignedRole));
         targetUser.formAccessGranted = true;
         await targetUser.save();
       } else {
@@ -1205,7 +1206,7 @@ const registerViaInvite = async (req, res) => {
           name: invite.name,
           email: invite.email,
           password,
-          role: assignedRole === 'company_admin' ? 'admin' : (assignedRole === 'project_admin' ? 'admin' : assignedRole),
+          role: assignedRole === 'company_admin' ? 'admin' : (assignedRole === 'project_admin' ? 'admin' : (assignedRole === 'super_manager' ? 'manager' : assignedRole)),
           isActive: true,
           isRosterOnly: false,
           isVacant: false,
@@ -1236,7 +1237,7 @@ const registerViaInvite = async (req, res) => {
         },
         { upsert: true, new: true }
       );
-    } else if (invite.companyId && (assignedRole === 'manager' || assignedRole === 'employee')) {
+    } else if (invite.companyId && (assignedRole === 'super_manager' || assignedRole === 'manager' || assignedRole === 'employee')) {
       // If invited as manager or employee, record neutral organizational company association as 'member'
       await CompanyMembership.findOneAndUpdate(
         { companyId: invite.companyId, userId: targetUser._id },
@@ -1265,7 +1266,7 @@ const registerViaInvite = async (req, res) => {
       if (invite.companyId && pid) {
         const membershipRole = assignedRole === 'company_admin'
           ? 'project_admin'
-          : (assignedRole === 'project_admin' ? 'project_admin' : (assignedRole === 'manager' ? 'manager' : 'employee'));
+          : (assignedRole === 'project_admin' ? 'project_admin' : (assignedRole === 'super_manager' ? 'super_manager' : (assignedRole === 'manager' ? 'manager' : 'employee')));
 
         await UserProjectMembership.findOneAndUpdate(
           { projectId: pid, userId: targetUser._id },

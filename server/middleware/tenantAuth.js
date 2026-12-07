@@ -243,7 +243,7 @@ function requireRolesOrProjectRole(allowedGlobalRoles = [], allowedProjectRoles 
 
     const projectRole = req.userProjectRole ? String(req.userProjectRole).toLowerCase() : null;
     if (projectRole) {
-      if (normProject.includes(projectRole) || (projectRole === 'manager' && normGlobal.includes('manager'))) {
+      if (normProject.includes(projectRole) || ((projectRole === 'manager' || projectRole === 'super_manager') && normGlobal.includes('manager'))) {
         return next();
       }
       return res.status(403).json({ message: 'Insufficient project-level permissions.' });

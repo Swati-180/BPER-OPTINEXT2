@@ -83,7 +83,7 @@ async function verifyActorCanManageTargetUser(req, targetUserId) {
 
   const [actorCompAdmins, actorProjMems] = await Promise.all([
     CompanyMembership.find({ userId: actorId, role: 'company_admin', isActive: true }).select('companyId').lean(),
-    UserProjectMembership.find({ userId: actorId, role: { $in: ['project_admin', 'manager'] }, isActive: true }).select('projectId').lean()
+    UserProjectMembership.find({ userId: actorId, role: { $in: ['project_admin', 'super_manager', 'manager'] }, isActive: true }).select('projectId').lean()
   ]);
 
   if (actorCompAdmins.length > 0) {
@@ -599,7 +599,7 @@ const getAllUsers = async (req, res) => {
       // Non-super-admin without explicit projectId: restrict strictly to projects they administer/manage
       const [compAdminMems, actorProjMems] = await Promise.all([
         CompanyMembership.find({ userId: actorId, role: 'company_admin', isActive: true }).select('companyId'),
-        UserProjectMembership.find({ userId: actorId, role: { $in: ['project_admin', 'manager'] }, isActive: true }).select('projectId')
+        UserProjectMembership.find({ userId: actorId, role: { $in: ['project_admin', 'super_manager', 'manager'] }, isActive: true }).select('projectId')
       ]);
       if (compAdminMems.length > 0) {
         const cIds = compAdminMems.map(c => c.companyId);

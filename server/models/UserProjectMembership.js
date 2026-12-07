@@ -21,7 +21,7 @@ const userProjectMembershipSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['project_admin', 'manager', 'employee'],
+    enum: ['project_admin', 'super_manager', 'manager', 'employee'],
     required: [true, 'Project role is required']
   },
   employeeId: {

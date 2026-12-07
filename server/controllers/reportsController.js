@@ -72,7 +72,7 @@ function ensureManager(role, res, req = null) {
   }
 
   if (projectRole) {
-    if (projectRole === 'project_admin' || projectRole === 'manager') {
+    if (projectRole === 'project_admin' || projectRole === 'super_manager' || projectRole === 'manager') {
       return true;
     }
     res.status(403).json({ message: 'Manager or Project Admin access required for reports.' });

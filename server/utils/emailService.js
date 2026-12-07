@@ -242,8 +242,10 @@ async function sendInviteEmail(invite) {
       ? 'Project Administrator'
       : isCompanyAdminInvite
         ? 'Company Administrator'
-        : String(invite.role || '').toLowerCase() === 'manager'
-          ? 'Operations Manager'
+        : String(invite.role || '').toLowerCase() === 'super_manager'
+          ? 'Super Manager'
+          : String(invite.role || '').toLowerCase() === 'manager'
+            ? 'Operations Manager'
           : 'Employee';
 
     const companyName = invite.companyName ? escapeHtml(invite.companyName) : '';
