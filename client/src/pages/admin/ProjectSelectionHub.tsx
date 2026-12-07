@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { 
   Building2, 
   FolderKanban, 
@@ -40,6 +40,13 @@ interface ProjectItem {
 
 export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthUser | null; onLogout: () => void }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const roleFilterParam = new URLSearchParams(location.search).get('role') || '';
+  const [roleFilter, setRoleFilter] = useState(roleFilterParam);
+
+  useEffect(() => {
+    setRoleFilter(roleFilterParam);
+  }, [roleFilterParam]);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -163,12 +170,19 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
 
   const adminVisibleProjects = projects;
 
-  const filteredProjects = adminVisibleProjects.filter(p => 
+  const filteredProjects = adminVisibleProjects
+    .filter(p => !roleFilter || p.myProjectRole === roleFilter)
+    .filter(p =>
     p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     p.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
     p.companyId?.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
     p.department.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  const roleFilterLabel = roleFilter === 'company_admin' ? 'Company Admin'
+    : roleFilter === 'project_admin' ? 'Project Admin'
+    : roleFilter === 'manager' ? 'Manager'
+    : roleFilter === 'employee' ? 'Employee' : '';
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
@@ -273,6 +287,22 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
             />
           </div>
         </div>
+
+        {roleFilter && (
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 px-3 py-1 text-[11px] font-bold uppercase tracking-wider">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Showing {roleFilterLabel} projects
+            </span>
+            <button
+              type="button"
+              onClick={() => { setRoleFilter(''); navigate('/admin/projects', { replace: true }); }}
+              className="text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline"
+            >
+              Show all roles
+            </button>
+          </div>
+        )}
 
         {errorDetails && (
           <div className="p-5 rounded-2xl bg-red-50/90 border border-red-200 text-red-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">

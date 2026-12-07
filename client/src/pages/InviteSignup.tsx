@@ -96,13 +96,7 @@ export default function InviteSignupPage({ onLogin }: InviteSignupProps) {
       }
 
       onLogin(nextUser);
-      if (nextUser.role === 'admin') {
-        navigate('/admin-portal', { replace: true });
-      } else if (nextUser.role === 'manager') {
-        navigate('/choose-portal', { replace: true });
-      } else {
-        navigate('/employee-portal', { replace: true });
-      }
+      navigate('/choose-portal', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An unexpected error occurred');
     } finally {

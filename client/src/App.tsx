@@ -143,14 +143,9 @@ function LoginPage({ onLogin }: { onLogin: (user: AppAuthUser) => void }) {
         navigate('/auth/change-password', { replace: true });
       } else if (nextUser.role === 'super_admin') {
         navigate('/super-admin', { replace: true });
-      } else if (nextUser.role === 'admin') {
-        navigate('/admin/projects', { replace: true });
-      } else if (nextUser.role === 'manager') {
-        navigate('/choose-portal', { replace: true });
-      } else if (nextUser.isProjectAdmin) {
-        navigate('/choose-portal', { replace: true });
       } else {
-        navigate('/employee-portal', { replace: true });
+        // PortalSelection decides single-role pass-through vs multi-role cards.
+        navigate('/choose-portal', { replace: true });
       }
     } catch (err: any) {
       setGeneralError(err.message || 'Invalid credentials. Please check your email and password.');
@@ -284,9 +279,7 @@ function ForceChangePasswordPage({ user, onLogin, onLogout }: { user: AppAuthUse
 
   if (!user.mustChangePassword) {
     if (user.role === 'super_admin') return <Navigate to="/super-admin" replace />;
-    if (user.role === 'admin' || user.isProjectAdmin) return <Navigate to="/admin/projects" replace />;
-    if (user.role === 'manager') return <Navigate to="/choose-portal" replace />;
-    return <Navigate to="/employee-portal" replace />;
+    return <Navigate to="/choose-portal" replace />;
   }
 
   const handleSubmit = async (e: FormEvent) => {
@@ -346,12 +339,8 @@ function ForceChangePasswordPage({ user, onLogin, onLogout }: { user: AppAuthUse
 
       if (updatedUser.role === 'super_admin') {
         navigate('/super-admin', { replace: true });
-      } else if (updatedUser.role === 'admin') {
-        navigate('/admin/projects', { replace: true });
-      } else if (updatedUser.role === 'manager' || updatedUser.isProjectAdmin) {
-        navigate('/choose-portal', { replace: true });
       } else {
-        navigate('/employee-portal', { replace: true });
+        navigate('/choose-portal', { replace: true });
       }
     } catch (err: any) {
       setError(err.message || 'Unable to change password.');
@@ -449,14 +438,6 @@ function ManagerChoosePortalRoute({ user }: { user: AppAuthUser | null }) {
 
   if (role === 'super_admin') {
     return <Navigate to="/super-admin" replace />;
-  }
-
-  if (role === 'admin') {
-    return <Navigate to="/admin/projects" replace />;
-  }
-
-  if (role === 'employee' && !user.isProjectAdmin) {
-    return <Navigate to="/employee-portal" replace />;
   }
 
   return <PortalSelectionPage />;
