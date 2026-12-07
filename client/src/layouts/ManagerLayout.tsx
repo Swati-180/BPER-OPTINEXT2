@@ -216,8 +216,16 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
   }, []);
 
   const isSuperAdmin = user.role === 'super_admin';
-  const isProjectAdminUser = activeProjectRole === 'project_admin' || (location.pathname.startsWith('/admin') && Boolean(user.isProjectAdmin));
-  const isAdmin = user.role === 'admin' || user.role === 'company_admin' || isSuperAdmin || isProjectAdminUser;
+  const isAdminRoute = location.pathname.startsWith('/admin');
+  const tenantAdmin = tenant?.role === 'admin';
+  const isProjectAdminUser = activeProjectRole === 'project_admin' || (isAdminRoute && Boolean(user.isProjectAdmin));
+  // Portal/base path is driven by the route and tenant scope — a company admin
+  // landing on a project scoped to the manager portal must not render admin chrome.
+  const isAdmin =
+    isSuperAdmin ||
+    tenantAdmin ||
+    isProjectAdminUser ||
+    (isAdminRoute && (user.role === 'admin' || user.role === 'company_admin'));
   const basePath = isAdmin ? '/admin' : '/manager';
 
   const navItems = isAdmin
@@ -328,7 +336,9 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
                   ? 'Super Administrator'
                   : activeProjectRole === 'project_admin'
                     ? 'Project Administrator'
-                    : (user.role === 'company_admin' || user.role === 'admin' ? 'Administrator' : 'Manager')}
+                    : isAdmin
+                      ? 'Administrator'
+                      : 'Manager'}
               </p>
             </motion.div>
           </div>
