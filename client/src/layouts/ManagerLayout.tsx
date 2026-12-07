@@ -3,7 +3,6 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { 
   Users, 
   FileText, 
-  ArrowLeftRight,
   LogOut, 
   Menu, 
   Bell, 
@@ -155,6 +154,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
         const nextCtx: ActiveTenantContext = {
           companyId: matchedCompanyId,
           projectId: String(matched._id),
+          role: roleInProject === 'company_admin' ? 'admin' : (roleInProject || undefined),
           companyName: matched.companyId?.name || 'Selected Company',
           projectName: matched.name,
           projectCode: matched.code,
@@ -216,8 +216,16 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
   }, []);
 
   const isSuperAdmin = user.role === 'super_admin';
-  const isProjectAdminUser = activeProjectRole === 'project_admin' || (location.pathname.startsWith('/admin') && Boolean(user.isProjectAdmin));
-  const isAdmin = user.role === 'admin' || user.role === 'company_admin' || isSuperAdmin || isProjectAdminUser;
+  const isAdminRoute = location.pathname.startsWith('/admin');
+  const tenantAdmin = tenant?.role === 'admin';
+  const isProjectAdminUser = activeProjectRole === 'project_admin' || (isAdminRoute && Boolean(user.isProjectAdmin));
+  // Portal/base path is driven by the route and tenant scope — a company admin
+  // landing on a project scoped to the manager portal must not render admin chrome.
+  const isAdmin =
+    isSuperAdmin ||
+    tenantAdmin ||
+    isProjectAdminUser ||
+    (isAdminRoute && (user.role === 'admin' || user.role === 'company_admin'));
   const basePath = isAdmin ? '/admin' : '/manager';
 
   const navItems = isAdmin
@@ -227,6 +235,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
         ...(!isSuperAdmin ? [
           { name: 'Users', path: `${basePath}/users`, icon: Users },
           { name: 'Employee Invites', path: `${basePath}/employee-invites`, icon: Mail },
+          { name: 'Manager Invites', path: `${basePath}/manager-invites`, icon: UserCircle },
         ] : []),
         { name: 'WDT Analytics', path: `${basePath}/wdt-analytics`, icon: BarChart },
         { name: 'Workforce Capacity', path: `${basePath}/workforce-capacity`, icon: GitCompare },
@@ -327,7 +336,9 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
                   ? 'Super Administrator'
                   : activeProjectRole === 'project_admin'
                     ? 'Project Administrator'
-                    : (user.role === 'company_admin' || user.role === 'admin' ? 'Administrator' : 'Manager')}
+                    : isAdmin
+                      ? 'Administrator'
+                      : 'Manager'}
               </p>
             </motion.div>
           </div>
@@ -385,10 +396,10 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
           {user.role === 'manager' && (
             <motion.button
               type="button"
-              onClick={() => navigate('/choose-portal')}
+              onClick={() => navigate('/employee/dashboard')}
               className="mb-2 flex items-center w-full h-12 gap-3 px-4 justify-start rounded-md transition-colors duration-200 group text-white/65 hover:bg-white/5 hover:text-white"
             >
-              <ArrowLeftRight className="w-5 h-5 shrink-0 text-white/90 group-hover:text-white" />
+              <UserCircle className="w-5 h-5 shrink-0 text-white/90 group-hover:text-white" />
               <motion.span
                 animate={{
                   opacity: isSidebarExpanded ? 1 : 0,
@@ -398,7 +409,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
                 transition={labelTransition}
                 className="text-sm font-medium whitespace-nowrap overflow-hidden min-w-0"
               >
-                Go to Portal Selection
+                Employee Portal
               </motion.span>
             </motion.button>
           )}
@@ -447,7 +458,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
 
             {/* Active Company & Project Context Badge */}
             {tenant?.projectName && (
-              <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+              <div className="flex items-center gap-3 pl-2 border-l border-slate-200">
                 <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1">
                   <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                   <span className="text-xs font-semibold text-slate-800 max-w-[130px] truncate" title={tenant.companyName}>
@@ -465,11 +476,19 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
                   )}
                 </div>
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  onClick={() => navigate(user.role === 'super_admin' ? '/super-admin' : '/admin/projects')}
-                  className="text-xs text-blue-600 hover:text-blue-800 hover:bg-blue-50 h-7 px-2 font-medium"
+                  onClick={() => {
+                    if (user.role === 'super_admin') {
+                      navigate('/super-admin');
+                      return;
+                    }
+                    const activeRole = tenant?.role === 'admin' ? 'company_admin' : tenant?.role;
+                    navigate(activeRole ? `/admin/projects?role=${activeRole}` : '/admin/projects');
+                  }}
+                  className="text-xs text-blue-700 hover:text-blue-800 bg-blue-50/60 hover:bg-blue-100 border-blue-200 hover:border-blue-300 h-8 px-3 gap-1.5 rounded-lg font-bold shadow-sm"
                 >
+                  <FolderKanban className="w-3.5 h-3.5" />
                   Switch Project
                 </Button>
               </div>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { 
   Building2, 
   FolderKanban, 
@@ -12,7 +12,8 @@ import {
   ShieldCheck,
   CheckCircle2,
   Clock,
-  ArrowLeft
+  ArrowLeft,
+  ArrowLeftRight
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from '@/components/ui/card';
@@ -38,8 +39,12 @@ interface ProjectItem {
   createdAt: string;
 }
 
+const VALID_HUB_ROLES = ['company_admin', 'project_admin', 'manager', 'employee'];
+
 export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthUser | null; onLogout: () => void }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const roleFilterParam = new URLSearchParams(location.search).get('role') || '';
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -56,6 +61,24 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
   const isSuperAdmin = user?.role === 'superadmin' || user?.role === 'super_admin';
   const hasCompanyAdminRole = projects.some(p => p.myProjectRole === 'company_admin');
   const isProjectAdminOnly = !isSuperAdmin && !hasCompanyAdminRole && (Boolean(user?.isProjectAdmin) || projects.some(p => p.myProjectRole === 'project_admin'));
+
+  const heldRoles = Array.from(new Set(projects.map(p => p.myProjectRole).filter(Boolean) as string[]));
+  const isInvalidRoleParam = !!roleFilterParam && !VALID_HUB_ROLES.includes(roleFilterParam);
+  const isUnheldRoleParam = !isSuperAdmin && !!roleFilterParam && VALID_HUB_ROLES.includes(roleFilterParam) && !heldRoles.includes(roleFilterParam);
+  const isRoleGateBlocked = !loading && (isInvalidRoleParam || isUnheldRoleParam);
+
+  useEffect(() => {
+    if (!isRoleGateBlocked) return;
+    const timer = setTimeout(() => {
+      if (isInvalidRoleParam) {
+        if (window.history.length > 1) navigate(-1);
+        else navigate('/choose-portal', { replace: true });
+      } else {
+        navigate('/choose-portal', { replace: true });
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [isRoleGateBlocked, isInvalidRoleParam, navigate]);
 
   useEffect(() => {
     fetchMyProjects();
@@ -140,27 +163,76 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
   };
 
   const handleSelectProject = (project: ProjectItem) => {
+    const effectiveRole = project.myProjectRole === 'company_admin'
+      ? 'admin'
+      : (project.myProjectRole || user?.role || 'employee');
     saveTenantContext({
       companyId: project.companyId._id,
       projectId: project._id,
+      role: effectiveRole,
       companyName: project.companyId.name,
       projectName: project.name,
       projectCode: project.code,
       department: project.department
     });
-    navigate('/admin/dashboard');
+    navigate(
+      isSuperAdmin || effectiveRole === 'admin' || effectiveRole === 'project_admin'
+        ? '/admin/dashboard'
+        : effectiveRole === 'manager'
+          ? '/manager/forms'
+          : '/employee/dashboard'
+    );
   };
 
-  const adminVisibleProjects = isSuperAdmin
-    ? projects
-    : projects.filter(p => !p.myProjectRole || p.myProjectRole === 'company_admin' || p.myProjectRole === 'project_admin');
+  const adminVisibleProjects = projects;
 
-  const filteredProjects = adminVisibleProjects.filter(p => 
+  const filteredProjects = adminVisibleProjects
+    .filter(p => !roleFilterParam || p.myProjectRole === roleFilterParam)
+    .filter(p =>
     p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     p.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
     p.companyId?.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
     p.department.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  const roleFilterLabel = roleFilterParam === 'company_admin' ? 'Company Admin'
+    : roleFilterParam === 'project_admin' ? 'Project Admin'
+    : roleFilterParam === 'manager' ? 'Manager'
+    : roleFilterParam === 'employee' ? 'Employee' : '';
+
+  if (isRoleGateBlocked) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center px-4 text-center">
+        <div className="w-20 h-20 bg-red-100 rounded-full flex items-center justify-center mb-6">
+          <ShieldCheck className="w-10 h-10 text-red-600" />
+        </div>
+        {isInvalidRoleParam ? (
+          <>
+            <h1 className="text-4xl font-bold text-gray-900 mb-2">404 — Page Not Found</h1>
+            <p className="text-gray-600 mb-8 max-w-md">
+              The role “{roleFilterParam}” is not recognized. Redirecting you back…
+            </p>
+          </>
+        ) : (
+          <>
+            <h1 className="text-4xl font-bold text-gray-900 mb-2">Role Not Available</h1>
+            <p className="text-gray-600 mb-8 max-w-md">
+              You don’t have the {roleFilterLabel} role. Redirecting you to role selection…
+            </p>
+          </>
+        )}
+        <Button
+          onClick={() => {
+            if (isInvalidRoleParam && window.history.length > 1) navigate(-1);
+            else navigate('/choose-portal', { replace: true });
+          }}
+          className="bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-9 px-4 gap-1.5 font-semibold"
+        >
+          Go back
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
@@ -208,6 +280,17 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
               {user?.name || user?.email}
             </span>
           </div>
+          {!isSuperAdmin && heldRoles.length > 1 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/choose-portal')}
+              className="border-blue-400/30 bg-blue-500/10 hover:bg-blue-500/20 text-blue-200 hover:text-white text-xs h-8.5 px-3.5 gap-1.5 rounded-lg font-bold"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              Portal Selection
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -265,6 +348,15 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
             />
           </div>
         </div>
+
+        {roleFilterParam && (
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 px-3 py-1 text-[11px] font-bold uppercase tracking-wider">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Showing {roleFilterLabel} projects
+            </span>
+          </div>
+        )}
 
         {errorDetails && (
           <div className="p-5 rounded-2xl bg-red-50/90 border border-red-200 text-red-800 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -327,6 +419,11 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredProjects.map(proj => {
               const isCurrent = currentTenant?.projectId === proj._id;
+              const roleLabel = proj.myProjectRole === 'company_admin' ? 'Company Admin'
+                : proj.myProjectRole === 'project_admin' ? 'Project Admin'
+                : proj.myProjectRole === 'manager' ? 'Manager'
+                : proj.myProjectRole === 'employee' ? 'Employee'
+                : isSuperAdmin ? 'Super Admin' : 'Member';
               return (
                 <Card 
                   key={proj._id}
@@ -371,6 +468,10 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3 text-slate-400" />
                         Active Workspace
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                        <ShieldCheck className="w-3 h-3" />
+                        {roleLabel}
                       </span>
                     </div>
                   </CardContent>

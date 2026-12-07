@@ -10,6 +10,7 @@ interface Invite {
   _id: string;
   name: string;
   email: string;
+  role?: string;
   status: 'pending' | 'sent' | 'registered' | 'failed';
   deliveryStatus?: 'pending' | 'email_sent' | 'link_copied' | 'manually_shared' | 'delivery_failed' | 'unknown';
   registrationStatus?: 'not_registered' | 'registered' | 'expired' | 'registration_failed';
@@ -72,7 +73,8 @@ function StatusPill({ invite }: { invite: Invite }) {
   );
 }
 
-export default function EmployeeInvites() {
+export default function EmployeeInvites({ inviteRole = 'employee' }: { inviteRole?: 'employee' | 'manager' } = {}) {
+  const roleLabel = inviteRole === 'manager' ? 'Manager' : 'Employee';
   const [invites, setInvites] = useState<Invite[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>('all');
@@ -109,10 +111,13 @@ export default function EmployeeInvites() {
     loadInvites();
   }, []);
 
+  // The status endpoint returns all tenant invites; each page shows only its own role.
+  const scopedInvites = invites.filter(i => String(i.role || 'employee') === inviteRole);
+
   // Calculate reviewer-aligned hierarchical & operational metrics
   const now = new Date();
   const counts = {
-    total: invites.length,
+    total: scopedInvites.length,
     pending: 0,
     // Dispatched Main Funnel (Mutually exclusive partition of Total Dispatched)
     totalDispatched: 0,
@@ -126,7 +131,7 @@ export default function EmployeeInvites() {
     linkCopied: 0,
   };
 
-  invites.forEach(i => {
+  scopedInvites.forEach(i => {
     const isReg = i.registrationStatus === 'registered' || i.status === 'registered';
     const isRegFailed = !isReg && (i.registrationStatus === 'registration_failed');
     const isExpired = !isReg && !isRegFailed && (i.registrationStatus === 'expired' || (i.expiresAt ? new Date(i.expiresAt) < now : false));
@@ -171,7 +176,7 @@ export default function EmployeeInvites() {
     }
   });
 
-  const filteredInvites = invites.filter(i => {
+  const filteredInvites = scopedInvites.filter(i => {
     if (filter === 'all') return true;
     const isReg = i.registrationStatus === 'registered' || i.status === 'registered';
     const isRegFailed = !isReg && (i.registrationStatus === 'registration_failed');
@@ -277,7 +282,7 @@ export default function EmployeeInvites() {
       const res = await apiFetch('/invite/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: parsedRows.map(({ name, email }) => ({ name, email })) })
+        body: JSON.stringify({ role: inviteRole, rows: parsedRows.map(({ name, email }) => ({ name, email })) })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -303,7 +308,7 @@ export default function EmployeeInvites() {
       const fallbackCount = result.results.filter(r => r.inviteLink).length;
       await loadInvites();
       if (fallbackCount === 0 && !(data.failed > 0) && result.invalidRows.length === 0) {
-        setSendAllResult(`${emailedCount} invitation email${emailedCount === 1 ? '' : 's'} sent successfully. Invitation links expire in ${data.expiresInDays || 7} days.`);
+        setSendAllResult(`${emailedCount} ${roleLabel.toLowerCase()} invitation email${emailedCount === 1 ? '' : 's'} sent successfully. Invitation links expire in ${data.expiresInDays || 7} days.`);
         setTab('status');
         setCsvText('');
         setParsedRows([]);
@@ -335,9 +340,9 @@ export default function EmployeeInvites() {
       {/* Header */}
       <div className="flex items-start justify-between flex-wrap gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Employee Invites</h1>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">{roleLabel} Invites</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Upload employee lists, email invitations, and track registration status.
+            Upload {roleLabel.toLowerCase()} lists, email invitations, and track registration status.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -511,12 +516,12 @@ export default function EmployeeInvites() {
         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm">
           <div className="p-3 bg-slate-50/50 border-b border-slate-200 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">
-              Showing {filteredInvites.length} of {invites.length} employee invites
+              Showing {filteredInvites.length} of {scopedInvites.length} {roleLabel.toLowerCase()} invites
             </span>
             <UniversalDownloadButton
               isChart={false}
-              title="Employee Invitations Table"
-              filename="employee-invitations-list"
+              title={`${roleLabel} Invitations Table`}
+              filename={`${roleLabel.toLowerCase()}-invitations-list`}
               getData={() => filteredInvites.map(i => ({
                 'Name': i.name,
                 'Email': i.email,
@@ -722,7 +727,7 @@ export default function EmployeeInvites() {
               {bulkEmailedCount > 0 && (
                 <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[11px] text-emerald-800 space-y-1">
                   <p className="font-bold">
-                    {bulkEmailedCount} invitation email{bulkEmailedCount === 1 ? '' : 's'} sent successfully
+                    {bulkEmailedCount} {roleLabel.toLowerCase()} invitation email{bulkEmailedCount === 1 ? '' : 's'} sent successfully
                   </p>
                 </div>
               )}

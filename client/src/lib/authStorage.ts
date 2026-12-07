@@ -37,6 +37,7 @@ export interface InviteRecord {
 export interface ActiveTenantContext {
   companyId: string;
   projectId: string;
+  role?: string;
   companyName?: string;
   projectName?: string;
   projectCode?: string;

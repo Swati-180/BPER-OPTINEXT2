@@ -1652,7 +1652,20 @@ const sendInvites = async (req, res) => {
     }
 
     const actorId = req.user?.userId || req.user?.id || req.user?._id || null;
-    const cleanRole = 'employee';
+    const requestedRole = String(req.body?.role || 'employee').trim().toLowerCase();
+    if (!['employee', 'manager'].includes(requestedRole)) {
+      return res.status(400).json({ message: 'Invalid invitation role. Only employee or manager bulk invites are supported here.' });
+    }
+    if (requestedRole === 'manager') {
+      const actorRole = String(req.user?.role || '').toLowerCase();
+      const actorProjectRole = String(req.userProjectRole || '').toLowerCase();
+      const isAdminActor = actorRole === 'admin' || actorRole === 'company_admin' || actorProjectRole === 'project_admin' || req.isCompanyAdmin;
+      if (!isAdminActor) {
+        return res.status(403).json({ message: 'Forbidden: only Project Admins or Company Admins can invite managers.' });
+      }
+    }
+    const cleanRole = requestedRole;
+    const roleLabel = cleanRole === 'manager' ? 'Manager' : 'Employee';
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     const seenEmails = new Set();
     const invalidRows = [];
@@ -1712,9 +1725,9 @@ const sendInvites = async (req, res) => {
           + (pendingDuplicateEmails.length > 3 ? ` and ${pendingDuplicateEmails.length - 3} more` : '');
         if (pendingDuplicateEmails.length === invalidRows.length) {
           statusCode = 409;
-          message = `A pending Employee invitation already exists for ${emailList}. Resend or revoke it from Access & Invitations.`;
+          message = `A pending ${roleLabel} invitation already exists for ${emailList}. Resend or revoke it from Access & Invitations.`;
         } else {
-          message = `No invitations were created: ${pendingDuplicateEmails.length} row(s) already have a pending Employee invitation (${emailList}); the remaining rows were invalid.`;
+          message = `No invitations were created: ${pendingDuplicateEmails.length} row(s) already have a pending ${roleLabel} invitation (${emailList}); the remaining rows were invalid.`;
         }
       }
       return res.status(statusCode).json({
@@ -1834,7 +1847,7 @@ const sendInvites = async (req, res) => {
       action: 'BULK_INVITATIONS_CREATED',
       targetType: 'EmployeeInvite',
       targetId: String(companyId),
-      description: `Bulk created ${results.length} employee invitation(s) for ${companyDoc?.name || companyId} (${emailSentCount} emailed).`,
+      description: `Bulk created ${results.length} ${cleanRole} invitation(s) for ${companyDoc?.name || companyId} (${emailSentCount} emailed).`,
       metadata: {
         newValue: {
           companyId: String(companyId),
