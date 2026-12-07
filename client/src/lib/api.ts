@@ -653,17 +653,41 @@ export async function saveWdtDraft(draft: {
   clientUpdatedAt: number;
   month?: number;
   year?: number;
-}): Promise<{ ok: boolean; status: number; draft?: WdtFormDraftData }> {
+}): Promise<{ ok: boolean; status: number; draft?: WdtFormDraftData; message?: string }> {
   const res = await apiFetch('/wdt/draft', {
     method: 'PUT',
     body: JSON.stringify(draft),
   });
   const data = await res.json().catch(() => null);
-  return { ok: res.ok, status: res.status, draft: data?.draft };
+  return { ok: res.ok, status: res.status, draft: data?.draft, message: data?.message };
 }
 
 export async function deleteWdtDraft(month?: number, year?: number): Promise<boolean> {
   const qs = month && year ? `?month=${month}&year=${year}` : '';
   const res = await apiFetch(`/wdt/draft${qs}`, { method: 'DELETE' });
   return res.ok;
+}
+
+export async function requestWdtEditAccess(
+  submissionId: string,
+  payload: { reason: string; targetArea: string; details: string }
+): Promise<{ ok: boolean; status: number; message?: string; submission?: any }> {
+  const res = await apiFetch(`/wdt/${encodeURIComponent(submissionId)}/request-edit`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, message: data?.message, submission: data?.submission };
+}
+
+export async function decideWdtEditRequest(
+  submissionId: string,
+  payload: { decision: 'approve' | 'reject'; comment?: string }
+): Promise<{ ok: boolean; status: number; message?: string; submission?: any }> {
+  const res = await apiFetch(`/wdt/${encodeURIComponent(submissionId)}/decide-edit`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, message: data?.message, submission: data?.submission };
 }

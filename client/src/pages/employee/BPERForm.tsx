@@ -33,6 +33,7 @@ export default function BPERForm() {
   const [showSavedIndicator, setShowSavedIndicator] = useState(false);
   const [windowStatus, setWindowStatus] = useState<any>(null);
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [draftErrorMsg, setDraftErrorMsg] = useState<string | null>(null);
   const [pendingDraft, setPendingDraft] = useState<WdtFormDraftData | null>(null);
 
   useEffect(() => {
@@ -324,6 +325,11 @@ export default function BPERForm() {
     closeSuccessOverlay();
   };
 
+  const existingSubProcesses = useMemo(
+    () => payload?.rows?.map((row) => row.subProcess).filter(Boolean) ?? [],
+    [payload?.rows]
+  );
+
   const triggerDraftSave = async (stepToSave = currentStep, payloadToSave = payload): Promise<boolean> => {
     if (!payloadToSave || refId) return true;
     if (windowStatus?.hasSubmitted && windowStatus?.existingStatus !== 'Changes Requested') return true;
@@ -337,14 +343,22 @@ export default function BPERForm() {
       });
       if (res.ok) {
         setDraftStatus('saved');
+        setDraftErrorMsg(null);
+        (window as any).__bperLastDraftError = null;
         setHasUnsavedDraft(false);
         return true;
       } else if (res.status !== 409) {
+        const msg = (res as any)?.message || `Failed to save draft (HTTP ${res.status})`;
+        setDraftErrorMsg(msg);
+        (window as any).__bperLastDraftError = msg;
         setDraftStatus('error');
         return false;
       }
       return true;
-    } catch {
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to save draft. Please retry.';
+      setDraftErrorMsg(msg);
+      (window as any).__bperLastDraftError = msg;
       setDraftStatus('error');
       return false;
     }
@@ -519,6 +533,7 @@ export default function BPERForm() {
                       type="button"
                       onClick={() => triggerDraftSave(currentStep, payload)}
                       className="text-red-600 font-semibold hover:underline"
+                      title={draftErrorMsg || 'Failed to save draft'}
                     >
                       Save failed – Retry
                     </button>
@@ -573,11 +588,15 @@ export default function BPERForm() {
                   <div className="p-5 sm:p-6">
                     <ProcessSelectionPanel
                       department={profile?.department}
-                      existingSubProcesses={
-                        payload?.rows
-                          ?.map((row) => row.subProcess)
-                          .filter(Boolean) ?? []
+                      initialSelection={(payload as any)?.processSelection || null}
+                      initialDraftState={(payload as any)?.processSelectionState || null}
+                      onSelectionChange={(sel) =>
+                        setPayload((prev) => ({ ...prev, processSelection: sel } as any))
                       }
+                      onDraftStateChange={(st) =>
+                        setPayload((prev) => ({ ...prev, processSelectionState: st } as any))
+                      }
+                      existingSubProcesses={existingSubProcesses}
                       onSelectionComplete={(selection) => {
                         // TEMP DEBUG LOGS: record incoming selection, payload before conversion, and generated rows
                         console.debug(

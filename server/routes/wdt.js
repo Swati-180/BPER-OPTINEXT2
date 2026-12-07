@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { submitWDT, getSubmissions, updateSubmissionStatus, getSubmissionByRefId, getSubmissionWindowStatus, getDraft, saveDraft, deleteDraft } = require('../controllers/wdtController');
+const { submitWDT, getSubmissions, updateSubmissionStatus, getSubmissionByRefId, getSubmissionWindowStatus, getDraft, saveDraft, deleteDraft, requestEditAccess, decideEditRequest } = require('../controllers/wdtController');
 const verifyToken = require('../middleware/verifyToken');
 const { resolveTenantScope } = require('../middleware/tenantContext');
 const requireRoles = require('../middleware/roleAccess');
@@ -13,5 +13,7 @@ router.put('/draft', verifyToken, resolveTenantScope({ required: false }), saveD
 router.delete('/draft', verifyToken, resolveTenantScope({ required: false }), deleteDraft);
 router.get('/submissions/:referenceId', verifyToken, resolveTenantScope({ required: false }), getSubmissionByRefId);
 router.patch('/submissions/:referenceId', verifyToken, resolveTenantScope({ required: false }), updateSubmissionStatus);
+router.post('/:id/request-edit', verifyToken, resolveTenantScope({ required: true }), requestEditAccess);
+router.post('/:id/decide-edit', verifyToken, resolveTenantScope({ required: true }), decideEditRequest);
 
 module.exports = router;

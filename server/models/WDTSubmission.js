@@ -75,7 +75,18 @@ const wdtSubmissionSchema = new mongoose.Schema({
     managerName: String,
     status: String,
     comment: String
-  }]
+  }],
+  editRequest: {
+    status: { type: String, enum: ['none', 'pending', 'approved', 'rejected'], default: 'none' },
+    reason: { type: String, default: '' },
+    targetArea: { type: String, default: '' },
+    details: { type: String, default: '' },
+    requestedAt: { type: Date },
+    requestedBy: { type: String, default: '' },
+    decidedAt: { type: Date },
+    decidedBy: { type: String, default: '' },
+    decisionComment: { type: String, default: '' }
+  }
 }, { timestamps: true });
 
 wdtSubmissionSchema.pre('save', async function(next) {

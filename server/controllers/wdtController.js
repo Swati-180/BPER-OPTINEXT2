@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const WDTSubmission = require('../models/WDTSubmission');
 const WDTFormDraft = require('../models/WDTFormDraft');
+const AuditLog = require('../models/AuditLog');
 const UserProjectMembership = require('../models/UserProjectMembership');
 const { getEffectiveStandardMonthlyHours } = require('../services/assumptionsService');
 const User = require('../models/User');
@@ -386,22 +387,8 @@ const getSubmissions = async (req, res) => {
       );
     
     if (!isAdmin) {
-       if (!isPersonalView && (currentUser.userType === 'manager' || currentUser.role === 'manager')) {
-         // Pending: awaiting this manager's action (dept, pendingFrom, or supervisorId)
-         // History (status !== 'Under Review'): authorized project history (including Admin-approved)
-         const managerOr = [{ status: { $ne: 'Under Review' } }];
-         if (currentUser.department && String(currentUser.department).trim()) {
-           const escapedDept = String(currentUser.department).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-           managerOr.push({ 'employee.department': { $regex: new RegExp(`^${escapedDept}$`, 'i') } });
-         }
-         if (currentUser.name && String(currentUser.name).trim()) {
-           const escapedName = String(currentUser.name).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-           managerOr.push({ pendingFrom: { $regex: new RegExp(`^${escapedName}$`, 'i') } });
-         }
-         if (currentUser._id) {
-           managerOr.push({ 'employee.supervisorId': currentUser._id });
-         }
-         query['$or'] = managerOr;
+       if (!isPersonalView && (req.userProjectRole === 'manager' || currentUser.userType === 'manager' || currentUser.role === 'manager')) {
+         // Authorized managers see all submissions within their assigned companyId + projectId scope
        } else {
          // Employees only see their own submissions
          const employeeQuery = [];
@@ -442,6 +429,7 @@ const getSubmissions = async (req, res) => {
         supportCount: 1,
         pendingFrom: 1,
         reviewHistory: 1,
+        editRequest: 1,
         createdAt: 1,
         updatedAt: 1
       });
@@ -765,21 +753,28 @@ const saveDraft = async (req, res) => {
     } = req.body || {};
     const month = Number(bodyMonth) || (today.getMonth() + 1);
     const year = Number(bodyYear) || today.getFullYear();
-    const existing = await WDTFormDraft.findOne({
+    const draftFilter = {
       userId,
       companyId: effectiveScope.companyId,
       projectId: effectiveScope.projectId,
       month,
       year,
-    }).lean();
+    };
+    const existing = await WDTFormDraft.findOne(draftFilter).lean();
     if (existing && Number(clientUpdatedAt) < Number(existing.clientUpdatedAt || 0)) {
       return res.status(409).json({ message: 'Stale autosave ignored.' });
     }
-    const draft = await WDTFormDraft.findOneAndUpdate(
-      { userId, companyId: effectiveScope.companyId, projectId: effectiveScope.projectId, month, year },
-      { $set: { currentStep, payload, clientUpdatedAt: Number(clientUpdatedAt), month, year } },
-      { upsert: true, new: true }
-    ).lean();
+    const updateDoc = { $set: { currentStep, payload, clientUpdatedAt: Number(clientUpdatedAt), month, year } };
+    let draft;
+    try {
+      draft = await WDTFormDraft.findOneAndUpdate(draftFilter, updateDoc, { upsert: true, new: true }).lean();
+    } catch (upsertErr) {
+      if (upsertErr?.code === 11000) {
+        draft = await WDTFormDraft.findOneAndUpdate(draftFilter, updateDoc, { new: true }).lean();
+      } else {
+        throw upsertErr;
+      }
+    }
     return res.json({ draft });
   } catch (err) {
     return res.status(500).json({ message: err.message });
@@ -810,6 +805,165 @@ const deleteDraft = async (req, res) => {
   }
 };
 
+const requestEditAccess = async (req, res) => {
+  try {
+    const userId = req.user?.userId || req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+    const effectiveScope = await resolveEffectiveTenantScope(userId, req.tenantScope);
+    if (!effectiveScope) {
+      return res.status(400).json({ message: 'Active company and project context are required.' });
+    }
+    const { reason, targetArea, details } = req.body || {};
+    if (!String(reason || '').trim() || !String(targetArea || '').trim() || !String(details || '').trim()) {
+      return res.status(400).json({ message: 'Reason, target process/area, and requested correction details are required.' });
+    }
+
+    const currentUser = await User.findById(userId).select('employeeId email name').lean();
+    if (!currentUser) return res.status(401).json({ message: 'User not found' });
+
+    const submission = await WDTSubmission.findOne({
+      _id: req.params.id,
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+    });
+    if (!submission) return res.status(404).json({ message: 'Submission not found.' });
+
+    const ownsByUserId = submission.userId && String(submission.userId) === String(userId);
+    const ownsByEmpId = currentUser.employeeId && String(submission.employee?.employeeId || '').toUpperCase() === String(currentUser.employeeId).toUpperCase();
+    const ownsByEmail = currentUser.email && String(submission.employee?.email || '').toLowerCase() === String(currentUser.email).toLowerCase();
+    if (!ownsByUserId && !ownsByEmpId && !ownsByEmail) {
+      return res.status(403).json({ message: 'Forbidden: You can only request edit access for your own submission.' });
+    }
+    if (submission.status === 'Changes Requested') {
+      return res.status(409).json({ message: 'This submission is already unlocked for editing.' });
+    }
+    if (submission.editRequest?.status === 'pending') {
+      return res.status(409).json({ message: 'An edit access request is already pending for this submission.' });
+    }
+
+    const updated = await WDTSubmission.findOneAndUpdate(
+      { _id: submission._id, companyId: effectiveScope.companyId, projectId: effectiveScope.projectId },
+      {
+        $set: {
+          editRequest: {
+            status: 'pending',
+            reason: String(reason).trim(),
+            targetArea: String(targetArea).trim(),
+            details: String(details).trim(),
+            requestedAt: new Date(),
+            requestedBy: currentUser.name || currentUser.email || currentUser.employeeId,
+            decidedAt: null,
+            decidedBy: '',
+            decisionComment: '',
+          },
+        },
+      },
+      { new: true }
+    ).lean();
+
+    await AuditLog.create({
+      actor: currentUser.name || currentUser.email,
+      action: 'WDT Edit Access Requested',
+      entityType: 'WDTSubmission',
+      entityId: String(submission._id),
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+      description: `Employee ${currentUser.employeeId || currentUser.email} requested edit access for ${submission.referenceId} (${submission.month}/${submission.year}): ${String(reason).trim()}`,
+    }).catch(() => {});
+
+    return res.json({ submission: updated });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+const decideEditRequest = async (req, res) => {
+  try {
+    const userId = req.user?.userId || req.user?.id;
+    if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+    const effectiveScope = await resolveEffectiveTenantScope(userId, req.tenantScope);
+    if (!effectiveScope) {
+      return res.status(400).json({ message: 'Active company and project context are required.' });
+    }
+
+    const actor = await User.findById(userId).select('role userType name email').lean();
+    if (!actor) return res.status(401).json({ message: 'User not found' });
+    const isAuthorized =
+      req.isCompanyAdmin ||
+      req.userProjectRole === 'project_admin' ||
+      req.userProjectRole === 'manager' ||
+      ['admin', 'company_admin', 'super_admin', 'manager'].includes(actor.role) ||
+      actor.userType === 'manager';
+    if (!isAuthorized) {
+      return res.status(403).json({ message: 'Forbidden: Manager or Admin authorization required.' });
+    }
+
+    const { decision, comment = '' } = req.body || {};
+    if (!['approve', 'reject'].includes(decision)) {
+      return res.status(400).json({ message: 'Invalid decision. Must be approve or reject.' });
+    }
+
+    const submission = await WDTSubmission.findOne({
+      _id: req.params.id,
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+    });
+    if (!submission) return res.status(404).json({ message: 'Submission not found.' });
+    if (submission.editRequest?.status !== 'pending') {
+      return res.status(409).json({ message: 'No pending edit request found for this submission.' });
+    }
+
+    const actorName = actor.name || actor.email || 'Manager';
+    const now = new Date();
+    const nextEditRequest = {
+      ...(submission.editRequest?.toObject ? submission.editRequest.toObject() : submission.editRequest || {}),
+      status: decision === 'approve' ? 'approved' : 'rejected',
+      decidedAt: now,
+      decidedBy: actorName,
+      decisionComment: String(comment || '').trim(),
+    };
+    const nextHistoryEntry = decision === 'approve'
+      ? {
+          reviewedAt: now,
+          managerName: actorName,
+          status: 'Changes Requested',
+          comment: `[Edit Request Approved] ${String(comment || '').trim() || 'Edit access granted.'}`,
+        }
+      : {
+          reviewedAt: now,
+          managerName: actorName,
+          status: submission.status,
+          comment: `[Edit Request Rejected] ${String(comment || '').trim() || 'Edit request declined.'}`,
+        };
+
+    const updated = await WDTSubmission.findOneAndUpdate(
+      { _id: submission._id, companyId: effectiveScope.companyId, projectId: effectiveScope.projectId },
+      {
+        $set: {
+          editRequest: nextEditRequest,
+          ...(decision === 'approve' ? { status: 'Changes Requested' } : {}),
+        },
+        $push: { reviewHistory: nextHistoryEntry },
+      },
+      { new: true }
+    ).lean();
+
+    await AuditLog.create({
+      actor: actorName,
+      action: decision === 'approve' ? 'WDT Edit Request Approved' : 'WDT Edit Request Rejected',
+      entityType: 'WDTSubmission',
+      entityId: String(submission._id),
+      companyId: effectiveScope.companyId,
+      projectId: effectiveScope.projectId,
+      description: `${actorName} ${decision === 'approve' ? 'approved' : 'rejected'} edit access for ${submission.referenceId} (${submission.month}/${submission.year}).`,
+    }).catch(() => {});
+
+    return res.json({ submission: updated });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
 module.exports = { 
   submitWDT, 
   getSubmissions, 
@@ -819,4 +973,6 @@ module.exports = {
   getDraft,
   saveDraft,
   deleteDraft,
+  requestEditAccess,
+  decideEditRequest,
 };

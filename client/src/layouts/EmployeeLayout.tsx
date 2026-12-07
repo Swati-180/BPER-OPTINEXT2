@@ -420,7 +420,7 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
           <LeaveWarningModal
             onStay={cancelLeave}
             onLeave={confirmLeave}
-            title="Fill this form first"
+            title="Unsaved WDT Draft"
             message="You have an in-progress BPER draft. If you leave now, the current step progress and added rows will be discarded and you will return to Step 1 when you come back."
           />,
           document.body
@@ -456,12 +456,12 @@ function LeaveWarningModal({ onStay, onLeave, title, message }: { onStay: () => 
     try {
       const saved = await (window as any).__bperSaveDraftBeforeLeave?.();
       if (saved === false) {
-        setSaveError('Failed to save draft. Please retry.');
+        setSaveError((window as any).__bperLastDraftError || 'Failed to save draft. Please retry.');
         return;
       }
       onLeave();
-    } catch {
-      setSaveError('Failed to save draft. Please retry.');
+    } catch (err: any) {
+      setSaveError((window as any).__bperLastDraftError || err?.message || 'Failed to save draft. Please retry.');
     } finally {
       setIsSaving(false);
     }

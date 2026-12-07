@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Download, Flag, Printer, X, FileSpreadsheet } from 'lucide-react';
-import { apiFetch, exportToCSV, exportToExcelClient } from '../../lib/api';
+import { apiFetch, decideWdtEditRequest, exportToCSV, exportToExcelClient } from '../../lib/api';
 import { loadAuthUser } from '../../lib/authStorage';
 import { TableLoadingRow, TablePageSkeleton } from '../../components/PortalSkeletons';
 import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
@@ -11,7 +11,7 @@ import {
 	type BperSubmissionRecord,
 } from '../employee/bperSubmissionStorage';
 
-type QueueTab = 'pending' | 'history';
+type QueueTab = 'pending' | 'edit_requests' | 'history';
 
 type PendingUserApproval = {
 	id: string;
@@ -186,7 +186,16 @@ export default function FormsPage() {
 		});
 	}, [allSubmissions]);
 
-	const activeQueue = activeTab === 'pending' ? pendingQueue : historyQueue;
+	const editRequestsQueue = useMemo(() => {
+		return allSubmissions.filter((item: any) => item.editRequest?.status === 'pending');
+	}, [allSubmissions]);
+
+	const activeQueue =
+		activeTab === 'pending'
+			? pendingQueue
+			: activeTab === 'edit_requests'
+				? editRequestsQueue
+				: historyQueue;
 
 	const selectedSummaryRecord = useMemo(() => {
 		if (!activeQueue.length) return null;
@@ -422,6 +431,17 @@ export default function FormsPage() {
 							</button>
 							<button
 								type="button"
+								onClick={() => setActiveTab('edit_requests')}
+								className={`flex-1 px-2 py-2.5 text-sm font-semibold transition-colors ${
+									activeTab === 'edit_requests'
+										? 'text-[#1A5BA7] border-b-3 border-[#1A5BA7] bg-white'
+										: 'text-[#8A9FB9] hover:text-[#5E7898]'
+								}`}
+							>
+								Edit Requests ({editRequestsQueue.length})
+							</button>
+							<button
+								type="button"
 								onClick={() => setActiveTab('history')}
 								className={`flex-1 px-3 py-2.5 text-sm font-semibold transition-colors ${
 									activeTab === 'history'
@@ -516,6 +536,44 @@ export default function FormsPage() {
 											{' · '}
 											Status: <span className="font-semibold text-[#102846]">{selectedRecord.status}</span>
 										</p>
+										{(selectedRecord as any).editRequest?.status === 'pending' && (
+											<div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+												<p className="font-bold">Pending Edit Access Request</p>
+												<p className="mt-1"><span className="font-semibold">Reason:</span> {(selectedRecord as any).editRequest.reason}</p>
+												<p><span className="font-semibold">Target:</span> {(selectedRecord as any).editRequest.targetArea}</p>
+												<p><span className="font-semibold">Details:</span> {(selectedRecord as any).editRequest.details}</p>
+												<div className="mt-2.5 flex gap-2">
+													<button
+														type="button"
+														onClick={async () => {
+															const comment = window.prompt('Optional approval comment:') ?? '';
+															const res = await decideWdtEditRequest((selectedRecord as any)._id || selectedRecord.referenceId, { decision: 'approve', comment });
+															if (res.ok) {
+																const refreshed = await loadBperSubmissions();
+																if (Array.isArray(refreshed)) setAllSubmissions(refreshed);
+															}
+														}}
+														className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+													>
+														Grant Edit Access
+													</button>
+													<button
+														type="button"
+														onClick={async () => {
+															const comment = window.prompt('Optional rejection comment:') ?? '';
+															const res = await decideWdtEditRequest((selectedRecord as any)._id || selectedRecord.referenceId, { decision: 'reject', comment });
+															if (res.ok) {
+																const refreshed = await loadBperSubmissions();
+																if (Array.isArray(refreshed)) setAllSubmissions(refreshed);
+															}
+														}}
+														className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+													>
+														Reject Request
+													</button>
+												</div>
+											</div>
+										)}
 									</div>
 									<div className="flex items-center gap-2">
 										<button

@@ -63,11 +63,49 @@ function mockRes() {
     await getDraft({ user: { userId: emp1._id }, tenantScope: { companyId: companyA._id, projectId: projB._id } }, projBGet);
     assert.equal(projBGet.body.draft, null);
 
-    // 5. Delete draft
+    // 5. Saving draft for a different month/year creates a separate monthly draft without overwriting
+    const diffMonthRes = mockRes();
+    await saveDraft({
+      user: { userId: emp1._id },
+      tenantScope: { companyId: companyA._id, projectId: projA._id },
+      body: { currentStep: 2, payload: { selectedSubProcesses: ['SP-2'] }, clientUpdatedAt: 3000, month: 1, year: 2027 },
+    }, diffMonthRes);
+    assert.equal(diffMonthRes.statusCode, 200);
+    assert.equal(diffMonthRes.body.draft.currentStep, 2);
+
+    const febRes = mockRes();
+    await saveDraft({
+      user: { userId: emp1._id },
+      tenantScope: { companyId: companyA._id, projectId: projA._id },
+      body: { currentStep: 3, payload: { selectedSubProcesses: ['SP-FEB'] }, clientUpdatedAt: 3500, month: 2, year: 2027 },
+    }, febRes);
+    assert.equal(febRes.statusCode, 200);
+    assert.equal(await WDTFormDraft.countDocuments({ userId: emp1._id, companyId: companyA._id, projectId: projA._id }), 3);
+
+    // 6. Concurrent saves for the same 5-field key do not throw E11000
+    const concRes1 = mockRes();
+    const concRes2 = mockRes();
+    await Promise.all([
+      saveDraft({
+        user: { userId: emp1._id },
+        tenantScope: { companyId: companyA._id, projectId: projA._id },
+        body: { currentStep: 2, payload: { selectedSubProcesses: ['SP-3'] }, clientUpdatedAt: 4000, month: 1, year: 2027 },
+      }, concRes1),
+      saveDraft({
+        user: { userId: emp1._id },
+        tenantScope: { companyId: companyA._id, projectId: projA._id },
+        body: { currentStep: 2, payload: { selectedSubProcesses: ['SP-4'] }, clientUpdatedAt: 4001, month: 1, year: 2027 },
+      }, concRes2),
+    ]);
+    assert.equal(concRes1.statusCode, 200);
+    assert.equal(concRes2.statusCode, 200);
+    assert.equal(await WDTFormDraft.countDocuments({ userId: emp1._id, companyId: companyA._id, projectId: projA._id, month: 1, year: 2027 }), 1);
+
+    // 7. Delete draft (current month/year)
     const delRes = mockRes();
     await deleteDraft({ user: { userId: emp1._id }, tenantScope: { companyId: companyA._id, projectId: projA._id } }, delRes);
     assert.equal(delRes.body.deleted, true);
-    assert.equal(await WDTFormDraft.countDocuments({ userId: emp1._id }), 0);
+    assert.equal(await WDTFormDraft.countDocuments({ userId: emp1._id }), 2);
 
     console.log('PASS: WDTFormDraft persistence, stale-save protection, and user/tenant isolation tests passed.');
   } finally {

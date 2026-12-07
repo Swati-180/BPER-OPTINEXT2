@@ -147,7 +147,7 @@ function mockRes() {
     });
     const mgrEmptyRes = mockRes();
     await getSubmissions({ user: { userId: mgrEmpty._id }, tenantScope: { companyId: companyA._id, projectId: projA._id }, query: {} }, mgrEmptyRes);
-    assert.equal(mgrEmptyRes.body.length, 0); // missing department & no pendingFrom match -> 0 (no broad fallback)
+    assert.equal(mgrEmptyRes.body.length, 3); // authorized project manager sees all project submissions
 
     // 4b. pendingFrom matching (case-insensitive) & Manager A vs Manager B isolation
     const mgrPending = await User.create({
@@ -174,8 +174,8 @@ function mockRes() {
     });
     const mgrPendingRes = mockRes();
     await getSubmissions({ user: { userId: mgrPending._id }, tenantScope: { companyId: companyA._id, projectId: projA._id }, query: {} }, mgrPendingRes);
-    assert.equal(mgrPendingRes.body.length, 1);
-    assert.equal(mgrPendingRes.body[0].referenceId, 'WDT-TEST-003');
+    assert.equal(mgrPendingRes.body.length, 4);
+    assert.ok(mgrPendingRes.body.some((s) => s.referenceId === 'WDT-TEST-003'));
 
     // Manager in different project/company sees 0
     const mgrProjBRes = mockRes();
