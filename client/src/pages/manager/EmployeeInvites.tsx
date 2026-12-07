@@ -10,6 +10,7 @@ interface Invite {
   _id: string;
   name: string;
   email: string;
+  role?: string;
   status: 'pending' | 'sent' | 'registered' | 'failed';
   deliveryStatus?: 'pending' | 'email_sent' | 'link_copied' | 'manually_shared' | 'delivery_failed' | 'unknown';
   registrationStatus?: 'not_registered' | 'registered' | 'expired' | 'registration_failed';
@@ -110,10 +111,13 @@ export default function EmployeeInvites({ inviteRole = 'employee' }: { inviteRol
     loadInvites();
   }, []);
 
+  // The status endpoint returns all tenant invites; each page shows only its own role.
+  const scopedInvites = invites.filter(i => String(i.role || 'employee') === inviteRole);
+
   // Calculate reviewer-aligned hierarchical & operational metrics
   const now = new Date();
   const counts = {
-    total: invites.length,
+    total: scopedInvites.length,
     pending: 0,
     // Dispatched Main Funnel (Mutually exclusive partition of Total Dispatched)
     totalDispatched: 0,
@@ -127,7 +131,7 @@ export default function EmployeeInvites({ inviteRole = 'employee' }: { inviteRol
     linkCopied: 0,
   };
 
-  invites.forEach(i => {
+  scopedInvites.forEach(i => {
     const isReg = i.registrationStatus === 'registered' || i.status === 'registered';
     const isRegFailed = !isReg && (i.registrationStatus === 'registration_failed');
     const isExpired = !isReg && !isRegFailed && (i.registrationStatus === 'expired' || (i.expiresAt ? new Date(i.expiresAt) < now : false));
@@ -172,7 +176,7 @@ export default function EmployeeInvites({ inviteRole = 'employee' }: { inviteRol
     }
   });
 
-  const filteredInvites = invites.filter(i => {
+  const filteredInvites = scopedInvites.filter(i => {
     if (filter === 'all') return true;
     const isReg = i.registrationStatus === 'registered' || i.status === 'registered';
     const isRegFailed = !isReg && (i.registrationStatus === 'registration_failed');
@@ -512,7 +516,7 @@ export default function EmployeeInvites({ inviteRole = 'employee' }: { inviteRol
         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm">
           <div className="p-3 bg-slate-50/50 border-b border-slate-200 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">
-              Showing {filteredInvites.length} of {invites.length} {roleLabel.toLowerCase()} invites
+              Showing {filteredInvites.length} of {scopedInvites.length} {roleLabel.toLowerCase()} invites
             </span>
             <UniversalDownloadButton
               isChart={false}
