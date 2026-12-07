@@ -140,20 +140,28 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
   };
 
   const handleSelectProject = (project: ProjectItem) => {
+    const effectiveRole = project.myProjectRole === 'company_admin'
+      ? 'admin'
+      : (project.myProjectRole || user?.role || 'employee');
     saveTenantContext({
       companyId: project.companyId._id,
       projectId: project._id,
+      role: effectiveRole,
       companyName: project.companyId.name,
       projectName: project.name,
       projectCode: project.code,
       department: project.department
     });
-    navigate('/admin/dashboard');
+    navigate(
+      isSuperAdmin || effectiveRole === 'admin' || effectiveRole === 'project_admin'
+        ? '/admin/dashboard'
+        : effectiveRole === 'manager'
+          ? '/manager/forms'
+          : '/employee/dashboard'
+    );
   };
 
-  const adminVisibleProjects = isSuperAdmin
-    ? projects
-    : projects.filter(p => !p.myProjectRole || p.myProjectRole === 'company_admin' || p.myProjectRole === 'project_admin');
+  const adminVisibleProjects = projects;
 
   const filteredProjects = adminVisibleProjects.filter(p => 
     p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -327,6 +335,11 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredProjects.map(proj => {
               const isCurrent = currentTenant?.projectId === proj._id;
+              const roleLabel = proj.myProjectRole === 'company_admin' ? 'Company Admin'
+                : proj.myProjectRole === 'project_admin' ? 'Project Admin'
+                : proj.myProjectRole === 'manager' ? 'Manager'
+                : proj.myProjectRole === 'employee' ? 'Employee'
+                : isSuperAdmin ? 'Super Admin' : 'Member';
               return (
                 <Card 
                   key={proj._id}
@@ -371,6 +384,10 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3 text-slate-400" />
                         Active Workspace
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                        <ShieldCheck className="w-3 h-3" />
+                        {roleLabel}
                       </span>
                     </div>
                   </CardContent>

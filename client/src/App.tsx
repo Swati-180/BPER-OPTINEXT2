@@ -538,7 +538,7 @@ export default function App() {
         <Route
           path="/admin/projects"
           element={
-            <ProtectedRoute user={user} allowedRoles={["admin", "project_admin"]}>
+            <ProtectedRoute user={user} allowedRoles={["admin", "project_admin", "manager", "employee"]}>
               <Suspense fallback={<TablePageSkeleton rows={7} />}>
                 <ProjectSelectionHub user={user} onLogout={handleLogout} />
               </Suspense>
