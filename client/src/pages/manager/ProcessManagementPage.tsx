@@ -27,6 +27,7 @@ import {
   type SearchActivity,
 } from '../../lib/api';
 import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
+import { buildProcessTaxonomyExportRows } from '../../utils/processTaxonomyExport';
 import { SkeletonBlock, TablePageSkeleton } from '../../components/PortalSkeletons';
 
 const DEPARTMENTS = [
@@ -374,12 +375,23 @@ export default function ProcessManagementPage() {
     setIsExporting(true);
     try {
       const data = await getTaxonomyProcesses(department);
-      const exportData = data.map((item) => ({
-        'Major Process': item.majorProcess,
-        'Process': item.process,
-        'Sub Processes': (item.subProcesses || []).join('; '),
-        'Department': item.department || 'All',
-      }));
+      const exportData: Array<{
+        'Major Process': string;
+        'Process': string;
+        'Sub-Process': string;
+        'Department': string;
+      }> = [];
+      data.forEach((item) => {
+        const subs = Array.isArray(item.subProcesses) && item.subProcesses.length > 0 ? item.subProcesses : [''];
+        subs.forEach((sub: string) => {
+          exportData.push({
+            'Major Process': item.majorProcess,
+            'Process': item.process,
+            'Sub-Process': sub || '',
+            'Department': item.department || 'All',
+          });
+        });
+      });
       const filename = `processes-${department === 'All' ? 'all' : department.toLowerCase().replace(/\s+/g, '-')}-${new Date().toISOString().split('T')[0]}`;
       exportToExcelClient(exportData, filename);
     } catch (err: any) {
@@ -524,13 +536,27 @@ export default function ProcessManagementPage() {
                     isChart={false}
                     title="Process Taxonomy"
                     filename={`processes-${department === 'All' ? 'all' : department.toLowerCase().replace(/\s+/g, '-')}`}
-                    getData={() => filteredFlatData.map(item => ({
-                      'Process Name': item.name,
-                      'Tower': item.towerName,
-                      'Department': item.department,
-                      'Category': item.category || 'Core',
-                      'Level': item.level || 'L2'
-                    }))}
+                    getData={async () => {
+                      const data = await getTaxonomyProcesses(department);
+                      const rows: Array<{
+                        'Major Process': string;
+                        'Process': string;
+                        'Sub-Process': string;
+                        'Department': string;
+                      }> = [];
+                      data.forEach((item) => {
+                        const subs = Array.isArray(item.subProcesses) && item.subProcesses.length > 0 ? item.subProcesses : [''];
+                        subs.forEach((sub: string) => {
+                          rows.push({
+                            'Major Process': item.majorProcess,
+                            'Process': item.process,
+                            'Sub-Process': sub || '',
+                            'Department': item.department || 'All',
+                          });
+                        });
+                      });
+                      return rows;
+                    }}
                   />
                 </>
               )}

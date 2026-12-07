@@ -116,16 +116,12 @@ export function StandardWorkforceSummaryKpis({ summary, roleLabel = 'Admin', isE
         onClick={onDrillDown ? () => onDrillDown('vacant_positions') : undefined}
       />
 
-      {/* 4. Submissions Awaiting Review */}
+      {/* 4. Operational Submissions Awaiting Review */}
       <KpiCard
         icon={Clock3}
-        label="Submissions Awaiting Review"
+        label="Operational Submissions Awaiting Review"
         value={String(pendingReview)}
-        helper={
-          pendingReview > 0
-            ? `Workforce submissions waiting for ${roleLabel.toLowerCase()} action`
-            : 'Workforce submissions currently waiting for review or approval'
-        }
+        helper="Excludes designated test and system accounts."
         onClick={onDrillDown ? () => onDrillDown('pending_review') : undefined}
       />
     </div>

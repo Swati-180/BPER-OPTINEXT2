@@ -491,6 +491,12 @@ const changeMyPassword = async (req, res) => {
   }
 };
 
+function isExcludedTestAccount(record = {}) {
+  const empId = String(record.employeeId || '').trim();
+  const email = String(record.email || '').trim().toLowerCase();
+  return /^TEST-EMP-/i.test(empId) || email.endsWith('@optinext.test');
+}
+
 const getAllUsers = async (req, res) => {
   try {
     const { recordType, role, department, status, search, companyId, projectId, page, limit, includeMemberships } = req.query;
@@ -511,6 +517,8 @@ const getAllUsers = async (req, res) => {
       baseQuery.role = 'employee';
       baseQuery.isVacant = { $ne: true };
       baseQuery.isArchivedDemo = { $ne: true };
+      baseQuery.employeeId = { $not: /^TEST-EMP-/i };
+      baseQuery.email = { $not: /@optinext\.test$/i };
     } else if (recordType === 'vacancies') {
       baseQuery.$or = [{ role: 'position' }, { isVacant: true }];
     } else if (recordType === 'archived_demos') {
@@ -694,7 +702,14 @@ const getAllUsers = async (req, res) => {
         role: { $nin: ['position', 'archived_demo', 'super_admin'] },
         password: { $exists: true, $ne: '' }
       }),
-      User.countDocuments({ ...breakdownFilter, role: 'employee', isVacant: { $ne: true }, isArchivedDemo: { $ne: true } }),
+      User.countDocuments({
+        ...breakdownFilter,
+        role: 'employee',
+        isVacant: { $ne: true },
+        isArchivedDemo: { $ne: true },
+        employeeId: { $not: /^TEST-EMP-/i },
+        email: { $not: /@optinext\.test$/i }
+      }),
       User.countDocuments({ ...breakdownFilter, $or: [{ role: 'position' }, { isVacant: true }] }),
       User.countDocuments({ ...breakdownFilter, role: { $in: ['admin', 'project_admin'] }, isVacant: { $ne: true }, isArchivedDemo: { $ne: true } }),
       User.countDocuments({ ...breakdownFilter, role: 'manager', isVacant: { $ne: true }, isArchivedDemo: { $ne: true } }),
@@ -847,13 +862,14 @@ const getAllUsers = async (req, res) => {
 
       const allParticipants = Array.from(participantMap.values());
       const participantNamedStaff = allParticipants.filter(p => !p.isVacant);
+      const operationalParticipants = participantNamedStaff.filter(p => !isExcludedTestAccount(p));
       const participantVacancies = allParticipants.filter(p => p.isVacant);
 
       finalCounts = {
         total: loginAccountsCount + allParticipants.length,
-        totalWorkforcePositions: participantNamedStaff.length + participantVacancies.length,
+        totalWorkforcePositions: operationalParticipants.length + participantVacancies.length,
         loginAccounts: loginAccountsCount,
-        operationalStaff: participantNamedStaff.length,
+        operationalStaff: operationalParticipants.length,
         vacancies: participantVacancies.length,
         administrators: projectAdminsCount,
         managers: managersCount,
@@ -865,7 +881,7 @@ const getAllUsers = async (req, res) => {
       if (recordType === 'login_accounts') {
         supplementalRecords = [];
       } else if (recordType === 'operational_staff') {
-        supplementalRecords = participantNamedStaff;
+        supplementalRecords = operationalParticipants;
       } else if (recordType === 'vacancies') {
         supplementalRecords = participantVacancies;
       } else if (recordType === 'archived_demos') {

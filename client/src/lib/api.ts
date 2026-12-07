@@ -5,7 +5,7 @@
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 import * as XLSX from 'xlsx';
-import { clearAuthUser, loadTenantContext } from './authStorage';
+import { clearAuthUser, loadAuthUser, loadTenantContext } from './authStorage';
 import { queryCache, DEFAULT_STALE_TIME_MS, STATIC_STALE_TIME_MS, type QueryCacheOptions } from './queryCache';
 
 const BASE_URL = `${API_BASE_URL}/api`;
@@ -24,12 +24,15 @@ function debouncedClearAuth() {
 export async function apiFetch(endpoint: string, options: RequestInit = {}) {
   const token = localStorage.getItem('bper.auth.token');
   const tenant = loadTenantContext();
+  const authUser = loadAuthUser();
+  const companyId = tenant?.companyId || (authUser as any)?.companyId;
+  const projectId = tenant?.projectId || (authUser as any)?.projectId;
   
   const headers = {
     'Content-Type': 'application/json',
     ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-    ...(tenant?.companyId ? { 'x-company-id': tenant.companyId } : {}),
-    ...(tenant?.projectId ? { 'x-project-id': tenant.projectId } : {}),
+    ...(companyId ? { 'x-company-id': companyId } : {}),
+    ...(projectId ? { 'x-project-id': projectId } : {}),
     ...options.headers,
   };
 
@@ -410,6 +413,23 @@ export function exportToExcelClient(data: any[], filename: string, headers?: str
     XLSX.utils.sheet_add_aoa(ws, [headers], { origin: 'A1' });
   }
 
+  const colKeys = headers && headers.length > 0 ? headers : Object.keys(data[0] || {});
+  ws['!cols'] = colKeys.map((key) => {
+    let maxLen = key.length;
+    for (const row of data) {
+      const val = row?.[key];
+      const len = val === null || val === undefined ? 0 : String(val).length;
+      if (len > maxLen) maxLen = len;
+    }
+    return { wch: Math.min(44, Math.max(14, maxLen + 4)) };
+  });
+
+  if (ws['!ref']) {
+    ws['!autofilter'] = { ref: ws['!ref'] };
+  }
+  (ws as any)['!views'] = [{ state: 'frozen', xSplit: 0, ySplit: 1, topLeftCell: 'A2', activePane: 'bottomLeft' }];
+  ws['!rows'] = [{ hpt: 24 }];
+
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
 
@@ -560,6 +580,7 @@ export interface OrganizationAssumptions {
   };
   screeningSettings: {
     standardMonthlyHours: number;
+    workingDaysPerMonth?: number;
     screeningThresholdHours: number;
     screeningKeywords: string[];
   };
@@ -580,6 +601,7 @@ export interface UpdateAssumptionsPayload {
   };
   screeningSettings?: {
     standardMonthlyHours?: number;
+    workingDaysPerMonth?: number;
     screeningThresholdHours?: number;
     screeningKeywords?: string[];
   };
@@ -608,3 +630,40 @@ export async function updateOrganizationAssumptions(
 }
 
 export { queryCache };
+
+export interface WdtFormDraftData {
+  _id?: string;
+  currentStep: number;
+  payload: any;
+  clientUpdatedAt: number;
+  updatedAt?: string;
+}
+
+export async function getWdtDraft(month?: number, year?: number): Promise<WdtFormDraftData | null> {
+  const qs = month && year ? `?month=${month}&year=${year}` : '';
+  const res = await apiFetch(`/wdt/draft${qs}`);
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  return data?.draft || null;
+}
+
+export async function saveWdtDraft(draft: {
+  currentStep: number;
+  payload: any;
+  clientUpdatedAt: number;
+  month?: number;
+  year?: number;
+}): Promise<{ ok: boolean; status: number; draft?: WdtFormDraftData }> {
+  const res = await apiFetch('/wdt/draft', {
+    method: 'PUT',
+    body: JSON.stringify(draft),
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, draft: data?.draft };
+}
+
+export async function deleteWdtDraft(month?: number, year?: number): Promise<boolean> {
+  const qs = month && year ? `?month=${month}&year=${year}` : '';
+  const res = await apiFetch(`/wdt/draft${qs}`, { method: 'DELETE' });
+  return res.ok;
+}

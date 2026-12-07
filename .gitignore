@@ -12,3 +12,8 @@ server/scratch/
 server/check_*.js
 server/test_*.js
 
+# Playwright artifacts
+client/playwright/.auth/
+client/test-results/
+client/playwright-report/
+

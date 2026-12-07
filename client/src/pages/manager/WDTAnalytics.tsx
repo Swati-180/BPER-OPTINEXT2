@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, BarChart3, BriefcaseBusiness, Clock3, Download, Filter, Layers3, TrendingUp, UserRound } from 'lucide-react';
 import { downloadExcel, getUtilizationReport } from '../../lib/api';
+import { calculateFte } from '../../utils/workloadCalculations';
 import { formatDateISO } from '../employee/bperSubmissionStorage';
 import { DashboardSkeleton } from '../../components/PortalSkeletons';
 import { FTEBandChart } from '../../components/charts/FTECharts';
@@ -111,10 +112,12 @@ export default function WDTAnalyticsPage() {
     }, 120_000);
 
     window.addEventListener('bper:data-updated', refreshOnDataUpdate as EventListener);
+    window.addEventListener('bper:assumptions-updated', refreshOnDataUpdate as EventListener);
 
     return () => {
       window.clearInterval(refreshInterval);
       window.removeEventListener('bper:data-updated', refreshOnDataUpdate as EventListener);
+      window.removeEventListener('bper:assumptions-updated', refreshOnDataUpdate as EventListener);
     };
   }, [departmentFilter]);
 
@@ -169,12 +172,12 @@ export default function WDTAnalyticsPage() {
   const coreSupportTotal = safeNumber(coreSupport.totalHours) || coreHours + supportHours;
   const corePercent = coreSupportTotal === 0 ? 0 : (coreHours / coreSupportTotal) * 100;
   const supportPercent = coreSupportTotal === 0 ? 0 : (supportHours / coreSupportTotal) * 100;
-  const totalFte = coreSupportTotal / 160;
+  const totalFte = calculateFte(coreSupportTotal);
 
   // Build per-employee FTE data for band chart (using full named employee population if provided by API)
   const employeeFteData = Array.isArray(report?.charts?.employeeFteData) && report!.charts!.employeeFteData!.length > 0
     ? report!.charts!.employeeFteData!
-    : byEmployee.map(item => ({ label: item.label, fte: safeNumber(item.hours) / 160 }));
+    : byEmployee.map(item => ({ label: item.label, fte: calculateFte(safeNumber(item.hours)) }));
 
   async function handleExcelDownload() {
     setIsDownloading(true);
@@ -272,7 +275,7 @@ export default function WDTAnalyticsPage() {
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <KpiCard icon={Clock3} label="Total Hours" value={safeNumber(summary.totalHours).toFixed(2)} helper="Total Organizational Workload" />
-          <KpiCard icon={TrendingUp} label="Total FTE" value={totalFte.toFixed(2)} helper="Total Workload ÷ 160h baseline" />
+          <KpiCard icon={TrendingUp} label="Total FTE" value={calculateFte(safeNumber(summary.totalHours), Number(report?.standardMonthlyHours || (report as any)?.assumptions?.standardMonthlyHours || (report as any)?.summary?.standardMonthlyHours || 160)).toFixed(2)} helper={`Total Workload ÷ ${Number(report?.standardMonthlyHours || (report as any)?.assumptions?.standardMonthlyHours || (report as any)?.summary?.standardMonthlyHours || 160)}h baseline`} />
           <KpiCard icon={BriefcaseBusiness} label="Recorded Profiles" value={String(safeNumber(summary.totalSubmissions))} helper={`${safeNumber((report as any)?.collectionStatus?.recordedProfiles?.filledCount, safeNumber(summary.totalStaff))} Filled · ${safeNumber((report as any)?.collectionStatus?.recordedProfiles?.vacantCount, safeNumber(summary.vacantPositions))} Vacant`} />
           <KpiCard icon={BarChart3} label="Avg Hours / Profile" value={safeNumber(summary.avgHoursPerSubmission).toFixed(1)} helper="Operational workload average" />
           <KpiCard icon={Layers3} label="Employee Approval Rate" value={`${safeNumber(summary.approvalRatePct)}%`} helper={`${safeNumber((report as any)?.collectionStatus?.recordedProfiles?.filledCount, safeNumber(summary.totalStaff))} filled staff (${safeNumber((report as any)?.collectionStatus?.recordedProfiles?.vacantCount, safeNumber(summary.vacantPositions))} vacancies)`} />
@@ -576,7 +579,7 @@ export default function WDTAnalyticsPage() {
       {employeeFteData.length > 0 && (
         <section className="rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_6px_16px_rgba(16,42,80,0.06)]">
           <h3 className="text-lg font-bold text-[#102846]">Employee Capacity Distribution</h3>
-          <p className="mt-1 text-xs text-[#6E86A3]">Distribution of employees by capacity utilization, based on a 160-hour monthly baseline.</p>
+          <p className="mt-1 text-xs text-[#6E86A3]">{`Distribution of employees by capacity utilization, based on a ${Number(report?.standardMonthlyHours || (report as any)?.assumptions?.standardMonthlyHours || (report as any)?.summary?.standardMonthlyHours || 160)}-hour monthly baseline.`}</p>
           <div className="mt-4">
             <FTEBandChart data={employeeFteData} height={200} />
           </div>
