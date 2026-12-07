@@ -1112,7 +1112,7 @@ jobs:
             FINAL_SMOKE_COMP="$COMP_CODE"
             FINAL_SMOKE_CURL_EXIT="$CURL_EXIT"
 
-            if [ "$CURL_EXIT" -eq 0 ] && [ "$HEALTH_CODE" -eq 200 ] && [ "$WINDOW_CODE" -eq 200 ] && [ "$COMP_CODE" -eq 401 ]; then
+            if [ "$CURL_EXIT" -eq 0 ] && [ "$HEALTH_CODE" -eq 200 ] && [ "$WINDOW_CODE" -eq 401 ] && [ "$COMP_CODE" -eq 401 ]; then
               echo "Production verification succeeded: Traffic is active and serving merged code."
               POST_SWITCH_OK=true
               break
