@@ -210,7 +210,6 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
         const payload = await res.json().catch(() => ({}));
         throw new Error(payload?.message || `Request failed (${res.status})`);
       }
-      setNotice('Process list approved for this project.');
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
