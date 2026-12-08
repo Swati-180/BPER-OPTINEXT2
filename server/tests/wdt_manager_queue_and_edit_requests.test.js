@@ -10,6 +10,7 @@ const WDTSubmission = require('../models/WDTSubmission');
 const AuditLog = require('../models/AuditLog');
 const {
   getSubmissions,
+  updateSubmissionStatus,
   requestEditAccess,
   decideEditRequest,
 } = require('../controllers/wdtController');
@@ -171,6 +172,59 @@ test('Manager project-wide queue visibility and Edit Request lifecycle', async (
     assert.ok(auditLogs.some((a) => a.action === 'WDT Edit Access Requested'));
     assert.ok(auditLogs.some((a) => a.action === 'WDT Edit Request Approved'));
     assert.ok(auditLogs.some((a) => a.action === 'WDT Edit Request Rejected'));
+
+    // 8. Admin has read-only oversight (getSubmissions=200) but receives 403 on updateSubmissionStatus & decideEditRequest
+    const adminUser = await User.create({ name: 'Admin', email: 'admin@coa.com', password: 'Pass123!', role: 'admin', isActive: true });
+    const adminGetRes = mockRes();
+    await getSubmissions({
+      user: { userId: adminUser._id, role: 'admin' },
+      isCompanyAdmin: true,
+      tenantScope: { companyId: company._id, projectId: projA._id },
+      query: {},
+    }, adminGetRes);
+    assert.strictEqual(adminGetRes.statusCode, 200);
+    assert.strictEqual(adminGetRes.body.length, 2);
+
+    const adminReviewRes = mockRes();
+    await updateSubmissionStatus({
+      user: { userId: adminUser._id, role: 'admin' },
+      isCompanyAdmin: true,
+      userProjectRole: 'project_admin',
+      tenantScope: { companyId: company._id, projectId: projA._id },
+      params: { referenceId: subA2.referenceId },
+      body: { status: 'Approved', comment: 'Admin attempt' },
+    }, adminReviewRes);
+    assert.strictEqual(adminReviewRes.statusCode, 403);
+
+    const req3Res = mockRes();
+    const subA3 = await WDTSubmission.create({
+      referenceId: 'REF-A-3',
+      companyId: company._id,
+      projectId: projA._id,
+      month: 12,
+      year: 2026,
+      totalHours: 160,
+      status: 'Under Review',
+      employee: { employeeId: 'EMP-1', name: 'Emp 1', email: 'emp1@coa.com', department: 'Finance & Accounting' },
+    });
+    await requestEditAccess({
+      user: { userId: emp1._id },
+      tenantScope: { companyId: company._id, projectId: projA._id },
+      params: { id: String(subA3._id) },
+      body: { reason: 'Fix', targetArea: 'GL', details: 'Fix' },
+    }, req3Res);
+    assert.strictEqual(req3Res.statusCode, 200);
+
+    const adminDecideRes = mockRes();
+    await decideEditRequest({
+      user: { userId: adminUser._id, role: 'admin' },
+      isCompanyAdmin: true,
+      userProjectRole: 'project_admin',
+      tenantScope: { companyId: company._id, projectId: projA._id },
+      params: { id: String(subA3._id) },
+      body: { decision: 'approve', comment: 'Admin attempt' },
+    }, adminDecideRes);
+    assert.strictEqual(adminDecideRes.statusCode, 403);
   } finally {
     await mongoose.disconnect();
     await mongod.stop();

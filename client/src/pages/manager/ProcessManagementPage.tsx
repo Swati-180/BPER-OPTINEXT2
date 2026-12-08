@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import { TaxonomyBulkUploadModal } from '../../components/common/TaxonomyBulkUploadModal';
+import { PaginationBar } from '../../components/common/PaginationBar';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -6,6 +8,7 @@ import {
   ChevronRight,
   Plus,
   Search,
+  Upload,
   X,
   List,
   FolderTree,
@@ -56,8 +59,11 @@ export default function ProcessManagementPage() {
   const [searchResults, setSearchResults] = useState<SearchActivity[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [showModal, setShowModal] = useState(false);
+  const [showBulkUploadModal, setShowBulkUploadModal] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [isExporting, setIsExporting] = useState(false);
-  
+
   const [viewMode, setViewMode] = useState<'tree' | 'list'>(() => {
     if (typeof window !== 'undefined') {
       return (localStorage.getItem('bper.processManagement.viewMode') as 'tree' | 'list') || 'tree';
@@ -122,9 +128,9 @@ export default function ProcessManagementPage() {
   const filteredFlatData = useMemo(() => {
     if (!searchTerm.trim()) return flatData;
     const q = searchTerm.toLowerCase();
-    return flatData.filter(item => 
-      item.name.toLowerCase().includes(q) || 
-      item.tower.toLowerCase().includes(q)
+    return flatData.filter(item =>
+      String(item?.name || '').toLowerCase().includes(q) ||
+      String(item?.tower || '').toLowerCase().includes(q)
     );
   }, [flatData, searchTerm]);
 
@@ -148,7 +154,7 @@ export default function ProcessManagementPage() {
         console.log('Fetching towers for department:', department);
         const towers = await getTowersForDepartment(department);
         console.log('Received towers:', towers);
-        
+
         if (!towers || towers.length === 0) {
           console.warn('No towers returned from API');
           setTreeData({ towers: {} });
@@ -233,18 +239,24 @@ export default function ProcessManagementPage() {
     });
   }, []);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [department, searchTerm]);
+
   const loadProcesses = useCallback(
     async (towerName: string) => {
       try {
         const processes = await getProcessesForTower(towerName);
+        const safeProcesses = Array.isArray(processes) ? processes : [];
         setTreeData((prev) => ({
           towers: {
-            ...prev.towers,
+            ...(prev?.towers || {}),
             [towerName]: {
-              ...prev.towers[towerName],
-              processes: processes.reduce(
+              ...(prev?.towers?.[towerName] || {}),
+              data: prev?.towers?.[towerName]?.data || { name: towerName, processCount: safeProcesses.length },
+              processes: safeProcesses.reduce(
                 (acc, proc) => {
-                  acc[proc.name] = { data: proc };
+                  if (proc?.name) acc[proc.name] = { data: proc };
                   return acc;
                 },
                 {} as Record<string, { data: Process; activities?: Activity[] }>
@@ -439,13 +451,23 @@ export default function ProcessManagementPage() {
             </p>
           </div>
 
-          <button
-            onClick={() => setShowModal(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#2367AE] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1a4f8a]"
-          >
-            <Plus className="h-4 w-4" />
-            Add Custom Process
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowBulkUploadModal(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Upload className="h-4 w-4" />
+              Upload Excel
+            </button>
+            <button
+              onClick={() => setShowModal(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#2367AE] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1a4f8a]"
+            >
+              <Plus className="h-4 w-4" />
+              Add Custom Process
+            </button>
+          </div>
         </div>
 
         {/* Department Tabs */}
@@ -456,11 +478,10 @@ export default function ProcessManagementPage() {
                 key={dept.id}
                 onClick={() => setDepartment(dept.id)}
                 disabled={isContentLoading}
-                className={`min-w-24 sm:w-40 rounded-lg border px-3 py-2 text-sm font-semibold text-center transition-all ${
-                  department === dept.id
-                    ? 'border-[#2367AE] bg-[#2367AE] text-white shadow-sm'
-                    : 'border-[#CFE0F6] bg-white text-[#5E7594] hover:border-[#9FC0E8] hover:bg-[#F8FBFF]'
-                }`}
+                className={`min-w-24 sm:w-40 rounded-lg border px-3 py-2 text-sm font-semibold text-center transition-all ${department === dept.id
+                  ? 'border-[#2367AE] bg-[#2367AE] text-white shadow-sm'
+                  : 'border-[#CFE0F6] bg-white text-[#5E7594] hover:border-[#9FC0E8] hover:bg-[#F8FBFF]'
+                  }`}
               >
                 {dept.label}
               </button>
@@ -498,24 +519,22 @@ export default function ProcessManagementPage() {
                   <div className="flex rounded-lg border border-[#D9E4F2] bg-white p-1">
                     <button
                       onClick={() => setViewMode('tree')}
-                      className={`rounded-md p-1.5 transition-colors ${
-                        viewMode === 'tree' ? 'bg-[#F3F8FF] text-[#2367AE]' : 'text-[#8AA0BA] hover:text-[#5E7594]'
-                      }`}
+                      className={`rounded-md p-1.5 transition-colors ${viewMode === 'tree' ? 'bg-[#F3F8FF] text-[#2367AE]' : 'text-[#8AA0BA] hover:text-[#5E7594]'
+                        }`}
                       title="Tree View"
                     >
                       <FolderTree className="h-4 w-4" />
                     </button>
                     <button
                       onClick={() => setViewMode('list')}
-                      className={`rounded-md p-1.5 transition-colors ${
-                        viewMode === 'list' ? 'bg-[#F3F8FF] text-[#2367AE]' : 'text-[#8AA0BA] hover:text-[#5E7594]'
-                      }`}
+                      className={`rounded-md p-1.5 transition-colors ${viewMode === 'list' ? 'bg-[#F3F8FF] text-[#2367AE]' : 'text-[#8AA0BA] hover:text-[#5E7594]'
+                        }`}
                       title="List View"
                     >
                       <List className="h-4 w-4" />
                     </button>
                   </div>
-                  
+
                   {viewMode === 'tree' && (
                     <>
                       <button
@@ -593,13 +612,12 @@ export default function ProcessManagementPage() {
                       )}
                       {result.automationPotential !== 'Not Assessed' && (
                         <span
-                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${
-                            result.automationPotential === 'High'
-                              ? 'bg-[#ECFDF5] text-[#10B981]'
-                              : result.automationPotential === 'Medium'
-                                ? 'bg-[#FFFBEB] text-[#F59E0B]'
-                                : 'bg-[#F3F4F6] text-[#6B7280]'
-                          }`}
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${result.automationPotential === 'High'
+                            ? 'bg-[#ECFDF5] text-[#10B981]'
+                            : result.automationPotential === 'Medium'
+                              ? 'bg-[#FFFBEB] text-[#F59E0B]'
+                              : 'bg-[#F3F4F6] text-[#6B7280]'
+                            }`}
                         >
                           {result.automationPotential}
                         </span>
@@ -641,11 +659,10 @@ export default function ProcessManagementPage() {
                       <td className="px-4 py-3 text-sm text-[#5E7594]">{item.department}</td>
                       <td className="px-4 py-3 text-sm text-[#5E7594]">{item.category}</td>
                       <td className="px-4 py-3 text-sm">
-                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          item.level === 'Major Process' ? 'bg-[#E3EBF6] text-[#2367AE]' :
+                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${item.level === 'Major Process' ? 'bg-[#E3EBF6] text-[#2367AE]' :
                           item.level === 'Process' ? 'bg-[#F0F6FF] text-[#36506F]' :
-                          'bg-[#F8FBFF] text-[#617C9E]'
-                        }`}>
+                            'bg-[#F8FBFF] text-[#617C9E]'
+                          }`}>
                           {item.level}
                         </span>
                       </td>
@@ -662,126 +679,143 @@ export default function ProcessManagementPage() {
 
         {/* Tree Browser - Only show when no search results and viewMode is tree */}
         {searchResults.length === 0 && viewMode === 'tree' && (
-        <div
-          className={`relative divide-y divide-[#E3EBF6] transition-opacity duration-300 ${
-            isContentLoading ? 'opacity-60 pointer-events-none' : 'opacity-100'
-          }`}
-        >
-          {visibleTowers.length === 0 ? (
-            <div className="px-4 py-10 text-center">
-              <div className="mx-auto flex max-w-md flex-col items-center rounded-xl border border-dashed border-[#D9E4F2] bg-[#FBFDFF] px-6 py-8">
-                <Search className="h-7 w-7 text-[#9CB2CB]" />
-                <p className="mt-3 text-sm font-semibold text-[#5E7594]">No processes found</p>
-                <p className="mt-1 text-xs text-[#8AA0BA]">Try switching the department or clear your search term.</p>
+          <div
+            className={`relative divide-y divide-[#E3EBF6] transition-opacity duration-300 ${isContentLoading ? 'opacity-60 pointer-events-none' : 'opacity-100'
+              }`}
+          >
+            {visibleTowers.length === 0 ? (
+              <div className="px-4 py-10 text-center">
+                <div className="mx-auto flex max-w-md flex-col items-center rounded-xl border border-dashed border-[#D9E4F2] bg-[#FBFDFF] px-6 py-8">
+                  <Search className="h-7 w-7 text-[#9CB2CB]" />
+                  <p className="mt-3 text-sm font-semibold text-[#5E7594]">No processes found</p>
+                  <p className="mt-1 text-xs text-[#8AA0BA]">Try switching the department or clear your search term.</p>
+                </div>
               </div>
-            </div>
-          ) : (
-            visibleTowers.map((towerName) => {
-              const towerData = treeData.towers[towerName];
-              const isExpanded = expanded.towers.has(towerName);
-              const processes = (towerData?.processes || {}) as Record<string, { data: Process; activities?: Activity[] }>;
+            ) : (
+              visibleTowers
+                .slice((currentPage - 1) * pageSize, currentPage * pageSize)
+                .map((towerName) => {
+                const towerData = treeData.towers[towerName];
+                const isExpanded = expanded.towers.has(towerName);
+                const processes = (towerData?.processes || {}) as Record<string, { data: Process; activities?: Activity[] }>;
 
-              return (
-                <div key={towerName}>
-                  {/* Tower Row */}
-                  <button
-                    onClick={() => handleTowerToggle(towerName)}
-                    className="w-full px-4 py-3 text-left hover:bg-[#F5F8FD] flex items-center gap-2 bg-[#F9FBFD]"
-                  >
-                    {isExpanded ? (
-                      <ChevronDown className="h-4 w-4 text-[#5E7594]" />
-                    ) : (
-                      <ChevronRight className="h-4 w-4 text-[#5E7594]" />
-                    )}
-                    <span className="font-semibold text-[#1C334E]">{towerName}</span>
-                    <span className="ml-auto inline-flex items-center rounded-full bg-[#E3EBF6] px-2.5 py-0.5 text-xs font-bold text-[#5E7594]">
-                      {towerData.data.processCount}
-                    </span>
-                  </button>
-
-                  {/* Processes under Tower */}
-                  {isExpanded && (
-                    <div className="bg-white">
-                      {Object.keys(processes).length === 0 ? (
-                        <div className="px-8 py-3 text-sm text-[#8AA0BA]">No processes loaded</div>
+                return (
+                  <div key={towerName}>
+                    {/* Tower Row */}
+                    <button
+                      onClick={() => handleTowerToggle(towerName)}
+                      className="w-full px-4 py-3 text-left hover:bg-[#F5F8FD] flex items-center gap-2 bg-[#F9FBFD]"
+                    >
+                      {isExpanded ? (
+                        <ChevronDown className="h-4 w-4 text-[#5E7594]" />
                       ) : (
-                        Object.entries(processes).map(([processName, processData]) => {
-                          const procExpanded = expanded.processes.has(`${towerName}-${processName}`);
-                          const activities = processData.activities || [];
+                        <ChevronRight className="h-4 w-4 text-[#5E7594]" />
+                      )}
+                      <span className="font-semibold text-[#1C334E]">{towerName}</span>
+                      <span className="ml-auto inline-flex items-center rounded-full bg-[#E3EBF6] px-2.5 py-0.5 text-xs font-bold text-[#5E7594]">
+                        {towerData?.data?.processCount ?? Object.keys(processes).length}
+                      </span>
+                    </button>
 
-                          return (
-                            <div key={`${towerName}-${processName}`}>
-                              {/* Process Row */}
-                              <button
-                                onClick={() => handleProcessToggle(towerName, processName)}
-                                className="w-full px-8 py-2.5 text-left hover:bg-[#F9FBFD] flex items-center gap-2"
-                              >
-                                {procExpanded ? (
-                                  <ChevronDown className="h-4 w-4 text-[#5E7594]" />
-                                ) : (
-                                  <ChevronRight className="h-4 w-4 text-[#5E7594]" />
-                                )}
-                                <span className="text-sm font-semibold text-[#36506F]">{processName}</span>
-                                <span className="ml-auto inline-flex items-center rounded-full bg-[#EEF4FC] px-2 py-0.5 text-xs font-bold text-[#5E7594]">
-                                  {processData.data.activityCount}
-                                </span>
-                              </button>
+                    {/* Processes under Tower */}
+                    {isExpanded && (
+                      <div className="bg-white">
+                        {Object.keys(processes).length === 0 ? (
+                          <div className="px-8 py-3 text-sm text-[#8AA0BA]">No processes loaded</div>
+                        ) : (
+                          Object.entries(processes).map(([processName, processData]) => {
+                            const procExpanded = expanded.processes.has(`${towerName}-${processName}`);
+                            const activities = processData.activities || [];
 
-                              {/* Activities under Process */}
-                              {procExpanded && (
-                                <div className="bg-white">
-                                  {activities.length === 0 ? (
-                                    <div className="px-12 py-2 text-xs text-[#8AA0BA]">No activities loaded</div>
+                            return (
+                              <div key={`${towerName}-${processName}`}>
+                                {/* Process Row */}
+                                <button
+                                  onClick={() => handleProcessToggle(towerName, processName)}
+                                  className="w-full px-8 py-2.5 text-left hover:bg-[#F9FBFD] flex items-center gap-2"
+                                >
+                                  {procExpanded ? (
+                                    <ChevronDown className="h-4 w-4 text-[#5E7594]" />
                                   ) : (
-                                    activities.map((activity) => (
-                                      <div key={activity._id} className="flex items-center gap-3 px-12 py-2 hover:bg-[#F9FBFD]">
-                                        <span className="text-[#8AA0BA]">•</span>
-                                        <div className="flex flex-1 items-center justify-between">
-                                          <span className="text-xs text-[#1C334E]">{activity.name}</span>
-                                          <div className="flex gap-2">
-                                            {activity.isCustom && (
-                                              <span className="inline-flex items-center rounded-full bg-[#FFF4E6] px-2 py-0.5 text-xs font-bold text-[#E89B3C]">
-                                                Custom
-                                              </span>
-                                            )}
-                                            {activity.automationPotential !== 'Not Assessed' && (
-                                              <span
-                                                className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${
-                                                  activity.automationPotential === 'High'
+                                    <ChevronRight className="h-4 w-4 text-[#5E7594]" />
+                                  )}
+                                  <span className="text-sm font-semibold text-[#36506F]">{processName}</span>
+                                  <span className="ml-auto inline-flex items-center rounded-full bg-[#EEF4FC] px-2 py-0.5 text-xs font-bold text-[#5E7594]">
+                                    {processData.data.activityCount}
+                                  </span>
+                                </button>
+
+                                {/* Activities under Process */}
+                                {procExpanded && (
+                                  <div className="bg-white">
+                                    {activities.length === 0 ? (
+                                      <div className="px-12 py-2 text-xs text-[#8AA0BA]">No activities loaded</div>
+                                    ) : (
+                                      activities.map((activity) => (
+                                        <div key={activity._id} className="flex items-center gap-3 px-12 py-2 hover:bg-[#F9FBFD]">
+                                          <span className="text-[#8AA0BA]">•</span>
+                                          <div className="flex flex-1 items-center justify-between">
+                                            <span className="text-xs text-[#1C334E]">{activity.name}</span>
+                                            <div className="flex gap-2">
+                                              {activity.isCustom && (
+                                                <span className="inline-flex items-center rounded-full bg-[#FFF4E6] px-2 py-0.5 text-xs font-bold text-[#E89B3C]">
+                                                  Custom
+                                                </span>
+                                              )}
+                                              {activity.automationPotential !== 'Not Assessed' && (
+                                                <span
+                                                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${activity.automationPotential === 'High'
                                                     ? 'bg-[#ECFDF5] text-[#10B981]'
                                                     : activity.automationPotential === 'Medium'
                                                       ? 'bg-[#FFFBEB] text-[#F59E0B]'
                                                       : 'bg-[#F3F4F6] text-[#6B7280]'
-                                                }`}
-                                              >
-                                                {activity.automationPotential}
-                                              </span>
-                                            )}
+                                                    }`}
+                                                >
+                                                  {activity.automationPotential}
+                                                </span>
+                                              )}
+                                            </div>
                                           </div>
                                         </div>
-                                      </div>
-                                    ))
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
+                                      ))
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
         )}
+        <div className="px-4 pb-4">
+          <PaginationBar
+            currentPage={currentPage}
+            totalItems={visibleTowers.length}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={setPageSize}
+            itemLabel="major processes"
+          />
+        </div>
 
       </section>
 
       {/* Modal */}
+      <TaxonomyBulkUploadModal
+        isOpen={showBulkUploadModal}
+        onClose={() => setShowBulkUploadModal(false)}
+        onSuccess={() => {
+          loadProcesses(department);
+        }}
+      />
       {showModal && modalRoot && createPortal(
-        <AddCustomProcessModal onClose={() => setShowModal(false)} onSuccess={() => {}} />,
+        <AddCustomProcessModal onClose={() => setShowModal(false)} onSuccess={() => { }} />,
         modalRoot
       )}
     </div>

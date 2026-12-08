@@ -453,14 +453,18 @@ const updateSubmissionStatus = async (req, res) => {
     // Server-side Tenant Authorization: Verify reviewer has active authority in submission's company/project
     const actorId = req.user?.userId || req.user?.id;
     let userRole = String(req.user?.role || '').toLowerCase();
-    if (!userRole && actorId) {
-      const actorDoc = await User.findById(actorId).select('role');
-      userRole = String(actorDoc?.role || '').toLowerCase();
+    let userType = String(req.user?.userType || '').toLowerCase();
+    if ((!userRole || !userType) && actorId) {
+      const actorDoc = await User.findById(actorId).select('role userType').lean();
+      if (!userRole) userRole = String(actorDoc?.role || '').toLowerCase();
+      if (!userType) userType = String(actorDoc?.userType || '').toLowerCase();
     }
+    const projectRole = String(req.userProjectRole || '').toLowerCase();
+    const isManagerActor = projectRole === 'manager' || userRole === 'manager' || userType === 'manager';
 
-    if (userRole === 'super_admin' || userRole === 'employee') {
+    if (!isManagerActor) {
       return res.status(403).json({
-        message: 'Forbidden: Only authorized managers or administrators can review WDT submissions.'
+        message: 'Forbidden: Only assigned Managers can review or approve WDT submissions.'
       });
     }
 
@@ -893,13 +897,11 @@ const decideEditRequest = async (req, res) => {
     const actor = await User.findById(userId).select('role userType name email').lean();
     if (!actor) return res.status(401).json({ message: 'User not found' });
     const isAuthorized =
-      req.isCompanyAdmin ||
-      req.userProjectRole === 'project_admin' ||
       req.userProjectRole === 'manager' ||
-      ['admin', 'company_admin', 'super_admin', 'manager'].includes(actor.role) ||
+      actor.role === 'manager' ||
       actor.userType === 'manager';
     if (!isAuthorized) {
-      return res.status(403).json({ message: 'Forbidden: Manager or Admin authorization required.' });
+      return res.status(403).json({ message: 'Forbidden: Only assigned Managers can decide edit requests.' });
     }
 
     const { decision, comment = '' } = req.body || {};

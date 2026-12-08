@@ -235,7 +235,8 @@ function mockRes() {
     const invalidTransRes = mockRes();
     await updateSubmissionStatus({
       params: { referenceId: 'WDT-TEST-001' }, // already Approved
-      user: { userId: adminUser._id, role: 'admin' },
+      user: { userId: mgrPending._id, role: 'manager' },
+      userProjectRole: 'manager',
       tenantScope: { companyId: companyA._id, projectId: projA._id },
       body: { status: 'Changes Requested' },
     }, invalidTransRes);
@@ -262,17 +263,24 @@ function mockRes() {
     });
 
     // 15. Concurrency: two simultaneous reviewers on WDT-TEST-003 -> one succeeds (200), one gets 409
+    await mongoose.model('UserProjectMembership').updateOne(
+      { userId: mgrPending._id, projectId: projA._id },
+      { $set: { companyId: companyA._id, role: 'manager', isActive: true } },
+      { upsert: true }
+    );
     const [rev1, rev2] = [mockRes(), mockRes()];
     await Promise.all([
       updateSubmissionStatus({
         params: { referenceId: 'WDT-TEST-003' },
-        user: { userId: adminUser._id, role: 'admin', name: 'Admin User' },
+        user: { userId: mgrPending._id, role: 'manager', name: 'Mgr Pending' },
+        userProjectRole: 'manager',
         tenantScope: { companyId: companyA._id, projectId: projA._id },
         body: { status: 'Approved', comment: 'First' },
       }, rev1),
       updateSubmissionStatus({
         params: { referenceId: 'WDT-TEST-003' },
-        user: { userId: adminUser._id, role: 'admin', name: 'Admin User' },
+        user: { userId: mgrPending._id, role: 'manager', name: 'Mgr Pending' },
+        userProjectRole: 'manager',
         tenantScope: { companyId: companyA._id, projectId: projA._id },
         body: { status: 'Changes Requested', comment: 'Second' },
       }, rev2),
