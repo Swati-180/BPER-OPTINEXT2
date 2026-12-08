@@ -3054,9 +3054,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                   <span className="font-bold text-slate-900 text-sm leading-tight">
                                     {pa.user.name}
                                   </span>
-                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 uppercase">
-                                    Global Role: {pa.user.role}
-                                  </span>
                                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${pa.isActive && pa.assignedProjects.length > 0
                                     ? pa.accountStatus === 'pending_activation'
                                       ? 'bg-amber-50 text-amber-700 border-amber-200'
