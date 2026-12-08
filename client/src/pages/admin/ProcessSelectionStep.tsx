@@ -160,15 +160,39 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
 
   const saveDraft = () => run('draft', base, { items }, 'PUT', 'Process list saved as a draft.');
   const submit = () => run('submit', `${base}/submit`, { note: '' }, 'POST', 'Process list sent to the Super Manager for review.');
-  const approve = () => run(
-    'approve',
-    `${base}/approve`,
-    { note: 'Approved directly by the admin; Super Manager review was skipped.' },
-    'POST',
-    'Process list approved for this project.'
-  );
+
+  // Approve persists the currently visible selections first, so edits made
+  // after an earlier draft save cannot approve a stale stored list.
+  const approve = async () => {
+    if (!projectId || items.length === 0) return;
+    setBusy('approve');
+    setError(null);
+    setNotice(null);
+    try {
+      const draftRes = await apiFetch(base, { method: 'PUT', body: JSON.stringify({ items }) });
+      if (!draftRes.ok) {
+        const payload = await draftRes.json().catch(() => ({}));
+        throw new Error(payload?.message || `Request failed (${draftRes.status})`);
+      }
+      const res = await apiFetch(`${base}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ note: 'Approved directly by the admin; Super Manager review was skipped.' })
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.message || `Request failed (${res.status})`);
+      }
+      setNotice('Process list approved for this project.');
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const latestNote = [...(selection.history || [])].reverse().find(entry => entry.note)?.note;
+  const hasSavedDraft = (selection.history || []).some(entry => entry.action === 'draft_saved');
 
   return (
     <div className="space-y-5">
@@ -326,20 +350,22 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
               {busy === 'submit' ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
               Send to Super Manager
             </button>
+          </div>
+          <p className="text-[11px] leading-relaxed text-slate-500">
+            Sending for review is only available once a Super Manager has accepted the invitation.
+            After saving a draft, you can approve the list directly instead.
+          </p>
+          {hasSavedDraft && !locked && (
             <button
               type="button"
-              disabled={locked || busy !== null || items.length === 0}
+              disabled={busy !== null || items.length === 0}
               onClick={approve}
               className="flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
             >
               {busy === 'approve' ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
-              Skip review &amp; approve
+              Approve
             </button>
-          </div>
-          <p className="text-[11px] leading-relaxed text-slate-500">
-            Sending for review is only available once a Super Manager has accepted the invitation.
-            You can always approve the list directly instead.
-          </p>
+          )}
         </div>
       </div>
 
