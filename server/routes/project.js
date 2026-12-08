@@ -15,12 +15,22 @@ const {
   listProjectMembers,
   revokeProjectMember
 } = require('../controllers/projectController');
+const {
+  getProjectOnboarding,
+  getProjectProcessSelection,
+  completeProjectOnboarding
+} = require('../controllers/onboardingController');
 
 // List authorized projects for current user (Company Admin, Manager, etc.)
 router.get('/my', verifyToken, listMyAuthorizedProjects);
 
 // Create project under a company (enforces canCreateProjects permission)
 router.post('/', verifyToken, requireProjectCreationPermission, createProject);
+
+// Project onboarding (per project, shared by all admins)
+router.get('/:id/onboarding', verifyToken, requireProjectAdmin, getProjectOnboarding);
+router.get('/:id/process-selection', verifyToken, requireProjectAdmin, getProjectProcessSelection);
+router.post('/:id/onboarding/complete', verifyToken, requireProjectAdmin, completeProjectOnboarding);
 
 // Get project details
 router.get('/:id', verifyToken, requireProjectAdmin, getProjectById);

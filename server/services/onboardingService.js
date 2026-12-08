@@ -1,0 +1,180 @@
+const ProjectOnboarding = require('../models/ProjectOnboarding');
+const ProjectProcessSelection = require('../models/ProjectProcessSelection');
+
+/**
+ * Step definitions shared by the auto-detection hooks added in later onboarding
+ * steps. A step is "terminal" when no further action is required for it.
+ */
+const STEP_DEFS = {
+  superManagerInvite: {
+    statuses: ['not_started', 'invited', 'accepted', 'skipped'],
+    terminal: ['accepted', 'skipped']
+  },
+  processSelection: {
+    statuses: ['not_started', 'draft', 'in_review', 'changes_requested', 'approved'],
+    terminal: ['approved']
+  },
+  teamInvites: {
+    statuses: ['not_started', 'completed', 'skipped'],
+    terminal: ['completed', 'skipped']
+  }
+};
+
+function isTerminal(step, status) {
+  const def = STEP_DEFS[step];
+  return Boolean(def && def.terminal.includes(status));
+}
+
+function isReady(doc) {
+  if (!doc || doc.status === 'completed') return false;
+  return Object.entries(STEP_DEFS).every(([step, def]) => {
+    const stepDoc = doc[step];
+    return Boolean(stepDoc && def.terminal.includes(stepDoc.status));
+  });
+}
+
+function getOrCreateOnboarding({ companyId, projectId }) {
+  // Upsert keeps two admins opening the same project for the first time on one doc.
+  return ProjectOnboarding.findOneAndUpdate(
+    { companyId, projectId },
+    {
+      $setOnInsert: {
+        companyId,
+        projectId,
+        status: 'in_progress',
+        'superManagerInvite.status': 'not_started',
+        'superManagerInvite.inviteId': null,
+        'superManagerInvite.completedAt': null,
+        'processSelection.status': 'not_started',
+        'processSelection.completedAt': null,
+        'teamInvites.status': 'not_started',
+        'teamInvites.completedAt': null,
+        completedBy: null,
+        completedAt: null
+      }
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
+}
+
+function getSelection({ companyId, projectId }) {
+  return ProjectProcessSelection.findOneAndUpdate(
+    { companyId, projectId },
+    {
+      $setOnInsert: {
+        companyId,
+        projectId,
+        items: [],
+        status: 'draft',
+        history: [],
+        submittedBy: null,
+        submittedAt: null,
+        reviewedBy: null,
+        reviewedAt: null,
+        approvedAt: null
+      }
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
+}
+
+/**
+ * Idempotent, concurrency-safe step update. Uses one atomic update per step so
+ * two admins advancing different steps cannot overwrite one another.
+ */
+async function markStep({ companyId, projectId, step, status, metadata = {} }) {
+  const def = STEP_DEFS[step];
+  if (!def) throw new Error(`Unknown onboarding step: ${step}`);
+  if (!def.statuses.includes(status)) {
+    throw new Error(`Invalid status "${status}" for onboarding step "${step}"`);
+  }
+
+  const current = await getOrCreateOnboarding({ companyId, projectId });
+  if (current.status === 'completed') return current;
+  if (isTerminal(step, status) && current[step] && current[step].completedAt) {
+    return current; // Already terminal — never reopen or overwrite a finished step.
+  }
+
+  const update = { $set: { [`${step}.status`]: status } };
+  if (isTerminal(step, status)) {
+    update.$set[`${step}.completedAt`] = new Date();
+  }
+  if (step === 'superManagerInvite' && metadata.inviteId) {
+    update.$set['superManagerInvite.inviteId'] = metadata.inviteId;
+  }
+
+  return ProjectOnboarding.findOneAndUpdate(
+    { companyId, projectId, status: 'in_progress' },
+    update,
+    { new: true }
+  ) || current;
+}
+
+/**
+ * Completes onboarding only when every step is terminal. There is deliberately
+ * no client endpoint to mark individual steps — those come from real actions.
+ */
+async function completeIfReady({ companyId, projectId, actorId }) {
+  const onboarding = await getOrCreateOnboarding({ companyId, projectId });
+  if (onboarding.status === 'completed') {
+    return { onboarding, completed: false, reason: 'already_completed' };
+  }
+  if (!isReady(onboarding)) {
+    return { onboarding, completed: false, reason: 'not_ready' };
+  }
+
+  const updated = await ProjectOnboarding.findOneAndUpdate(
+    { companyId, projectId, status: 'in_progress' },
+    { $set: { status: 'completed', completedBy: actorId || null, completedAt: new Date() } },
+    { new: true }
+  );
+
+  return updated
+    ? { onboarding: updated, completed: true, reason: 'completed' }
+    : { onboarding, completed: false, reason: 'already_completed' };
+}
+
+function serializeOnboarding(doc) {
+  if (!doc) return null;
+  const plain = typeof doc.toObject === 'function' ? doc.toObject() : doc;
+  return {
+    status: plain.status,
+    completed: plain.status === 'completed',
+    completedBy: plain.completedBy || null,
+    completedAt: plain.completedAt || null,
+    ready: isReady(plain),
+    steps: {
+      superManagerInvite: { ...plain.superManagerInvite },
+      processSelection: { ...plain.processSelection },
+      teamInvites: { ...plain.teamInvites }
+    }
+  };
+}
+
+function serializeSelection(doc) {
+  if (!doc) return null;
+  const plain = typeof doc.toObject === 'function' ? doc.toObject() : doc;
+  return {
+    items: plain.items || [],
+    status: plain.status,
+    submittedBy: plain.submittedBy || null,
+    submittedAt: plain.submittedAt || null,
+    reviewedBy: plain.reviewedBy || null,
+    reviewedAt: plain.reviewedAt || null,
+    approvedAt: plain.approvedAt || null,
+    history: plain.history || [],
+    createdAt: plain.createdAt || null,
+    updatedAt: plain.updatedAt || null
+  };
+}
+
+module.exports = {
+  STEP_DEFS,
+  getOrCreateOnboarding,
+  getSelection,
+  markStep,
+  completeIfReady,
+  serializeOnboarding,
+  serializeSelection,
+  isReady
+};
