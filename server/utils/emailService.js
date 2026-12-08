@@ -342,11 +342,79 @@ async function sendVerificationCodeEmail({ email, name, code }) {
   }
 }
 
+/**
+ * Onboarding process-list review notification. Used for the admin -> Super
+ * Manager submission, the Super Manager's send-back, and final approval.
+ * Email is best-effort: failures never block the workflow action.
+ */
+async function sendOnboardingReviewEmail({
+  to,
+  recipientName = '',
+  projectName = '',
+  action,
+  actorName = '',
+  note = ''
+}) {
+  if (!to) return { sent: false, reason: 'no_recipient' };
+  if (!isEmailConfigured()) return { sent: false, reason: 'smtp_not_configured' };
+
+  const templates = {
+    review_requested: {
+      label: 'Process list ready for review',
+      intro: 'has selected the project processes and requests your review.',
+      cta: 'Review the process list'
+    },
+    changes_requested: {
+      label: 'Changes requested on the process list',
+      intro: 'reviewed your process list and requested changes.',
+      cta: 'Update the process list'
+    },
+    approved: {
+      label: 'Process list approved',
+      intro: 'approved the process list for this project.',
+      cta: 'View the project'
+    }
+  };
+  const template = templates[action] || templates.review_requested;
+  const colors = statusColors(action === 'approved' ? 'Approved' : (action === 'changes_requested' ? 'Changes Requested' : 'Pending'));
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3001';
+  const noteHtml = note
+    ? `<div style="background:#f8fafc;border-left:3px solid #165BAA;padding:12px 16px;margin:18px 0;">
+         <p style="margin:0 0 4px;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Note</p>
+         <p style="margin:0;font-size:14px;color:#374151;line-height:1.6;">${escapeHtml(note)}</p>
+       </div>`
+    : '';
+
+  try {
+    await sendEmail({
+      to,
+      subject: `${template.label} — ${projectName || 'Project'} | BPER Platform`,
+      html: baseTemplate(`
+        <p style="margin:0 0 8px;font-size:11px;font-weight:700;color:${colors.text};text-transform:uppercase;letter-spacing:0.14em;">${template.label}</p>
+        <p style="margin:0;font-size:15px;color:#374151;line-height:1.65;">
+          Hi <strong>${escapeHtml(recipientName || 'there')}</strong>,<br><br>
+          <strong>${escapeHtml(actorName || 'A project admin')}</strong> ${template.intro}
+        </p>
+        <div style="background:#eff6ff;border-radius:8px;padding:14px 18px;margin:20px 0;">
+          <p style="margin:0 0 3px;font-size:10px;font-weight:700;color:#1e3a8a;text-transform:uppercase;letter-spacing:0.12em;">Project</p>
+          <p style="margin:0;font-size:18px;font-weight:800;color:#1e3a8a;">${escapeHtml(projectName || '—')}</p>
+        </div>
+        ${noteHtml}
+        <p style="margin:18px 0 0;font-size:14px;">${cta(`${frontendUrl}/admin/dashboard`, template.cta)}</p>
+      `),
+    });
+    return { sent: true };
+  } catch (err) {
+    return { sent: false, reason: err.message };
+  }
+}
+
 module.exports = {
   isEmailConfigured,
   sendSubmissionConfirmationEmail,
   sendReviewNotificationEmail,
   sendResubmissionEmail,
+  sendOnboardingReviewEmail,
   sendInviteEmail,
   sendVerificationCodeEmail,
 };

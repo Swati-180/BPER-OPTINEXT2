@@ -1,0 +1,206 @@
+/**
+ * Step 3 of project onboarding: process-list state machine
+ * draft -> in_review -> changes_requested -> approved, with admin/SM role gates,
+ * audit entries, and the shared onboarding step kept in sync.
+ */
+const assert = require('assert');
+const mongoose = require('mongoose');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+const Company = require('../models/Company');
+const Project = require('../models/Project');
+const User = require('../models/User');
+const CompanyMembership = require('../models/CompanyMembership');
+const UserProjectMembership = require('../models/UserProjectMembership');
+const AuditLog = require('../models/AuditLog');
+const onboardingService = require('../services/onboardingService');
+const {
+  saveDraft,
+  submitForReview,
+  sendBackForChanges,
+  approveSelection
+} = require('../controllers/processSelectionController');
+const { requireProjectSuperManager } = require('../middleware/tenantAuth');
+
+function mockRes() {
+  return {
+    statusCode: 200,
+    body: null,
+    status(code) { this.statusCode = code; return this; },
+    json(data) { this.body = data; return this; }
+  };
+}
+
+function makeReq(user, project, body = {}) {
+  return {
+    user,
+    project,
+    params: { id: String(project._id) },
+    headers: { 'x-project-id': String(project._id) },
+    body,
+    ip: '127.0.0.1',
+    tenantScope: { companyId: project.companyId, projectId: project._id }
+  };
+}
+
+const ITEMS = [
+  {
+    majorProcess: 'Talent Management',
+    process: 'Recruitment',
+    subProcesses: ['Sourcing'],
+    activities: ['Post job ad', 'Screen CVs']
+  },
+  {
+    majorProcess: 'Finance',
+    process: 'Book closing & Audit',
+    subProcesses: ['Month-end close'],
+    activities: ['Reconcile accounts']
+  }
+];
+
+async function stepStatus(scope) {
+  const doc = await onboardingService.getOrCreateOnboarding(scope);
+  return doc.processSelection.status;
+}
+
+async function run() {
+  const mongod = await MongoMemoryServer.create();
+  await mongoose.connect(mongod.getUri());
+  try {
+    await Promise.all(Object.values(mongoose.models).map(model => model.init()));
+
+    const creatorId = new mongoose.Types.ObjectId();
+    const admin = await User.create({ name: 'PA', email: 'wf-pa@test.com', password: 'pw123456', role: 'admin', isActive: true });
+    const superManager = await User.create({ name: 'SM', email: 'wf-sm@test.com', password: 'pw123456', role: 'manager', isActive: true });
+    const plainManager = await User.create({ name: 'Manager', email: 'wf-m@test.com', password: 'pw123456', role: 'manager', isActive: true });
+    const adminUser = { userId: admin._id, role: 'admin', name: admin.name, email: admin.email };
+    const smUser = { userId: superManager._id, role: 'manager', name: superManager.name, email: superManager.email };
+
+    const company = await Company.create({ name: 'Workflow Co', code: 'WFCO', createdBy: creatorId });
+    const project = await Project.create({ companyId: company._id, name: 'Workflow Project', code: 'WFP', department: 'Finance & Accounting', createdBy: admin._id });
+    const otherProject = await Project.create({ companyId: company._id, name: 'Other Project', code: 'WFO', department: 'Finance & Accounting', createdBy: admin._id });
+    const scope = { companyId: company._id, projectId: project._id };
+
+    await CompanyMembership.create({ companyId: company._id, userId: admin._id, role: 'project_admin', isActive: true, createdBy: creatorId });
+    for (const pid of [project._id, otherProject._id]) {
+      await UserProjectMembership.create({ companyId: company._id, projectId: pid, userId: admin._id, role: 'project_admin', isActive: true, createdBy: creatorId });
+    }
+    // SM membership starts inactive so the submit gate can be tested.
+    const smMembership = await UserProjectMembership.create({
+      companyId: company._id, projectId: project._id, userId: superManager._id,
+      role: 'super_manager', isActive: false, createdBy: creatorId
+    });
+    await UserProjectMembership.create({
+      companyId: company._id, projectId: project._id, userId: plainManager._id,
+      role: 'manager', isActive: true, createdBy: creatorId
+    });
+
+    // 1. Invalid items are rejected.
+    const invalid = mockRes();
+    await saveDraft(makeReq(adminUser, project, { items: [{ majorProcess: 'Only major' }] }), invalid);
+    assert.strictEqual(invalid.statusCode, 400);
+
+    // 2. Admin saves a draft; selection and onboarding step agree.
+    const draft = mockRes();
+    await saveDraft(makeReq(adminUser, project, { items: ITEMS }), draft);
+    assert.strictEqual(draft.statusCode, 200, `Draft failed: ${JSON.stringify(draft.body)}`);
+    assert.strictEqual(draft.body.processSelection.status, 'draft');
+    assert.strictEqual(draft.body.processSelection.items.length, 2);
+    assert.strictEqual(draft.body.processSelection.items[0].activities.length, 2);
+    assert.strictEqual(await stepStatus(scope), 'draft');
+    assert.strictEqual(draft.body.processSelection.history.length, 1);
+
+    // 3. Cannot submit without an accepted Super Manager.
+    const blockedSubmit = mockRes();
+    await submitForReview(makeReq(adminUser, project, {}), blockedSubmit);
+    assert.strictEqual(blockedSubmit.statusCode, 409);
+    assert.match(blockedSubmit.body.message, /Super Manager/);
+
+    // 4. With an accepted SM, submit moves to in_review and logs an audit.
+    await UserProjectMembership.updateOne({ _id: smMembership._id }, { $set: { isActive: true } });
+    const submitted = mockRes();
+    await submitForReview(makeReq(adminUser, project, { note: 'Please review.' }), submitted);
+    assert.strictEqual(submitted.statusCode, 200, `Submit failed: ${JSON.stringify(submitted.body)}`);
+    assert.strictEqual(submitted.body.processSelection.status, 'in_review');
+    assert.strictEqual(String(submitted.body.processSelection.submittedBy), String(admin._id));
+    assert.strictEqual(await stepStatus(scope), 'in_review');
+    assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_SUBMITTED' }));
+
+    // 5. Admin cannot approve while the SM is reviewing.
+    const prematureApprove = mockRes();
+    await approveSelection(makeReq(adminUser, project, {}), prematureApprove);
+    assert.strictEqual(prematureApprove.statusCode, 409);
+
+    // 6. SM edits the list and sends it back with changes.
+    const edited = [
+      ITEMS[0],
+      { majorProcess: 'Finance', process: 'Accounts Payable', subProcesses: ['Invoice review'], activities: ['Verify invoice'] }
+    ];
+    const sentBack = mockRes();
+    await sendBackForChanges(makeReq(smUser, project, { items: edited, note: 'Replace the second process.' }), sentBack);
+    assert.strictEqual(sentBack.statusCode, 200, `Send-back failed: ${JSON.stringify(sentBack.body)}`);
+    assert.strictEqual(sentBack.body.processSelection.status, 'changes_requested');
+    assert.strictEqual(sentBack.body.processSelection.items[1].process, 'Accounts Payable');
+    assert.strictEqual(sentBack.body.processSelection.history.at(-1).note, 'Replace the second process.');
+    assert.strictEqual(String(sentBack.body.processSelection.reviewedBy), String(superManager._id));
+    assert.strictEqual(await stepStatus(scope), 'changes_requested');
+    assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_CHANGES_REQUESTED' }));
+
+    // 7. Only a project-scoped Super Manager can send a list back.
+    const managerGateRes = mockRes();
+    let managerNext = false;
+    await requireProjectSuperManager({
+      user: { userId: plainManager._id, role: 'manager' },
+      headers: { 'x-project-id': String(project._id) },
+      params: { id: String(project._id) }
+    }, managerGateRes, () => { managerNext = true; });
+    assert.strictEqual(managerNext, false);
+    assert.strictEqual(managerGateRes.statusCode, 403);
+
+    const smGateRes = mockRes();
+    let smNext = false;
+    await requireProjectSuperManager({
+      user: { userId: superManager._id, role: 'manager' },
+      headers: { 'x-project-id': String(project._id) },
+      params: { id: String(project._id) }
+    }, smGateRes, () => { smNext = true; });
+    assert.strictEqual(smNext, true, `SM gate failed: ${JSON.stringify(smGateRes.body)}`);
+
+    // 8. Admin revises the list after changes, then approves it.
+    const revised = mockRes();
+    await saveDraft(makeReq(adminUser, project, { items: edited }), revised);
+    assert.strictEqual(revised.statusCode, 200);
+    assert.strictEqual(revised.body.processSelection.status, 'draft');
+
+    const approved = mockRes();
+    await approveSelection(makeReq(adminUser, project, {}), approved);
+    assert.strictEqual(approved.statusCode, 200, `Approve failed: ${JSON.stringify(approved.body)}`);
+    assert.strictEqual(approved.body.processSelection.status, 'approved');
+    assert.ok(approved.body.processSelection.approvedAt);
+    assert.strictEqual(await stepStatus(scope), 'approved');
+    const onboarding = await onboardingService.getOrCreateOnboarding(scope);
+    assert.ok(onboarding.processSelection.completedAt, 'Approving completes the mandatory onboarding step');
+    assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_APPROVED' }));
+
+    // 9. Approval is one-way; a second approval is rejected.
+    const again = mockRes();
+    await approveSelection(makeReq(adminUser, project, {}), again);
+    assert.strictEqual(again.statusCode, 409);
+
+    // 10. Another project is untouched.
+    const other = await onboardingService.getSelection({ companyId: company._id, projectId: otherProject._id });
+    assert.strictEqual(other.status, 'draft');
+    assert.deepStrictEqual(other.items, []);
+
+    console.log('================================================================');
+    console.log('PROJECT ONBOARDING PROCESS WORKFLOW TESTS PASSED');
+    console.log('================================================================');
+  } finally {
+    await mongoose.disconnect();
+    await mongod.stop();
+  }
+}
+
+run().catch(err => {
+  console.error('Test suite failed:', err);
+  process.exit(1);
+});

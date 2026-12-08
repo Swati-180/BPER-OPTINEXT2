@@ -1,0 +1,300 @@
+const mongoose = require('mongoose');
+const Project = require('../models/Project');
+const User = require('../models/User');
+const UserProjectMembership = require('../models/UserProjectMembership');
+const onboardingService = require('../services/onboardingService');
+const { logAction } = require('../utils/auditLogger');
+const { sendOnboardingReviewEmail } = require('../utils/emailService');
+
+function actorIdFrom(req) {
+  return req.user?.userId || req.user?.id || req.user?._id || null;
+}
+
+function scopeFrom(req) {
+  return {
+    companyId: req.project.companyId,
+    projectId: req.project._id
+  };
+}
+
+function normalizeItems(raw) {
+  if (!Array.isArray(raw)) throw new Error('items must be an array.');
+  if (raw.length > 500) throw new Error('A maximum of 500 process items can be selected.');
+  return raw.map((item, index) => {
+    if (!item || typeof item !== 'object') throw new Error(`Process item ${index + 1} is invalid.`);
+    const majorProcess = String(item.majorProcess || '').trim();
+    const process = String(item.process || '').trim();
+    if (!majorProcess || !process) {
+      throw new Error(`Process item ${index + 1} requires majorProcess and process.`);
+    }
+    const subProcesses = Array.isArray(item.subProcesses)
+      ? item.subProcesses.map(value => String(value).trim()).filter(Boolean)
+      : [];
+    const activities = Array.isArray(item.activities)
+      ? item.activities.map(value => String(value).trim()).filter(Boolean)
+      : [];
+    return { majorProcess, process, subProcesses, activities };
+  });
+}
+
+async function projectNameFor(scope, req) {
+  if (req.project?.name) return req.project.name;
+  const project = await Project.findById(scope.projectId).select('name').lean();
+  return project?.name || 'Project';
+}
+
+async function logWorkflow(req, selection, action, description, prev, next) {
+  await logAction({
+    req,
+    action,
+    targetType: 'ProjectProcessSelection',
+    targetId: selection._id,
+    description,
+    prev,
+    next
+  });
+}
+
+/**
+ * The other party is emailed for each review event: Super Manager on submit /
+ * approve, admins on send-back. Failures are logged but never block the action.
+ */
+async function notifyReviewers({ scope, req, action, submittedBy, note = '' }) {
+  const recipientIds = [];
+  const smMemberships = await UserProjectMembership.find({
+    ...scope, role: 'super_manager', isActive: true
+  }).select('userId').lean();
+  for (const membership of smMemberships) recipientIds.push(String(membership.userId));
+
+  if (action !== 'review_requested') {
+    if (submittedBy) recipientIds.push(String(submittedBy));
+    const project = await Project.findById(scope.projectId).select('createdBy').lean();
+    if (project?.createdBy) recipientIds.push(String(project.createdBy));
+  }
+
+  const uniqueIds = [...new Set(recipientIds)].filter(id => id !== String(actorIdFrom(req)));
+  if (uniqueIds.length === 0) return;
+
+  const projectName = await projectNameFor(scope, req);
+  const actorName = req.user?.name || req.user?.email || 'A project admin';
+  for (const userId of uniqueIds) {
+    if (!mongoose.Types.ObjectId.isValid(userId)) continue;
+    const user = await User.findById(userId).select('name email').lean();
+    if (!user?.email) continue;
+    try {
+      await sendOnboardingReviewEmail({
+        to: user.email,
+        recipientName: user.name,
+        projectName,
+        action,
+        actorName,
+        note
+      });
+    } catch (err) {
+      console.error('Unable to send onboarding review email:', err);
+    }
+  }
+}
+
+function respond(res, message, selection) {
+  return res.status(200).json({
+    message,
+    processSelection: onboardingService.serializeSelection(selection)
+  });
+}
+
+/**
+ * PUT /api/projects/:id/process-selection — admin saves/edits the draft list.
+ */
+async function saveDraft(req, res) {
+  try {
+    const scope = scopeFrom(req);
+    const selection = await onboardingService.getSelection(scope);
+    if (!['draft', 'changes_requested'].includes(selection.status)) {
+      return res.status(409).json({
+        message: 'The process list is currently under review and cannot be edited.'
+      });
+    }
+
+    let items;
+    try {
+      items = normalizeItems(req.body?.items);
+    } catch (err) {
+      return res.status(400).json({ message: err.message });
+    }
+
+    const prev = { status: selection.status, items: selection.items };
+    selection.items = items;
+    selection.status = 'draft';
+    selection.reviewedBy = null;
+    selection.reviewedAt = null;
+    selection.approvedAt = null;
+    selection.history.push({
+      action: 'draft_saved',
+      actorId: actorIdFrom(req),
+      note: String(req.body?.note || '').slice(0, 1000),
+      at: new Date()
+    });
+    await selection.save();
+
+    await onboardingService.markStep({ ...scope, step: 'processSelection', status: 'draft' });
+    await logWorkflow(req, selection, 'PROCESS_SELECTION_DRAFT_SAVED',
+      `Saved a draft of ${items.length} process item(s).`, prev, { status: 'draft', items });
+
+    return respond(res, 'Process list draft saved.', selection);
+  } catch (err) {
+    console.error('saveDraft error:', err);
+    return res.status(500).json({ message: 'Unable to save the process list.', error: err.message });
+  }
+}
+
+/**
+ * POST /api/projects/:id/process-selection/submit — admin sends the list to the
+ * accepted Super Manager for review.
+ */
+async function submitForReview(req, res) {
+  try {
+    const scope = scopeFrom(req);
+    const selection = await onboardingService.getSelection(scope);
+    if (!['draft', 'changes_requested'].includes(selection.status)) {
+      return res.status(409).json({ message: 'The process list is already under review or approved.' });
+    }
+    if (selection.items.length === 0) {
+      return res.status(400).json({ message: 'Select at least one process before sending it for review.' });
+    }
+
+    const acceptedSM = await UserProjectMembership.findOne({
+      ...scope, role: 'super_manager', isActive: true
+    });
+    if (!acceptedSM) {
+      return res.status(409).json({
+        message: 'Invite a Super Manager and wait for them to accept before sending the process list for review.'
+      });
+    }
+
+    const prev = { status: selection.status, submittedBy: selection.submittedBy };
+    const actor = actorIdFrom(req);
+    selection.status = 'in_review';
+    selection.submittedBy = actor;
+    selection.submittedAt = new Date();
+    selection.reviewedBy = null;
+    selection.reviewedAt = null;
+    selection.approvedAt = null;
+    selection.history.push({
+      action: 'submitted_for_review',
+      actorId: actor,
+      note: String(req.body?.note || '').slice(0, 1000),
+      at: new Date()
+    });
+    await selection.save();
+
+    await onboardingService.markStep({ ...scope, step: 'processSelection', status: 'in_review' });
+    await logWorkflow(req, selection, 'PROCESS_SELECTION_SUBMITTED',
+      'Submitted the process list to the Super Manager for review.', prev,
+      { status: 'in_review', submittedBy: actor });
+    await notifyReviewers({ scope, req, action: 'review_requested', submittedBy: actor, note: req.body?.note });
+
+    return respond(res, 'Process list sent to the Super Manager for review.', selection);
+  } catch (err) {
+    console.error('submitForReview error:', err);
+    return res.status(500).json({ message: 'Unable to submit the process list.', error: err.message });
+  }
+}
+
+/**
+ * POST /api/projects/:id/process-selection/send-back — Super Manager edits the
+ * list and sends it back to the admin with requested changes.
+ */
+async function sendBackForChanges(req, res) {
+  try {
+    const scope = scopeFrom(req);
+    const selection = await onboardingService.getSelection(scope);
+    if (selection.status !== 'in_review') {
+      return res.status(409).json({ message: 'Only a process list under review can be sent back.' });
+    }
+
+    let items;
+    try {
+      items = normalizeItems(req.body?.items);
+    } catch (err) {
+      return res.status(400).json({ message: err.message });
+    }
+
+    const note = String(req.body?.note || '').slice(0, 1000);
+    const actor = actorIdFrom(req);
+    const prev = { status: selection.status, items: selection.items };
+    selection.items = items;
+    selection.status = 'changes_requested';
+    selection.reviewedBy = actor;
+    selection.reviewedAt = new Date();
+    selection.approvedAt = null;
+    selection.history.push({ action: 'changes_requested', actorId: actor, note, at: new Date() });
+    await selection.save();
+
+    await onboardingService.markStep({ ...scope, step: 'processSelection', status: 'changes_requested' });
+    await logWorkflow(req, selection, 'PROCESS_SELECTION_CHANGES_REQUESTED',
+      'Super Manager requested changes to the process list.', prev,
+      { status: 'changes_requested', items, note });
+    await notifyReviewers({
+      scope, req, action: 'changes_requested', submittedBy: selection.submittedBy, note
+    });
+
+    return respond(res, 'Process list sent back with requested changes.', selection);
+  } catch (err) {
+    console.error('sendBackForChanges error:', err);
+    return res.status(500).json({ message: 'Unable to send the process list back.', error: err.message });
+  }
+}
+
+/**
+ * POST /api/projects/:id/process-selection/approve — admin approves the list
+ * for the project. This completes the mandatory onboarding step.
+ */
+async function approveSelection(req, res) {
+  try {
+    const scope = scopeFrom(req);
+    const selection = await onboardingService.getSelection(scope);
+    if (!['draft', 'changes_requested'].includes(selection.status)) {
+      return res.status(409).json({
+        message: 'The process list must be a draft or have requested changes before it can be approved.'
+      });
+    }
+    if (selection.items.length === 0) {
+      return res.status(400).json({ message: 'Select at least one process before approving the list.' });
+    }
+
+    const prev = { status: selection.status };
+    const actor = actorIdFrom(req);
+    selection.status = 'approved';
+    selection.approvedAt = new Date();
+    selection.reviewedBy = selection.reviewedBy || actor;
+    selection.reviewedAt = selection.reviewedAt || new Date();
+    selection.history.push({
+      action: 'approved',
+      actorId: actor,
+      note: String(req.body?.note || '').slice(0, 1000),
+      at: new Date()
+    });
+    await selection.save();
+
+    await onboardingService.markStep({ ...scope, step: 'processSelection', status: 'approved' });
+    await logWorkflow(req, selection, 'PROCESS_SELECTION_APPROVED',
+      'Approved the process list for this project.', prev, { status: 'approved' });
+    await notifyReviewers({
+      scope, req, action: 'approved', submittedBy: selection.submittedBy, note: req.body?.note
+    });
+
+    return respond(res, 'Process list approved for this project.', selection);
+  } catch (err) {
+    console.error('approveSelection error:', err);
+    return res.status(500).json({ message: 'Unable to approve the process list.', error: err.message });
+  }
+}
+
+module.exports = {
+  saveDraft,
+  submitForReview,
+  sendBackForChanges,
+  approveSelection,
+  normalizeItems
+};
