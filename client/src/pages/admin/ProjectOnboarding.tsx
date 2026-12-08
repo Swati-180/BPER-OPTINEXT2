@@ -425,23 +425,14 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
         )}
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={active === 0}
-              onClick={() => setActive(i => Math.max(0, i - 1))}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-            >
-              <ArrowLeft size={15} /> Back
-            </button>
-            <button
-              type="button"
-              onClick={exitToProjectSelection}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50"
-            >
-              <FolderKanban size={15} /> Exit to project selection
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={active === 0}
+            onClick={() => setActive(i => Math.max(0, i - 1))}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <ArrowLeft size={15} /> Back
+          </button>
           <div className="flex items-center gap-3">
             {canAdvance && (
               <button
