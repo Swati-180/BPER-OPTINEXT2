@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, ShieldCheck, UserRound, Building2, Users } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { loadAuthUser } from '../lib/authStorage';
+import { loadAuthUser, saveTenantContext } from '../lib/authStorage';
 import { apiFetch } from '../lib/api';
 
 type RoleKey = 'company_admin' | 'project_admin' | 'manager' | 'employee';
@@ -55,6 +55,7 @@ export default function PortalSelectionPage() {
   const navigate = useNavigate();
   const [user] = useState(() => loadAuthUser());
   const [roles, setRoles] = useState<RoleKey[] | null>(null);
+  const [singleDestination, setSingleDestination] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -71,7 +72,34 @@ export default function PortalSelectionPage() {
           if ((ROLE_ORDER as string[]).includes(r)) held.add(r as RoleKey);
         });
         const resolved = ROLE_ORDER.filter(r => held.has(r));
-        if (!cancelled) setRoles(resolved.length > 0 ? resolved : fallbackRoles(user));
+        if (cancelled) return;
+
+        // Single-project manager/employee logins bypass the project hub, so
+        // persist tenant context here first — otherwise the topbar badge,
+        // Switch Project, and Super Manager extras never appear, and a global
+        // employee holding a manager membership is blocked by route guards.
+        if (resolved.length === 1 && (resolved[0] === 'manager' || resolved[0] === 'employee')) {
+          const matching = projects.filter(p => String(p.myProjectRole || '').toLowerCase() === resolved[0]);
+          if (matching.length === 1) {
+            const project = matching[0];
+            const company = project.companyId && typeof project.companyId === 'object' ? project.companyId : null;
+            saveTenantContext({
+              companyId: String(company?._id || project.companyId || ''),
+              projectId: String(project._id),
+              role: String(project.myProjectRole || resolved[0]).toLowerCase(),
+              companyName: company?.name,
+              projectName: project.name,
+              projectCode: project.code,
+              department: project.department,
+              isSuperManager: Boolean(project.isSuperManager)
+            });
+            setSingleDestination(singleRoleDestination(resolved[0]));
+          } else if (matching.length > 1) {
+            setSingleDestination(`/admin/projects?role=${resolved[0]}`);
+          }
+        }
+
+        setRoles(resolved.length > 0 ? resolved : fallbackRoles(user));
       } catch {
         if (!cancelled) setRoles(fallbackRoles(user));
       }
@@ -105,7 +133,7 @@ export default function PortalSelectionPage() {
 
   // Single-role users pass straight through to their portal.
   if (roles.length === 1) {
-    navigate(singleRoleDestination(roles[0]), { replace: true });
+    navigate(singleDestination || singleRoleDestination(roles[0]), { replace: true });
     return null;
   }
 
