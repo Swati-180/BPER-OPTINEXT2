@@ -55,6 +55,7 @@ function SuperManagerInviteStep({ data, onChanged }: {
   const invites = data.superManagerInvites || [];
   const current = invites[0];
   const step = data.onboarding.steps.superManagerInvite;
+  const reduceMotion = useReducedMotion() ?? false;
 
   const [name, setName] = useState(current?.name || '');
   const [email, setEmail] = useState(current?.email || '');
@@ -123,19 +124,47 @@ function SuperManagerInviteStep({ data, onChanged }: {
         </p>
       </div>
 
-      {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          <AlertCircle size={16} className="mt-0.5 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-      {notice && (
-        <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-          <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
-          <span>{notice}</span>
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {error && (
+          <motion.div
+            key="sm-error"
+            initial={{ opacity: 0, y: reduceMotion ? 0 : 8, height: 0 }}
+            animate={{ opacity: 1, y: 0, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+            className="flex items-start gap-2 overflow-hidden rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
+            <AlertCircle size={16} className="mt-0.5 shrink-0" />
+            <span>{error}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence initial={false}>
+        {notice && (
+          <motion.div
+            key="sm-notice"
+            initial={{ opacity: 0, y: reduceMotion ? 0 : 8, height: 0 }}
+            animate={{ opacity: 1, y: 0, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+            className="flex items-start gap-2 overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"
+          >
+            <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
+            <span>{notice}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={current ? `invite-${current._id}` : 'form'}
+          layout
+          initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, height: 0 }}
+          transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+          className="overflow-hidden"
+        >
       {current ? (
         <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -245,6 +274,8 @@ function SuperManagerInviteStep({ data, onChanged }: {
           </div>
         </div>
       )}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }
