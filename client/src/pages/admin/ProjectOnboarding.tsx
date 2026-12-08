@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle, ArrowLeft, ArrowRight, Check, CheckCircle2, Clock, Layers,
   Loader2, Mail, RefreshCw, ShieldCheck, UserPlus, Users, XCircle
@@ -281,6 +281,31 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
   const [finishError, setFinishError] = useState<string | null>(null);
   const doneCount = STEP_META.filter(step => isStepDone(data, step.key)).length;
   const activeDone = isStepDone(data, STEP_META[active].key);
+  const smInviteStatus = data.onboarding.steps.superManagerInvite.status;
+
+  // An invited (but not yet accepted) Super Manager does not block drafting:
+  // Page 2 is reachable, only submit-for-review waits for acceptance. Page 3
+  // unlocks once the mandatory process step is approved. Completed steps are
+  // always revisitable.
+  const canReachStep = (index: number) => {
+    if (index === 0) return true;
+    if (index === 1) {
+      return smInviteStatus !== 'not_started'
+        || isStepDone(data, 'processSelection')
+        || isStepDone(data, 'teamInvites');
+    }
+    return isStepDone(data, 'processSelection') || isStepDone(data, 'teamInvites');
+  };
+  const canAdvance = active < STEP_META.length - 1
+    && (activeDone || (active === 0 && smInviteStatus === 'invited'));
+
+  // Keep shared project status fresh (e.g. Super Manager acceptance, another
+  // admin's progress) without a manual reload.
+  useEffect(() => {
+    if (data.onboarding.ready || data.onboarding.completed) return;
+    const timer = window.setInterval(onChanged, 8000);
+    return () => window.clearInterval(timer);
+  }, [data.onboarding.ready, data.onboarding.completed, onChanged]);
 
   const finish = async () => {
     if (!tenant?.projectId) return;
@@ -332,7 +357,7 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
         <div className="mt-8 grid gap-3 sm:grid-cols-3">
           {STEP_META.map((step, index) => {
             const done = isStepDone(data, step.key);
-            const reachable = index <= firstIncompleteIndex || done;
+            const reachable = canReachStep(index) || done;
             const StepIcon = step.icon;
             return (
               <button
@@ -389,7 +414,7 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
             <ArrowLeft size={15} /> Back
           </button>
           <div className="flex items-center gap-3">
-            {activeDone && active < STEP_META.length - 1 && (
+            {canAdvance && (
               <button
                 type="button"
                 onClick={() => setActive(i => Math.min(i + 1, STEP_META.length - 1))}

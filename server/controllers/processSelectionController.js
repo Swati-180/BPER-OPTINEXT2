@@ -11,9 +11,11 @@ function actorIdFrom(req) {
 }
 
 function scopeFrom(req) {
+  // Admin routes set req.project via requireProjectAdmin; the Super Manager
+  // send-back route only resolves tenant scope, so fall back to it.
   return {
-    companyId: req.project.companyId,
-    projectId: req.project._id
+    companyId: req.project?.companyId || req.tenantScope?.companyId,
+    projectId: req.project?._id || req.tenantScope?.projectId
   };
 }
 
@@ -96,10 +98,10 @@ async function notifyReviewers({ scope, req, action, submittedBy, note = '' }) {
   }
 }
 
-function respond(res, message, selection) {
+async function respond(res, message, selection) {
   return res.status(200).json({
     message,
-    processSelection: onboardingService.serializeSelection(selection)
+    processSelection: await onboardingService.serializeSelectionDetailed(selection)
   });
 }
 

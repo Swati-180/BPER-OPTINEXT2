@@ -20,6 +20,7 @@ const {
   approveSelection
 } = require('../controllers/processSelectionController');
 const { requireProjectSuperManager } = require('../middleware/tenantAuth');
+const { getProjectProcessSelection } = require('../controllers/onboardingController');
 
 function mockRes() {
   return {
@@ -136,7 +137,9 @@ async function run() {
       { majorProcess: 'Finance', process: 'Accounts Payable', subProcesses: ['Invoice review'], activities: ['Verify invoice'] }
     ];
     const sentBack = mockRes();
-    await sendBackForChanges(makeReq(smUser, project, { items: edited, note: 'Replace the second process.' }), sentBack);
+    // Real SM route has no req.project (tenant scope only) — exercise that path.
+    const smRouteReq = { ...makeReq(smUser, project, { items: edited, note: 'Replace the second process.' }), project: undefined };
+    await sendBackForChanges(smRouteReq, sentBack);
     assert.strictEqual(sentBack.statusCode, 200, `Send-back failed: ${JSON.stringify(sentBack.body)}`);
     assert.strictEqual(sentBack.body.processSelection.status, 'changes_requested');
     assert.strictEqual(sentBack.body.processSelection.items[1].process, 'Accounts Payable');
@@ -186,7 +189,22 @@ async function run() {
     await approveSelection(makeReq(adminUser, project, {}), again);
     assert.strictEqual(again.statusCode, 409);
 
-    // 10. Another project is untouched.
+    // 10. Super Manager can read the selection via tenant scope only (review route),
+    //     and history entries carry readable actor names for the UI timeline.
+    const reviewRead = mockRes();
+    await getProjectProcessSelection({
+      user: smUser,
+      project: undefined,
+      tenantScope: { companyId: company._id, projectId: project._id },
+      params: { id: String(project._id) }
+    }, reviewRead);
+    assert.strictEqual(reviewRead.statusCode, 200, `SM review read failed: ${JSON.stringify(reviewRead.body)}`);
+    assert.strictEqual(reviewRead.body.processSelection.status, 'approved');
+    const lastHistory = reviewRead.body.processSelection.history.at(-1);
+    assert.strictEqual(lastHistory.action, 'approved');
+    assert.strictEqual(lastHistory.actorName, 'PA');
+
+    // 11. Another project is untouched.
     const other = await onboardingService.getSelection({ companyId: company._id, projectId: otherProject._id });
     assert.strictEqual(other.status, 'draft');
     assert.deepStrictEqual(other.items, []);

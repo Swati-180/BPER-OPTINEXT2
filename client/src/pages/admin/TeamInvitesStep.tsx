@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertCircle, CheckCircle2, Clock, Loader2, RefreshCw, Users
 } from 'lucide-react';
@@ -21,14 +21,8 @@ export default function TeamInvitesStep({ data, onChanged }: {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Invite actions happen inside the embedded invite pages; poll the shared
-  // project status so Finish unlocks as soon as an invitation is created.
-  useEffect(() => {
-    if (done || !projectId) return;
-    const timer = window.setInterval(onChanged, 8000);
-    return () => window.clearInterval(timer);
-  }, [done, projectId, onChanged]);
-
+  // The onboarding shell polls shared status every 8s, so Finish unlocks as
+  // soon as an invitation created here completes this step.
   const skip = async () => {
     if (!projectId) return;
     setBusy(true);

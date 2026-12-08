@@ -8,9 +8,11 @@ function actorIdFrom(req) {
 }
 
 function scopeFrom(req) {
+  // Admin routes set req.project via requireProjectAdmin; Super Manager routes
+  // only resolve tenant scope, so fall back to req.tenantScope.
   return {
-    companyId: req.project.companyId,
-    projectId: req.project._id
+    companyId: req.project?.companyId || req.tenantScope?.companyId,
+    projectId: req.project?._id || req.tenantScope?.projectId
   };
 }
 
@@ -56,7 +58,7 @@ async function getProjectOnboarding(req, res) {
 
     return res.status(200).json({
       onboarding: onboardingService.serializeOnboarding(onboarding),
-      processSelection: onboardingService.serializeSelection(selection),
+      processSelection: await onboardingService.serializeSelectionDetailed(selection),
       superManagerInvites: smInvites.map(serializeSuperManagerInvite),
       canInviteSuperManager: smInvites.length === 0
     });
@@ -72,7 +74,9 @@ async function getProjectOnboarding(req, res) {
 async function getProjectProcessSelection(req, res) {
   try {
     const selection = await onboardingService.getSelection(scopeFrom(req));
-    return res.status(200).json({ processSelection: onboardingService.serializeSelection(selection) });
+    return res.status(200).json({
+      processSelection: await onboardingService.serializeSelectionDetailed(selection)
+    });
   } catch (err) {
     console.error('getProjectProcessSelection error:', err);
     return res.status(500).json({ message: 'Unable to load the project process selection.', error: err.message });

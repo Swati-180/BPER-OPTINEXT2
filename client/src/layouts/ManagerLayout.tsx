@@ -86,6 +86,24 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
       }
 
       if (!isAdminRoute) {
+        // Keep the Super Manager flag fresh on the manager portal too, so the
+        // Process Review entry appears even when arriving by direct URL.
+        const currentCtx = loadTenantContext();
+        if (currentCtx?.projectId && String(user.role || '').toLowerCase() === 'manager' && !cancelled) {
+          try {
+            const res = await apiFetch('/projects/my');
+            if (res.ok) {
+              const payload = await res.json();
+              const list: any[] = Array.isArray(payload?.projects) ? payload.projects : [];
+              const matched = list.find(p => String(p._id) === String(currentCtx.projectId));
+              if (matched && Boolean(matched.isSuperManager) !== Boolean(currentCtx.isSuperManager)) {
+                saveTenantContext({ ...currentCtx, isSuperManager: Boolean(matched.isSuperManager) });
+              }
+            }
+          } catch {
+            // Keep the existing tenant context; hub selection already saved the flag.
+          }
+        }
         if (!cancelled) {
           setProjectAccessDeniedMsg(null);
           setIsValidatingTenant(false);

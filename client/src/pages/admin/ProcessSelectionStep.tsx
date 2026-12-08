@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers,
-  Loader2, Send, ShieldCheck
+  Loader2, RefreshCw, Send, ShieldCheck
 } from 'lucide-react';
 import { apiFetch, getTaxonomyProcesses } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
+import ProcessSelectionTimeline from '../../components/ProcessSelectionTimeline';
 import type { ProcessSelectionItem, ProjectOnboardingData } from '../../components/AdminOnboardingGate';
 
 interface TaxonomyRow {
@@ -197,6 +198,13 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
               ? 'Super Manager invitation is still awaiting acceptance. You can approve directly for now.'
               : 'No Super Manager is active for this project. You can approve the list directly.'}
         </span>
+        <button
+          type="button"
+          onClick={onChanged}
+          className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+        >
+          <RefreshCw size={13} /> Refresh status
+        </button>
       </div>
 
       {status === 'approved' && (
@@ -334,6 +342,8 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
           </p>
         </div>
       </div>
+
+      <ProcessSelectionTimeline history={selection.history} />
     </div>
   );
 }

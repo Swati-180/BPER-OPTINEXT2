@@ -1,5 +1,7 @@
+const mongoose = require('mongoose');
 const ProjectOnboarding = require('../models/ProjectOnboarding');
 const ProjectProcessSelection = require('../models/ProjectProcessSelection');
+const User = require('../models/User');
 
 /**
  * Step definitions shared by the auto-detection hooks added in later onboarding
@@ -187,6 +189,34 @@ function serializeSelection(doc) {
   };
 }
 
+/**
+ * Like serializeSelection, but resolves history actor names/emails so the
+ * review timeline is readable in the UI. No schema change — lookup only.
+ */
+async function serializeSelectionDetailed(doc) {
+  const base = serializeSelection(doc);
+  if (!base) return null;
+
+  const actorIds = [...new Set(
+    (base.history || [])
+      .map(entry => entry?.actorId ? String(entry.actorId) : '')
+      .filter(id => id && mongoose.Types.ObjectId.isValid(id))
+  )];
+  if (actorIds.length === 0) return base;
+
+  const users = await User.find({ _id: { $in: actorIds } }).select('name email').lean();
+  const byId = new Map(users.map(user => [String(user._id), user]));
+  base.history = (base.history || []).map(entry => {
+    const actor = entry?.actorId ? byId.get(String(entry.actorId)) : null;
+    return {
+      ...entry,
+      actorName: actor?.name || null,
+      actorEmail: actor?.email || null
+    };
+  });
+  return base;
+}
+
 module.exports = {
   STEP_DEFS,
   getOrCreateOnboarding,
@@ -196,5 +226,6 @@ module.exports = {
   completeIfReady,
   serializeOnboarding,
   serializeSelection,
+  serializeSelectionDetailed,
   isReady
 };

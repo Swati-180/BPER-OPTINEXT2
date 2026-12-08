@@ -6,6 +6,7 @@ import {
 import { apiFetch } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
 import type { ProcessSelectionItem } from '../../components/AdminOnboardingGate';
+import ProcessSelectionTimeline, { type ProcessSelectionHistoryEntry } from '../../components/ProcessSelectionTimeline';
 
 function parseList(value: string) {
   return value.split(',').map(part => part.trim()).filter(Boolean);
@@ -15,6 +16,7 @@ export default function ProcessReview() {
   const tenant = loadTenantContext();
   const projectId = tenant?.projectId;
   const [items, setItems] = useState<ProcessSelectionItem[]>([]);
+  const [history, setHistory] = useState<ProcessSelectionHistoryEntry[]>([]);
   const [status, setStatus] = useState<string>('draft');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -32,7 +34,7 @@ export default function ProcessReview() {
     }
     let cancelled = false;
     setLoading(true);
-    apiFetch(`/projects/${projectId}/process-selection`)
+    apiFetch(`/projects/${projectId}/process-selection/review`)
       .then(async res => {
         if (!res.ok) throw new Error(`Unable to load the process list (${res.status})`);
         return res.json();
@@ -41,6 +43,7 @@ export default function ProcessReview() {
         if (cancelled) return;
         const selection = payload.processSelection || {};
         setItems(Array.isArray(selection.items) ? selection.items : []);
+        setHistory(Array.isArray(selection.history) ? selection.history : []);
         setStatus(String(selection.status || 'draft'));
         setLoading(false);
       })
@@ -116,6 +119,9 @@ export default function ProcessReview() {
       }
       const payload = await res.json();
       setStatus(String(payload.processSelection?.status || 'changes_requested'));
+      if (Array.isArray(payload.processSelection?.history)) {
+        setHistory(payload.processSelection.history);
+      }
       setNotice('Process list sent back to the admin with your changes.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to send the process list back.');
@@ -231,6 +237,8 @@ export default function ProcessReview() {
           </button>
         </div>
       )}
+
+      <ProcessSelectionTimeline history={history} />
     </div>
   );
 }

@@ -28,7 +28,14 @@ export interface ProjectOnboardingData {
   processSelection: {
     status: string;
     items: ProcessSelectionItem[];
-    history: Array<{ action: string; note?: string; actorId?: string | null; at?: string }>;
+    history: Array<{
+      action: string;
+      note?: string;
+      actorId?: string | null;
+      actorName?: string | null;
+      actorEmail?: string | null;
+      at?: string;
+    }>;
     submittedBy?: string | null;
     reviewedBy?: string | null;
     approvedAt?: string | null;
