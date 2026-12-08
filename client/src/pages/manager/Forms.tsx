@@ -23,6 +23,23 @@ type PendingUserApproval = {
 
 const initialPendingUserApprovals: PendingUserApproval[] = [];
 
+const EFFECTIVE_ROLE_LABELS: Record<string, string> = {
+	company_admin: 'Company Admin',
+	project_admin: 'Project Admin',
+	super_manager: 'Super Manager',
+	manager: 'Manager',
+	employee: 'Employee',
+};
+
+// Privileges derive from memberships; the preserved global role must not make
+// a promoted Company/Project Admin look like a pending plain employee.
+function effectiveRoleOf(u: any): string {
+	const raw = String(u?.effectiveRole || '').toLowerCase();
+	if (raw) return raw;
+	const global = String(u?.role || 'employee').toLowerCase();
+	return global === 'admin' ? 'company_admin' : global;
+}
+
 function reviewBadgeClass(status: BperSubmissionRecord['status']) {
 	if (status === 'Approved') return 'border-emerald-200 bg-emerald-100 text-emerald-800';
 	if (status === 'Changes Requested') return 'border-amber-300 bg-amber-100 text-amber-800';
@@ -107,13 +124,13 @@ export default function FormsPage() {
 							const users = await usersRes.json().catch(() => []);
 							const rawList = Array.isArray(users) ? users : (users.users || users.data || []);
 							const pending = rawList.filter((u: any) =>
-								u.role === 'employee' && u.formAccessGranted === false
+								effectiveRoleOf(u) === 'employee' && u.formAccessGranted === false
 							);
 							setPendingUserApprovals(pending.map((u: any) => ({
 								id: u._id,
 								name: u.name,
 								email: u.email,
-								role: u.role,
+								role: EFFECTIVE_ROLE_LABELS[effectiveRoleOf(u)] || u.role,
 								requestedRole: 'Employee'
 							})));
 						}
