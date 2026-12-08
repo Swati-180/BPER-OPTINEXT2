@@ -85,6 +85,8 @@ export default function ProcessReview() {
     }
     setSelectedProcesses(processKeys);
     setLeaves(leafMap);
+    // Open the paths the admin selected by default (others stay collapsed).
+    setExpanded(Object.fromEntries([...new Set(items.map(item => item.majorProcess))].map(major => [major, true])));
   }, [selectionLoaded, items]);
 
   useEffect(() => {
