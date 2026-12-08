@@ -18,7 +18,9 @@ const {
 const {
   getProjectOnboarding,
   getProjectProcessSelection,
-  completeProjectOnboarding
+  completeProjectOnboarding,
+  skipSuperManagerInvite,
+  releaseSuperManager
 } = require('../controllers/onboardingController');
 
 // List authorized projects for current user (Company Admin, Manager, etc.)
@@ -31,6 +33,8 @@ router.post('/', verifyToken, requireProjectCreationPermission, createProject);
 router.get('/:id/onboarding', verifyToken, requireProjectAdmin, getProjectOnboarding);
 router.get('/:id/process-selection', verifyToken, requireProjectAdmin, getProjectProcessSelection);
 router.post('/:id/onboarding/complete', verifyToken, requireProjectAdmin, completeProjectOnboarding);
+router.post('/:id/onboarding/super-manager/skip', verifyToken, requireProjectAdmin, skipSuperManagerInvite);
+router.post('/:id/onboarding/super-manager/release', verifyToken, requireProjectAdmin, releaseSuperManager);
 
 // Get project details
 router.get('/:id', verifyToken, requireProjectAdmin, getProjectById);

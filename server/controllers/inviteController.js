@@ -13,6 +13,7 @@ const {
   buildExpiryDate,
   formatExpiryLabel
 } = require('../utils/inviteExpiry');
+const onboardingService = require('../services/onboardingService');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3001';
 
@@ -31,6 +32,22 @@ function inviteRoleLabel(role) {
   if (role === 'super_manager') return 'Super Manager';
   if (role === 'company_admin') return 'Company Admin';
   return String(role || '').replace(/_/g, ' ');
+}
+
+// Onboarding allows exactly one Super Manager per project. Pending or accepted
+// invitations occupy the slot; revoked/expired/replaced ones do not.
+function activeSuperManagerInviteFilter({ companyId, projectIds }) {
+  if (!projectIds || projectIds.length === 0) return null;
+  const filter = {
+    role: 'super_manager',
+    registrationStatus: { $nin: ['revoked', 'expired', 'registration_failed'] },
+    $or: [
+      { projectId: { $in: projectIds } },
+      { projectIds: { $in: projectIds } }
+    ]
+  };
+  if (companyId) filter.companyId = companyId;
+  return filter;
 }
 
 // Archive the prior lifecycle of an existing invite document and reset it in place
@@ -282,6 +299,21 @@ const createEnterpriseInvite = async (req, res) => {
       });
     }
 
+    if (cleanRole === 'super_manager') {
+      const smFilter = activeSuperManagerInviteFilter({
+        companyId: targetCompanyId,
+        projectIds: targetProjectIds
+      });
+      if (smFilter) {
+        const existingSM = await EmployeeInvite.findOne(smFilter).sort({ createdAt: -1 });
+        if (existingSM && String(existingSM._id) !== String(scopedExistingInvite?._id)) {
+          return res.status(409).json({
+            message: 'This project already has a Super Manager invitation or an active Super Manager. Revoke or replace it before inviting another.'
+          });
+        }
+      }
+    }
+
     // Generate secure cryptographic token
     const rawToken = generateSecureToken();
     const tokenSha256 = hashToken(rawToken);
@@ -370,6 +402,25 @@ const createEnterpriseInvite = async (req, res) => {
         });
       }
       throw err;
+    }
+
+    // Onboarding: an invitation makes the Super Manager step "invited" (not yet
+    // terminal). Acceptance/skip completes it; revoke/release resets it.
+    if (cleanRole === 'super_manager' && targetCompanyId) {
+      for (const pid of targetProjectIds) {
+        if (!pid) continue;
+        try {
+          await onboardingService.markStep({
+            companyId: targetCompanyId,
+            projectId: pid,
+            step: 'superManagerInvite',
+            status: 'invited',
+            metadata: { inviteId: newInvite._id }
+          });
+        } catch (onboardingErr) {
+          console.error('Unable to mark Super Manager invite step:', onboardingErr);
+        }
+      }
     }
 
     // Record Audit Log (Phase 8)
@@ -688,6 +739,20 @@ const revokeInvite = async (req, res) => {
     // Invalidate token hash so it cannot be used
     invite.tokenHash = null;
     await invite.save();
+
+    // A revoked Super Manager invite frees the project's single SM slot and
+    // reopens the onboarding step so a replacement can be invited.
+    if (invite.role === 'super_manager' && invite.companyId && invite.projectId) {
+      try {
+        await onboardingService.resetStep({
+          companyId: invite.companyId,
+          projectId: invite.projectId,
+          step: 'superManagerInvite'
+        });
+      } catch (onboardingErr) {
+        console.error('Unable to reset Super Manager invite step:', onboardingErr);
+      }
+    }
 
     await AuditLog.create({
       actor: {
@@ -1305,6 +1370,25 @@ const registerViaInvite = async (req, res) => {
     });
     invite.tokenHash = null;
     await invite.save();
+
+    // Onboarding: accepting a Super Manager invitation completes that step for
+    // the project. Bookkeeping failures must never fail the registration itself.
+    if (assignedRole === 'super_manager' && invite.companyId) {
+      for (const pid of targetProjectIds) {
+        if (!pid) continue;
+        try {
+          await onboardingService.markStep({
+            companyId: invite.companyId,
+            projectId: pid,
+            step: 'superManagerInvite',
+            status: 'accepted',
+            metadata: { inviteId: invite._id }
+          });
+        } catch (onboardingErr) {
+          console.error('Unable to mark Super Manager acceptance step:', onboardingErr);
+        }
+      }
+    }
 
     // Audit Logging
     await AuditLog.create({

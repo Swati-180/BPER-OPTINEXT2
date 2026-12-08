@@ -111,6 +111,25 @@ async function markStep({ companyId, projectId, step, status, metadata = {} }) {
 }
 
 /**
+ * Reopens a step (e.g. when a Super Manager invite is revoked or replaced).
+ * Completed onboarding is never reopened.
+ */
+async function resetStep({ companyId, projectId, step }) {
+  if (!STEP_DEFS[step]) throw new Error(`Unknown onboarding step: ${step}`);
+  return ProjectOnboarding.findOneAndUpdate(
+    { companyId, projectId, status: 'in_progress' },
+    {
+      $set: {
+        [`${step}.status`]: 'not_started',
+        [`${step}.completedAt`]: null,
+        ...(step === 'superManagerInvite' ? { 'superManagerInvite.inviteId': null } : {})
+      }
+    },
+    { new: true }
+  );
+}
+
+/**
  * Completes onboarding only when every step is terminal. There is deliberately
  * no client endpoint to mark individual steps — those come from real actions.
  */
@@ -173,6 +192,7 @@ module.exports = {
   getOrCreateOnboarding,
   getSelection,
   markStep,
+  resetStep,
   completeIfReady,
   serializeOnboarding,
   serializeSelection,
