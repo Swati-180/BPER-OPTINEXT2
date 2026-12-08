@@ -207,29 +207,31 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
         </p>
       </div>
 
-      <div className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-sm ${
-        smAccepted
-          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-          : smStatus === 'invited'
-            ? 'border-amber-200 bg-amber-50 text-amber-800'
-            : 'border-slate-200 bg-slate-50 text-slate-600'
-      }`}>
-        {smAccepted ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <Clock size={16} className="mt-0.5 shrink-0" />}
-        <span>
-          {smAccepted
-            ? 'A Super Manager has accepted — you can send this list for review.'
+      {status !== 'approved' && (
+        <div className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-sm ${
+          smAccepted
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
             : smStatus === 'invited'
-              ? 'Super Manager invitation is still awaiting acceptance. You can approve directly for now.'
-              : 'No Super Manager is active for this project. You can approve the list directly.'}
-        </span>
-        <button
-          type="button"
-          onClick={onChanged}
-          className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-        >
-          <RefreshCw size={13} /> Refresh status
-        </button>
-      </div>
+              ? 'border-amber-200 bg-amber-50 text-amber-800'
+              : 'border-slate-200 bg-slate-50 text-slate-600'
+        }`}>
+          {smAccepted ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <Clock size={16} className="mt-0.5 shrink-0" />}
+          <span>
+            {smAccepted
+              ? 'A Super Manager has accepted — you can send this list for review.'
+              : smStatus === 'invited'
+                ? 'Super Manager invitation is still awaiting acceptance. You can approve directly for now.'
+                : 'No Super Manager is active for this project. You can approve the list directly.'}
+          </span>
+          <button
+            type="button"
+            onClick={onChanged}
+            className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+          >
+            <RefreshCw size={13} /> Refresh status
+          </button>
+        </div>
+      )}
 
       {status === 'approved' && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
