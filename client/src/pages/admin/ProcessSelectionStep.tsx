@@ -379,7 +379,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
             >
               {busy === 'draft' ? <Loader2 size={14} className="mx-auto animate-spin" /> : 'Save draft'}
             </button>
-            {!locked && status !== 'sm_approved' && (
+            {!locked && (
               <button
                 type="button"
                 disabled={busy !== null || !smAccepted || items.length === 0}
