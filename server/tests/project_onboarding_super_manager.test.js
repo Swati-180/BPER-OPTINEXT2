@@ -11,6 +11,7 @@ const User = require('../models/User');
 const CompanyMembership = require('../models/CompanyMembership');
 const UserProjectMembership = require('../models/UserProjectMembership');
 const EmployeeInvite = require('../models/EmployeeInvite');
+const ProjectOnboarding = require('../models/ProjectOnboarding');
 const onboardingService = require('../services/onboardingService');
 const {
   createEnterpriseInvite,
@@ -144,6 +145,44 @@ async function run() {
     const smProjectEntry = smProjectsRes.body.projects.find(p => String(p._id) === String(projectB._id));
     assert.strictEqual(smProjectEntry.isSuperManager, true);
     assert.strictEqual(smProjectEntry.myProjectRole, 'manager');
+
+    // 6b. Stale completedAt on a non-terminal step must not block acceptance,
+    //     and GET onboarding reconciles a stuck step from the registered invite.
+    await ProjectOnboarding.findOneAndUpdate(
+      { projectId: projectB._id },
+      { $set: { 'superManagerInvite.status': 'invited', 'superManagerInvite.completedAt': new Date('2026-01-01T00:00:00Z') } }
+    );
+    state = await onboardingFor(projectB, admin);
+    assert.strictEqual(state.onboarding.steps.superManagerInvite.status, 'accepted',
+      'GET onboarding should reconcile a stuck invited step from the registered invite');
+    assert.ok(new Date(state.onboarding.steps.superManagerInvite.completedAt) > new Date('2026-01-01T00:00:00Z'));
+    // Accepted is never overwritten back to invited by a stray markStep.
+    await onboardingService.markStep({
+      companyId: company._id, projectId: projectB._id,
+      step: 'superManagerInvite', status: 'invited'
+    });
+    const afterStray = await onboardingService.getOrCreateOnboarding({ companyId: company._id, projectId: projectB._id });
+    assert.strictEqual(afterStray.superManagerInvite.status, 'accepted');
+
+    // Skipped step reopened by a new invitation, then accepted even with a
+    // stale completedAt present (the original stuck-at-invited corruption).
+    const lateInvite = await inviteSM(projectA, admin, 'sm-onb-late@test.com');
+    assert.strictEqual(lateInvite.statusCode, 201, `Late SM invite failed: ${JSON.stringify(lateInvite.body)}`);
+    state = await onboardingFor(projectA, admin);
+    assert.strictEqual(state.onboarding.steps.superManagerInvite.status, 'invited');
+    assert.strictEqual(state.onboarding.steps.superManagerInvite.completedAt, null);
+    await ProjectOnboarding.findOneAndUpdate(
+      { projectId: projectA._id },
+      { $set: { 'superManagerInvite.completedAt': new Date() } }
+    );
+    const lateRegister = mockRes();
+    await registerViaInvite({
+      params: { token: lateInvite.body.inviteToken },
+      body: { password: 'strongpass123' }
+    }, lateRegister);
+    assert.strictEqual(lateRegister.statusCode, 200, `Late registration failed: ${JSON.stringify(lateRegister.body)}`);
+    state = await onboardingFor(projectA, admin);
+    assert.strictEqual(state.onboarding.steps.superManagerInvite.status, 'accepted');
 
     // 7. Release revokes access and reopens the slot for a replacement.
     const release = mockRes();

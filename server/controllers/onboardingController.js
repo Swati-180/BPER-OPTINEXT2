@@ -50,11 +50,24 @@ function serializeSuperManagerInvite(invite) {
 async function getProjectOnboarding(req, res) {
   try {
     const scope = scopeFrom(req);
-    const [onboarding, selection, smInvites] = await Promise.all([
+    let [onboarding, selection, smInvites] = await Promise.all([
       onboardingService.getOrCreateOnboarding(scope),
       onboardingService.getSelection(scope),
       activeSuperManagerInvites(scope)
     ]);
+
+    // Self-heal stuck steps: a registered Super Manager invite is ground
+    // truth, even if the acceptance-time step update was missed.
+    const registeredInvite = smInvites.find(invite => invite.registrationStatus === 'registered');
+    if (registeredInvite && onboarding.superManagerInvite?.status !== 'accepted') {
+      const updated = await onboardingService.markStep({
+        ...scope,
+        step: 'superManagerInvite',
+        status: 'accepted',
+        metadata: { inviteId: registeredInvite._id }
+      });
+      if (updated) onboarding = updated;
+    }
 
     return res.status(200).json({
       onboarding: onboardingService.serializeOnboarding(onboarding),

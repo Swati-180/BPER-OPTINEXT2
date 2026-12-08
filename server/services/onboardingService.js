@@ -93,14 +93,29 @@ async function markStep({ companyId, projectId, step, status, metadata = {} }) {
 
   const current = await getOrCreateOnboarding({ companyId, projectId });
   if (current.status === 'completed') return current;
-  if (isTerminal(step, status) && current[step] && current[step].completedAt) {
-    return current; // Already terminal — never reopen or overwrite a finished step.
+
+  // Transitions are decided by the current STATUS, never by completedAt
+  // presence: a stale completedAt on a non-terminal step must not block the
+  // real action (e.g. invite acceptance) from advancing the step.
+  const currentStatus = current[step]?.status;
+  if (currentStatus === status) return current;
+  const currentTerminal = isTerminal(step, currentStatus);
+  const nextTerminal = isTerminal(step, status);
+  if (currentTerminal && !nextTerminal) {
+    // Never reopen a finished step via markStep — except a skipped Super
+    // Manager step explicitly reopened by sending a new invitation.
+    const reopenByNewInvite = step === 'superManagerInvite' && currentStatus === 'skipped' && status === 'invited';
+    if (!reopenByNewInvite) return current;
+  }
+  if (currentTerminal && nextTerminal) {
+    // First terminal wins — except Super Manager: skipped -> accepted is a
+    // stronger truth, and accepted is never overwritten.
+    if (step !== 'superManagerInvite' || currentStatus === 'accepted') return current;
   }
 
   const update = { $set: { [`${step}.status`]: status } };
-  if (isTerminal(step, status)) {
-    update.$set[`${step}.completedAt`] = new Date();
-  }
+  // Keep the invariant: only terminal steps carry a completedAt.
+  update.$set[`${step}.completedAt`] = nextTerminal ? new Date() : null;
   if (step === 'superManagerInvite' && metadata.inviteId) {
     update.$set['superManagerInvite.inviteId'] = metadata.inviteId;
   }
