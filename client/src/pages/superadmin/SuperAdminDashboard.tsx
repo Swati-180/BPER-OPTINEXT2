@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Building2,
   FolderKanban,
@@ -272,6 +273,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [companySearchQuery, setCompanySearchQuery] = useState('');
   const [includeArchived, setIncludeArchived] = useState(false);
   const [companyPage, setCompanyPage] = useState(1);
+  const reduceMotion = useReducedMotion() ?? false;
 
   // Company Admins Search & Pagination
   const [showRevokedPas, setShowRevokedPas] = useState(false);
@@ -2310,11 +2312,20 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100">
+                    <AnimatePresence initial={false}>
                     {paginatedCompanies.map(c => {
                       const projCount = stats?.projectCountsMap[c._id] ?? 0;
                       const adminCount = stats?.adminCountsMap[c._id] ?? 0;
                       return (
-                        <div key={c._id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors">
+                        <motion.div
+                          key={c._id}
+                          layout
+                          initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 overflow-hidden hover:bg-slate-50 transition-colors"
+                        >
                           <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 font-bold flex items-center justify-center text-xs shrink-0">
                               {c.name.charAt(0)}
@@ -2367,9 +2378,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                               <ChevronRight className="w-3.5 h-3.5" />
                             </Button>
                           </div>
-                        </div>
+                        </motion.div>
                       );
                     })}
+                    </AnimatePresence>
                   </div>
                 )}
 
@@ -2457,8 +2469,17 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 </div>
               ) : (
                 <div className="space-y-4">
+                  <AnimatePresence initial={false}>
                   {allCompanyProjects.map(({ company, projects }) => (
-                    <div key={company._id} className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                    <motion.div
+                      key={company._id}
+                      layout
+                      initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+                      className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden"
+                    >
                       <div className="p-4 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5">
                           <Building2 className="w-4 h-4 text-[#165BAA]" />
@@ -2508,8 +2529,17 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         </div>
                       ) : (
                         <div className="divide-y divide-slate-100">
+                          <AnimatePresence initial={false}>
                           {projects.map(p => (
-                            <div key={p._id} className="p-4 flex items-center justify-between gap-4 text-xs hover:bg-slate-50/70">
+                            <motion.div
+                              key={p._id}
+                              layout
+                              initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+                              className="p-4 flex items-center justify-between gap-4 overflow-hidden text-xs hover:bg-slate-50/70"
+                            >
                               <div>
                                 <div className="flex items-center gap-2">
                                   <span className="font-bold text-slate-900">{p.name}</span>
@@ -2557,12 +2587,14 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                   Launch Workspace
                                 </Button>
                               </div>
-                            </div>
+                            </motion.div>
                           ))}
+                          </AnimatePresence>
                         </div>
                       )}
-                    </div>
+                    </motion.div>
                   ))}
+                  </AnimatePresence>
                 </div>
               )}
             </div>
