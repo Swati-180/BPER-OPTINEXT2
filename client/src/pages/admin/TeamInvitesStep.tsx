@@ -1,50 +1,10 @@
 import { useState } from 'react';
-import {
-  AlertCircle, CheckCircle2, Loader2, Users
-} from 'lucide-react';
-import { apiFetch } from '../../lib/api';
-import { loadTenantContext } from '../../lib/authStorage';
+import { Users } from 'lucide-react';
 import EmployeeInvites from '../manager/EmployeeInvites';
 import ManagerInvites from '../manager/ManagerInvites';
-import type { ProjectOnboardingData } from '../../components/AdminOnboardingGate';
 
-export default function TeamInvitesStep({ data, onChanged }: {
-  data: ProjectOnboardingData;
-  onChanged: () => void;
-}) {
-  const tenant = loadTenantContext();
-  const projectId = tenant?.projectId;
-  const status = data.onboarding.steps.teamInvites.status;
-  const done = ['completed', 'skipped'].includes(status);
+export default function TeamInvitesStep() {
   const [tab, setTab] = useState<'employee' | 'manager'>('employee');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  // The onboarding shell polls shared status every 8s, so Finish unlocks as
-  // soon as an invitation created here completes this step.
-  const skip = async () => {
-    if (!projectId) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await apiFetch(`/projects/${projectId}/onboarding/team-invites/skip`, {
-        method: 'POST',
-        body: JSON.stringify({})
-      });
-      if (!res.ok) {
-        const payload = await res.json().catch(() => ({}));
-        throw new Error(payload?.message || `Request failed (${res.status})`);
-      }
-      setNotice('Team invites skipped.');
-      onChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to skip team invites.');
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <div className="space-y-5">
@@ -54,20 +14,9 @@ export default function TeamInvitesStep({ data, onChanged }: {
           <h2 className="text-lg font-semibold text-slate-900">Invite your team</h2>
         </div>
         <p className="mt-1 text-sm text-slate-600">
-          Optional. Invite managers and employees now, or skip this step — you can always invite people later.
+          Optional. Invite managers and employees now — you can always invite people later.
         </p>
       </div>
-
-      {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          <AlertCircle size={16} className="mt-0.5 shrink-0" /> {error}
-        </div>
-      )}
-      {notice && (
-        <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-          <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> {notice}
-        </div>
-      )}
 
       <div className="flex gap-2 border-b border-slate-200">
         {(['employee', 'manager'] as const).map(key => (
@@ -89,20 +38,6 @@ export default function TeamInvitesStep({ data, onChanged }: {
       <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-4">
         {tab === 'employee' ? <EmployeeInvites /> : <ManagerInvites />}
       </div>
-
-      {!done && (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={skip}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-          >
-            {busy ? <Loader2 size={15} className="animate-spin" /> : null}
-            Skip this step
-          </button>
-        </div>
-      )}
     </div>
   );
 }

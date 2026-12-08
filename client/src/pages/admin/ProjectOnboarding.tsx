@@ -415,7 +415,7 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
               onAdvanced={() => setActive(2)}
             />
           )}
-          {active === 2 && <TeamInvitesStep data={data} onChanged={onChanged} />}
+          {active === 2 && <TeamInvitesStep />}
         </div>
 
         {finishError && (
@@ -445,11 +445,6 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
             )}
             {active === STEP_META.length - 1 && (
               <>
-                <span className="hidden text-xs text-slate-500 sm:inline">
-                  {data.onboarding.ready
-                    ? 'All steps complete — you can finish onboarding.'
-                    : 'Finish unlocks when every step is complete.'}
-                </span>
                 <button
                   type="button"
                   disabled={!data.onboarding.ready || finishing}

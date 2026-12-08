@@ -40,9 +40,10 @@ async function run() {
     const skipProject = await Project.create({ companyId: company._id, name: 'Skip', code: 'SKIP', department: 'Finance & Accounting', createdBy: creatorId });
     const singleProject = await Project.create({ companyId: company._id, name: 'Single', code: 'SINGLE', department: 'Finance & Accounting', createdBy: creatorId });
     const bulkProject = await Project.create({ companyId: company._id, name: 'Bulk', code: 'BULK', department: 'Finance & Accounting', createdBy: creatorId });
+    const finishProject = await Project.create({ companyId: company._id, name: 'Finish', code: 'FINISH', department: 'Finance & Accounting', createdBy: creatorId });
 
     await CompanyMembership.create({ companyId: company._id, userId: admin._id, role: 'project_admin', isActive: true, createdBy: creatorId });
-    for (const project of [skipProject, singleProject, bulkProject]) {
+    for (const project of [skipProject, singleProject, bulkProject, finishProject]) {
       await UserProjectMembership.create({
         companyId: company._id, projectId: project._id, userId: admin._id,
         role: 'project_admin', isActive: true, createdBy: creatorId
@@ -101,7 +102,23 @@ async function run() {
     state = await onboardingService.getOrCreateOnboarding({ companyId: company._id, projectId: bulkProject._id });
     assert.strictEqual(state.teamInvites.status, 'completed');
 
-    // 4. GET exposes the shared step status to the onboarding UI.
+    // 4. Finishing with nobody invited implicitly skips the team step.
+    for (const key of ['superManagerInvite', 'processSelection']) {
+      await onboardingService.markStep({
+        companyId: company._id, projectId: finishProject._id,
+        step: key, status: key === 'processSelection' ? 'approved' : 'skipped'
+      });
+    }
+    state = await onboardingService.getOrCreateOnboarding({ companyId: company._id, projectId: finishProject._id });
+    assert.strictEqual(state.teamInvites.status, 'not_started');
+    const implicitDone = mockRes();
+    await completeProjectOnboarding({ project: finishProject, user: actor }, implicitDone);
+    assert.strictEqual(implicitDone.statusCode, 200, `Implicit-skip completion failed: ${JSON.stringify(implicitDone.body)}`);
+    assert.strictEqual(implicitDone.body.onboarding.completed, true);
+    assert.strictEqual(implicitDone.body.onboarding.steps.teamInvites.status, 'skipped');
+    assert.ok(implicitDone.body.onboarding.steps.teamInvites.completedAt);
+
+    // 5. GET exposes the shared step status to the onboarding UI.
     const read = mockRes();
     await getProjectOnboarding({ project: singleProject, user: actor }, read);
     assert.strictEqual(read.body.onboarding.steps.teamInvites.status, 'completed');
