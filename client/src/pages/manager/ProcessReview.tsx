@@ -1,15 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlertCircle, CheckCircle2, Clock, Layers, Loader2, Plus, Send, Trash2
+  AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers, Loader2, Send, Trash2
 } from 'lucide-react';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, getTaxonomyProcesses } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
 import type { ProcessSelectionItem } from '../../components/AdminOnboardingGate';
 import ProcessSelectionTimeline, { type ProcessSelectionHistoryEntry } from '../../components/ProcessSelectionTimeline';
 
-function parseList(value: string) {
-  return value.split(',').map(part => part.trim()).filter(Boolean);
+interface TaxonomyRow {
+  _id?: string;
+  majorProcess: string;
+  process: string;
+  subProcesses?: string[];
+  department?: string;
+}
+
+function keyOf(majorProcess: string, process: string) {
+  return `${majorProcess}::${process}`;
 }
 
 export default function ProcessReview() {
@@ -19,13 +27,21 @@ export default function ProcessReview() {
   const [history, setHistory] = useState<ProcessSelectionHistoryEntry[]>([]);
   const [status, setStatus] = useState<string>('draft');
   const [loading, setLoading] = useState(true);
+  const [selectionLoaded, setSelectionLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [note, setNote] = useState('');
-  const [newMajor, setNewMajor] = useState('');
-  const [newProcess, setNewProcess] = useState('');
-  const [newLeaves, setNewLeaves] = useState('');
+
+  const [catalog, setCatalog] = useState<TaxonomyRow[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [selectedProcesses, setSelectedProcesses] = useState<Set<string>>(() => new Set());
+  const [leaves, setLeaves] = useState<Record<string, Set<string>>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const initialised = useRef(false);
+
+  const editable = status === 'in_review';
 
   useEffect(() => {
     if (!tenant?.isSuperManager || !projectId) {
@@ -45,6 +61,7 @@ export default function ProcessReview() {
         setItems(Array.isArray(selection.items) ? selection.items : []);
         setHistory(Array.isArray(selection.history) ? selection.history : []);
         setStatus(String(selection.status || 'draft'));
+        setSelectionLoaded(true);
         setLoading(false);
       })
       .catch(err => {
@@ -54,6 +71,106 @@ export default function ProcessReview() {
       });
     return () => { cancelled = true; };
   }, [projectId, tenant?.isSuperManager]);
+
+  // Pre-check everything the admin selected (processes + sub-processes).
+  useEffect(() => {
+    if (!selectionLoaded || initialised.current) return;
+    initialised.current = true;
+    const processKeys = new Set<string>();
+    const leafMap: Record<string, Set<string>> = {};
+    for (const item of items) {
+      const key = keyOf(item.majorProcess, item.process);
+      processKeys.add(key);
+      leafMap[key] = new Set([...(item.subProcesses || []), ...(item.activities || [])]);
+    }
+    setSelectedProcesses(processKeys);
+    setLeaves(leafMap);
+  }, [selectionLoaded, items]);
+
+  useEffect(() => {
+    if (!tenant?.isSuperManager) return;
+    let cancelled = false;
+    setLoadingCatalog(true);
+    setCatalogError(null);
+    getTaxonomyProcesses(tenant?.department || 'All')
+      .then(rows => {
+        if (cancelled) return;
+        setCatalog(Array.isArray(rows) ? rows : []);
+        setLoadingCatalog(false);
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setCatalogError(err instanceof Error ? err.message : 'Unable to load the process catalog.');
+        setLoadingCatalog(false);
+      });
+    return () => { cancelled = true; };
+  }, [tenant?.department, tenant?.isSuperManager]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, TaxonomyRow[]>();
+    for (const row of catalog) {
+      const major = row.majorProcess || 'Other';
+      const list = map.get(major) || [];
+      list.push(row);
+      map.set(major, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [catalog]);
+
+  const catalogKeys = useMemo(
+    () => new Set(catalog.map(row => keyOf(row.majorProcess, row.process))),
+    [catalog]
+  );
+
+  // Selected items outside the catalog (e.g. previously hand-added processes)
+  // stay visible and removable instead of being silently preserved.
+  const customItems = items.filter(item => !catalogKeys.has(keyOf(item.majorProcess, item.process)));
+
+  const buildItems = (): ProcessSelectionItem[] => {
+    const built: ProcessSelectionItem[] = [];
+    const known = new Set<string>();
+    for (const row of catalog) {
+      const key = keyOf(row.majorProcess, row.process);
+      if (!selectedProcesses.has(key)) continue;
+      const selectedLeaves: string[] = Array.from<string>(leaves[key] || new Set<string>());
+      built.push({
+        majorProcess: row.majorProcess,
+        process: row.process,
+        subProcesses: selectedLeaves,
+        activities: selectedLeaves
+      });
+      known.add(key);
+    }
+    for (const item of items) {
+      const key = keyOf(item.majorProcess, item.process);
+      if (selectedProcesses.has(key) && !known.has(key)) built.push(item);
+    }
+    return built;
+  };
+
+  const totalActivities = Array.from(selectedProcesses).reduce(
+    (sum, key) => sum + (leaves[key]?.size || 0), 0
+  );
+
+  const toggleProcess = (key: string) => {
+    if (!editable) return;
+    setSelectedProcesses(previous => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleLeaf = (key: string, leaf: string) => {
+    if (!editable) return;
+    setLeaves(previous => {
+      const next = new Set(previous[key] || []);
+      if (next.has(leaf)) next.delete(leaf);
+      else next.add(leaf);
+      return { ...previous, [key]: next };
+    });
+  };
 
   if (!tenant?.isSuperManager) {
     return (
@@ -72,52 +189,23 @@ export default function ProcessReview() {
     );
   }
 
-  const addProcess = () => {
-    const major = newMajor.trim();
-    const process = newProcess.trim();
-    if (!major || !process) {
-      setError('A major process and process name are required.');
-      return;
-    }
-    const leaves = parseList(newLeaves);
-    setItems(previous => [...previous, {
-      majorProcess: major,
-      process,
-      subProcesses: leaves,
-      activities: leaves
-    }]);
-    setNewMajor('');
-    setNewProcess('');
-    setNewLeaves('');
-    setError(null);
-  };
-
-  const updateLeaves = (index: number, value: string) => {
-    const leaves = parseList(value);
-    setItems(previous => previous.map((item, i) => i === index
-      ? { ...item, subProcesses: leaves, activities: leaves }
-      : item));
-  };
-
-  const removeItem = (index: number) => {
-    setItems(previous => previous.filter((_, i) => i !== index));
-  };
-
   const sendBack = async () => {
     if (!projectId) return;
+    const payloadItems = buildItems();
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const res = await apiFetch(`/projects/${projectId}/process-selection/send-back`, {
         method: 'POST',
-        body: JSON.stringify({ items, note })
+        body: JSON.stringify({ items: payloadItems, note })
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
         throw new Error(payload?.message || `Request failed (${res.status})`);
       }
       const payload = await res.json();
+      setItems(payloadItems);
       setStatus(String(payload.processSelection?.status || 'changes_requested'));
       if (Array.isArray(payload.processSelection?.history)) {
         setHistory(payload.processSelection.history);
@@ -139,7 +227,7 @@ export default function ProcessReview() {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Process list review</h1>
           <p className="mt-1 text-sm text-slate-600">
-            {tenant.projectName} · Edit the admin's selection, then send it back with your changes.
+            {tenant.projectName} · Uncheck to remove, check to add, then send it back with your changes.
           </p>
         </div>
       </div>
@@ -161,58 +249,117 @@ export default function ProcessReview() {
       )}
 
       <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="text-sm font-semibold text-slate-800">Selected processes ({items.length})</h2>
-        {loading ? (
-          <div className="mt-4 flex items-center gap-2 text-sm text-slate-500"><Loader2 size={16} className="animate-spin" /> Loading…</div>
-        ) : items.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">No processes have been selected for this project yet.</p>
-        ) : (
-          <div className="mt-4 space-y-3">
-            {items.map((item, index) => (
-              <div key={`${item.majorProcess}-${item.process}-${index}`} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#165BAA]">{item.majorProcess}</p>
-                    <p className="mt-0.5 text-sm font-semibold text-slate-800">{item.process}</p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={status !== 'in_review'}
-                    onClick={() => removeItem(index)}
-                    className="rounded-lg p-1.5 text-red-600 hover:bg-red-50 disabled:opacity-40"
-                    title="Remove process"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-                <label className="mt-3 block">
-                  <span className="mb-1 block text-[11px] font-medium text-slate-500">Sub-processes / activities (comma separated)</span>
-                  <input
-                    value={(item.subProcesses || []).join(', ')}
-                    disabled={status !== 'in_review'}
-                    onChange={event => updateLeaves(index, event.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100 disabled:opacity-60"
-                  />
-                </label>
-              </div>
-            ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-800">
+            Selected processes ({selectedProcesses.size})
+          </h2>
+          <p className="text-xs text-slate-500">{totalActivities} sub-processes / activities</p>
+        </div>
+
+        {loading || loadingCatalog ? (
+          <div className="mt-4 flex items-center gap-2 text-sm text-slate-500">
+            <Loader2 size={16} className="animate-spin" /> Loading…
           </div>
+        ) : catalogError ? (
+          <div className="mt-4 text-sm text-red-600">
+            {catalogError}
+            <button type="button" onClick={() => window.location.reload()} className="ml-2 underline">Reload</button>
+          </div>
+        ) : (
+          <>
+            {customItems.length > 0 && (
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Added processes</p>
+                <div className="mt-2 space-y-2">
+                  {customItems.map(item => {
+                    const key = keyOf(item.majorProcess, item.process);
+                    return (
+                      <div key={key} className="flex items-center gap-2 rounded-lg bg-white px-3 py-2 shadow-sm">
+                        <label className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={selectedProcesses.has(key)}
+                            disabled={!editable}
+                            onChange={() => toggleProcess(key)}
+                          />
+                          <span className="truncate">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#165BAA]">{item.majorProcess} · </span>
+                            {item.process}
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={!editable}
+                          onClick={() => toggleProcess(key)}
+                          className="rounded-lg p-1 text-red-600 hover:bg-red-50 disabled:opacity-40"
+                          title="Remove process"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-4 max-h-[460px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+              {grouped.length === 0 && (
+                <p className="text-sm text-slate-500">No processes are available in the catalog for this department.</p>
+              )}
+              {grouped.map(([major, rows]) => {
+                const open = expanded[major] === true;
+                const selectedInGroup = rows.filter(row => selectedProcesses.has(keyOf(row.majorProcess, row.process))).length;
+                return (
+                  <div key={major} className="border-b border-slate-200 py-2 last:border-0">
+                    <button
+                      type="button"
+                      onClick={() => setExpanded(previous => ({ ...previous, [major]: !open }))}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white"
+                    >
+                      {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                      <span className="text-sm font-semibold text-slate-800">{major}</span>
+                      <span className="ml-auto text-[11px] text-slate-500">{selectedInGroup}/{rows.length} selected</span>
+                    </button>
+                    {open && (
+                      <div className="mt-1 space-y-2 pl-6">
+                        {rows.map(row => {
+                          const key = keyOf(row.majorProcess, row.process);
+                          const checked = selectedProcesses.has(key);
+                          const selectedLeaves = leaves[key] || new Set<string>();
+                          return (
+                            <div key={row._id || key} className="rounded-lg bg-white px-3 py-2 shadow-sm">
+                              <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                                <input type="checkbox" checked={checked} disabled={!editable} onChange={() => toggleProcess(key)} />
+                                {row.process}
+                              </label>
+                              {checked && (row.subProcesses || []).length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-2 pl-6">
+                                  {row.subProcesses!.map(leaf => (
+                                    <label key={leaf} className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-600">
+                                      <input
+                                        type="checkbox"
+                                        checked={selectedLeaves.has(leaf)}
+                                        disabled={!editable}
+                                        onChange={() => toggleLeaf(key, leaf)}
+                                      />
+                                      {leaf}
+                                    </label>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
-
-      {status === 'in_review' && (
-        <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-800">Add a process</h2>
-          <div className="mt-3 grid gap-3 sm:grid-cols-3">
-            <input value={newMajor} onChange={e => setNewMajor(e.target.value)} placeholder="Major process" className="rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA]" />
-            <input value={newProcess} onChange={e => setNewProcess(e.target.value)} placeholder="Process" className="rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA]" />
-            <input value={newLeaves} onChange={e => setNewLeaves(e.target.value)} placeholder="Sub-processes (comma separated)" className="rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA]" />
-          </div>
-          <button type="button" onClick={addProcess} className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[#165BAA] px-3 py-2 text-xs font-semibold text-[#165BAA] hover:bg-blue-50">
-            <Plus size={14} /> Add process
-          </button>
-        </div>
-      )}
 
       {status === 'in_review' && (
         <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -228,7 +375,7 @@ export default function ProcessReview() {
           </label>
           <button
             type="button"
-            disabled={busy || loading}
+            disabled={busy || loading || loadingCatalog}
             onClick={sendBack}
             className="mt-3 inline-flex items-center gap-2 rounded-lg bg-[#165BAA] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#124a8a] disabled:opacity-50"
           >
