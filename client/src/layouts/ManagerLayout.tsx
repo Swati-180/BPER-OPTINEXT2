@@ -158,7 +158,8 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
           companyName: matched.companyId?.name || 'Selected Company',
           projectName: matched.name,
           projectCode: matched.code,
-          department: matched.department
+          department: matched.department,
+          isSuperManager: Boolean(matched.isSuperManager)
         };
 
         if (
@@ -247,6 +248,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
       ]
     : [
         { name: 'Forms', path: `${basePath}/forms`, icon: FileText },
+        ...(tenant?.isSuperManager ? [{ name: 'Process Review', path: `${basePath}/process-review`, icon: Layers }] : []),
         { name: 'Users', path: `${basePath}/users`, icon: Users },
         { name: 'Employee Invites', path: `${basePath}/employee-invites`, icon: Mail },
         { name: 'Assumptions', path: `${basePath}/assumptions`, icon: Sliders },

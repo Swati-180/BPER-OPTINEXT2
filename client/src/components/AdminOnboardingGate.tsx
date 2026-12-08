@@ -5,6 +5,13 @@ import { loadTenantContext } from '../lib/authStorage';
 import { TablePageSkeleton } from './PortalSkeletons';
 import ProjectOnboarding from '../pages/admin/ProjectOnboarding';
 
+export interface ProcessSelectionItem {
+  majorProcess: string;
+  process: string;
+  subProcesses: string[];
+  activities: string[];
+}
+
 export interface ProjectOnboardingData {
   onboarding: {
     status: 'in_progress' | 'completed';
@@ -20,8 +27,11 @@ export interface ProjectOnboardingData {
   };
   processSelection: {
     status: string;
-    items: unknown[];
-    history: unknown[];
+    items: ProcessSelectionItem[];
+    history: Array<{ action: string; note?: string; actorId?: string | null; at?: string }>;
+    submittedBy?: string | null;
+    reviewedBy?: string | null;
+    approvedAt?: string | null;
   };
   superManagerInvites: Array<{
     _id: string;

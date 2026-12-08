@@ -22,6 +22,7 @@ const {
   skipSuperManagerInvite,
   releaseSuperManager
 } = require('../controllers/onboardingController');
+const { listMyAuthorizedProjects } = require('../controllers/projectController');
 
 function mockRes() {
   return {
@@ -136,6 +137,13 @@ async function run() {
     const smMembership = await UserProjectMembership.findOne({ userId: smUser._id, projectId: projectB._id });
     assert.strictEqual(smMembership.role, 'super_manager');
     assert.strictEqual(smMembership.isActive, true);
+
+    // /projects/my exposes a separate flag without changing portal routing.
+    const smProjectsRes = mockRes();
+    await listMyAuthorizedProjects({ user: { userId: smUser._id, role: 'manager' } }, smProjectsRes);
+    const smProjectEntry = smProjectsRes.body.projects.find(p => String(p._id) === String(projectB._id));
+    assert.strictEqual(smProjectEntry.isSuperManager, true);
+    assert.strictEqual(smProjectEntry.myProjectRole, 'manager');
 
     // 7. Release revokes access and reopens the slot for a replacement.
     const release = mockRes();

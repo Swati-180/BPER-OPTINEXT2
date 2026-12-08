@@ -43,6 +43,7 @@ const PersonalProfile = lazy(() => import('./pages/manager/PersonalProfile'));
 const APIDebug = lazy(() => import('./pages/manager/APIDebug'));
 const EmployeeInvites = lazy(() => import('./pages/manager/EmployeeInvites'));
 const ManagerInvites = lazy(() => import('./pages/manager/ManagerInvites'));
+const ProcessReview = lazy(() => import('./pages/manager/ProcessReview'));
 const InviteRegistration = lazy(() => import('./pages/InviteRegistration'));
 const CalculationCenter = lazy(() => import('./pages/manager/CalculationCenter'));
 const WorkforceCapacityPlanning = lazy(() => import('./pages/manager/WorkforceCapacityPlanning'));
@@ -608,6 +609,7 @@ export default function App() {
                     <Route path="forms" element={<ManagerForms />} />
                     <Route path="employee-invites" element={<EmployeeInvites />} />
                     <Route path="assumptions" element={<OrganizationAssumptions />} />
+                    <Route path="process-review" element={<ProcessReview />} />
                     <Route path="dashboard" element={<Navigate to="/manager/forms" replace />} />
                     <Route path="*" element={<Navigate to="/manager/forms" replace />} />
                   </Routes>

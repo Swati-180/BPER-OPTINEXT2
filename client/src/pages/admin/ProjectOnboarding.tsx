@@ -6,6 +6,7 @@ import {
 import { apiFetch } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
 import type { ProjectOnboardingData } from '../../components/AdminOnboardingGate';
+import ProcessSelectionStep from './ProcessSelectionStep';
 
 const STEP_META = [
   { key: 'superManagerInvite', label: 'Invite a Super Manager', hint: 'Optional', icon: UserPlus },
@@ -352,7 +353,13 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
 
         <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           {active === 0 && <SuperManagerInviteStep data={data} onChanged={onChanged} />}
-          {active === 1 && <UpcomingStep label="Select processes, sub-processes and activities" />}
+          {active === 1 && (
+            <ProcessSelectionStep
+              data={data}
+              onChanged={onChanged}
+              onAdvanced={() => setActive(2)}
+            />
+          )}
           {active === 2 && <UpcomingStep label="Invite managers and employees" />}
         </div>
 

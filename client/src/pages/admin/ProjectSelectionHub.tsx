@@ -30,6 +30,7 @@ interface ProjectItem {
   description?: string;
   status: 'active' | 'archived';
   myProjectRole?: 'company_admin' | 'project_admin' | 'manager' | 'employee';
+  isSuperManager?: boolean;
   companyId: {
     _id: string;
     name: string;
@@ -173,7 +174,8 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
       companyName: project.companyId.name,
       projectName: project.name,
       projectCode: project.code,
-      department: project.department
+      department: project.department,
+      isSuperManager: Boolean(project.isSuperManager)
     });
     navigate(
       isSuperAdmin || effectiveRole === 'admin' || effectiveRole === 'project_admin'

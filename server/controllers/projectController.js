@@ -482,6 +482,9 @@ const listMyAuthorizedProjects = async (req, res) => {
         plain.myProjectRole = adminCompanySet.has(cid)
           ? 'company_admin'
           : (projectRole === 'super_manager' ? 'manager' : projectRole);
+        // Expose the scoped Super Manager role as a separate flag so the client
+        // can show review controls without changing portal routing.
+        plain.isSuperManager = projectRole === 'super_manager';
         return plain;
       });
 
