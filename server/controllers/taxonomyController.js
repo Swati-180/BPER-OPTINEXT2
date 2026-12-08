@@ -4,14 +4,27 @@ const stringSimilarity = require('string-similarity');
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
+function buildDepartmentFilter(department) {
+  if (!department || department === 'All Departments') return null;
+  const norm = String(department).trim().toLowerCase();
+  if (['finance & accounting', 'finance & accounts', 'finance and accounting', 'finance and accounts'].includes(norm)) {
+    return { $in: ['Finance & Accounting', 'Finance & Accounts', null, ''] };
+  }
+  if (['hr', 'human resources'].includes(norm)) {
+    return { $in: ['HR', 'Human Resources', null, ''] };
+  }
+  return { $in: [department, null, ''] };
+}
+
 // ─── Hierarchical taxonomy query handlers ──────────────────────────────────────
 const getMajorProcesses = async (req, res) => {
   try {
     const { department } = req.query;
     let query = { isActive: true };
 
-    if (department && department !== 'All Departments') {
-      query.department = department;
+    const deptFilter = buildDepartmentFilter(department);
+    if (deptFilter) {
+      query.department = deptFilter;
     }
 
     let all = await Taxonomy.find(query).lean();
@@ -31,8 +44,9 @@ const getProcessesByMajor = async (req, res) => {
     const { major, department } = req.query;
     if (!major) return res.status(400).json({ message: 'major query param is required' });
     let query = { majorProcess: major, isActive: true };
-    if (department && department !== 'All Departments') {
-      query.department = department;
+    const deptFilter = buildDepartmentFilter(department);
+    if (deptFilter) {
+      query.department = deptFilter;
     }
     
     const all = await Taxonomy.find(query).lean();
@@ -52,8 +66,9 @@ const getSubProcessesByProcess = async (req, res) => {
     if (!major || !proc) return res.status(400).json({ message: 'major and process query params are required' });
     
     let query = { majorProcess: major, process: proc, isActive: true };
-    if (department && department !== 'All Departments') {
-      query.department = department;
+    const deptFilter = buildDepartmentFilter(department);
+    if (deptFilter) {
+      query.department = deptFilter;
     }
 
     const item = await Taxonomy.findOne(query).lean();
@@ -457,5 +472,162 @@ const deleteTaxonomy = async (req, res) => {
   }
 };
 
-module.exports = { mapActivity, createTaxonomy, updateTaxonomy, deleteTaxonomy, getMajorProcesses, getProcessesByMajor, getSubProcessesByProcess, getAllSubProcessesWithParents };
+const normalizeSpace = (val) => String(val || '').trim().replace(/\s+/g, ' ');
+
+const bulkUploadTaxonomy = async (req, res) => {
+  try {
+    const userRole = String(req.user?.role || '').toLowerCase();
+    if (userRole === 'employee') {
+      return res.status(403).json({ message: 'Forbidden: Only managers or administrators can bulk upload taxonomy.' });
+    }
+
+    const { rows, fileName = 'upload.xlsx', defaultDepartment = '' } = req.body || {};
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return res.status(400).json({ message: 'rows array is required and must not be empty.' });
+    }
+
+    const rowErrors = [];
+    const grouped = new Map(); // key: lower(majorProcess):::lower(process)
+    const seenSubProcesses = new Set();
+    let skippedDuplicates = 0;
+
+    rows.forEach((rawRow, index) => {
+      const rowNum = index + 1;
+      if (!rawRow || typeof rawRow !== 'object') {
+        rowErrors.push({ row: rowNum, reason: 'Malformed row object.' });
+        return;
+      }
+      const majorProcess = normalizeSpace(rawRow.majorProcess);
+      const processName = normalizeSpace(rawRow.process);
+      const subProcess = normalizeSpace(rawRow.subProcess);
+      const department = normalizeSpace(rawRow.department || defaultDepartment);
+      const rawTags = Array.isArray(rawRow.tags)
+        ? rawRow.tags
+        : String(rawRow.tags || '').split(/[,;]/);
+      const tags = rawTags.map(normalizeSpace).filter(Boolean);
+
+      if (!majorProcess || !processName || !subProcess) {
+        rowErrors.push({ row: rowNum, reason: 'majorProcess, process, and subProcess are all required.' });
+        return;
+      }
+
+      const groupKey = `${majorProcess.toLowerCase()}:::${processName.toLowerCase()}`;
+      const subKey = `${groupKey}:::${subProcess.toLowerCase()}`;
+      if (seenSubProcesses.has(subKey)) {
+        skippedDuplicates += 1;
+        return;
+      }
+      seenSubProcesses.add(subKey);
+
+      if (!grouped.has(groupKey)) {
+        grouped.set(groupKey, {
+          majorProcess,
+          process: processName,
+          department: department || undefined,
+          subProcesses: [],
+          tags: [],
+        });
+      }
+      const entry = grouped.get(groupKey);
+      entry.subProcesses.push(subProcess);
+      tags.forEach((t) => {
+        if (!entry.tags.some((existing) => existing.toLowerCase() === t.toLowerCase())) {
+          entry.tags.push(t);
+        }
+      });
+      if (!entry.department && department) entry.department = department;
+    });
+
+    const existingDocs = await Taxonomy.find({}).lean();
+    const existingByKey = new Map();
+    existingDocs.forEach((doc) => {
+      const k = `${normalizeSpace(doc.majorProcess).toLowerCase()}:::${normalizeSpace(doc.process).toLowerCase()}`;
+      existingByKey.set(k, doc);
+    });
+
+    let createdProcesses = 0;
+    let updatedProcesses = 0;
+    let addedSubProcesses = 0;
+
+    for (const [key, item] of grouped.entries()) {
+      const existing = existingByKey.get(key);
+      if (!existing) {
+        await Taxonomy.create({
+          majorProcess: item.majorProcess,
+          process: item.process,
+          subProcesses: item.subProcesses,
+          tags: item.tags,
+          department: item.department,
+          isActive: true,
+        });
+        createdProcesses += 1;
+        addedSubProcesses += item.subProcesses.length;
+      } else {
+        const existingSubs = Array.isArray(existing.subProcesses) ? existing.subProcesses : [];
+        const existingSubSet = new Set(existingSubs.map((s) => normalizeSpace(s).toLowerCase()));
+        const newSubs = item.subProcesses.filter((s) => !existingSubSet.has(s.toLowerCase()));
+
+        const existingTags = Array.isArray(existing.tags) ? existing.tags : [];
+        const existingTagSet = new Set(existingTags.map((t) => normalizeSpace(t).toLowerCase()));
+        const newTags = item.tags.filter((t) => !existingTagSet.has(t.toLowerCase()));
+
+        const needsReactivate = existing.isActive === false;
+        const needsDept = !existing.department && item.department;
+
+        if (newSubs.length > 0 || newTags.length > 0 || needsReactivate || needsDept) {
+          await Taxonomy.updateOne(
+            { _id: existing._id },
+            {
+              $set: {
+                isActive: true,
+                ...(needsDept ? { department: item.department } : {}),
+              },
+              ...(newSubs.length > 0 ? { $addToSet: { subProcesses: { $each: newSubs } } } : {}),
+              ...(newTags.length > 0 ? { $push: { tags: { $each: newTags } } } : {}),
+            }
+          );
+          updatedProcesses += 1;
+          addedSubProcesses += newSubs.length;
+        } else {
+          skippedDuplicates += item.subProcesses.length;
+        }
+      }
+    }
+
+    await logAction({
+      req,
+      action: 'BULK_UPLOAD_TAXONOMY',
+      targetType: 'Taxonomy',
+      targetId: fileName,
+      description: `Bulk uploaded taxonomy from ${fileName}: created ${createdProcesses}, updated ${updatedProcesses}, added ${addedSubProcesses} sub-processes.`,
+      metadata: {
+        fileName,
+        totalRows: rows.length,
+        createdProcesses,
+        updatedProcesses,
+        addedSubProcesses,
+        skippedDuplicates,
+      },
+    }).catch(() => {});
+
+    invalidateCandidateCache();
+    return res.json({
+      success: true,
+      summary: {
+        totalRows: rows.length,
+        validRows: rows.length - rowErrors.length - skippedDuplicates,
+        createdProcesses,
+        updatedProcesses,
+        addedSubProcesses,
+        skippedDuplicates,
+        errorCount: rowErrors.length,
+      },
+      rowErrors,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+module.exports = { mapActivity, createTaxonomy, updateTaxonomy, deleteTaxonomy, bulkUploadTaxonomy, getMajorProcesses, getProcessesByMajor, getSubProcessesByProcess, getAllSubProcessesWithParents };
 

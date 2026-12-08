@@ -163,7 +163,7 @@ export function ProcessSelectionPanel({
       setLoadingMajor(true);
       try {
         const queryParams = department ? `?department=${encodeURIComponent(department)}` : "";
-        const res = await apiFetch(`/taxonomy/major-processes${queryParams}`);
+        const res = await apiFetch(`/taxonomy/major-processes${queryParams}`, { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
           setMajorProcesses(

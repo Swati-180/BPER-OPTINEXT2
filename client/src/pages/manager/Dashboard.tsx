@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowRight,
   Check,
+  ChevronDown,
   Clock3,
   Download,
   FileCheck2,
@@ -275,6 +276,29 @@ export default function Dashboard() {
   const [isExportingWord, setIsExportingWord] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isDownloadingRawWdt, setIsDownloadingRawWdt] = useState(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  const anyExporting = isExporting || isExportingWord || isExportingExcel || isDownloadingRawWdt;
+
+  useEffect(() => {
+    if (!isExportMenuOpen) return;
+    function handleOutsideClick(e: MouseEvent) {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setIsExportMenuOpen(false);
+      }
+    }
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === 'Escape') setIsExportMenuOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isExportMenuOpen]);
 
   const headerRef = useRef<HTMLDivElement>(null);
   const chartsRowRef = useRef<HTMLDivElement>(null);
@@ -466,12 +490,14 @@ export default function Dashboard() {
   }
 
   async function handleDownloadRawWdtData() {
-    if (isDownloadingRawWdt) return;
+    if (anyExporting) return;
+    setExportError(null);
     setIsDownloadingRawWdt(true);
     try {
       const response = await apiFetch('/export/wdt-submissions');
       if (!response.ok) {
-        throw new Error(`Failed to download raw WDT data (HTTP ${response.status})`);
+        const errBody = await response.json().catch(() => null);
+        throw new Error(errBody?.message || `Failed to download raw WDT data (HTTP ${response.status})`);
       }
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
@@ -482,8 +508,9 @@ export default function Dashboard() {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to download raw WDT data:', err);
+      setExportError(err?.message || 'Failed to download raw WDT data.');
     } finally {
       setIsDownloadingRawWdt(false);
     }
@@ -663,56 +690,91 @@ export default function Dashboard() {
           </div>
 
           <div className="flex flex-col gap-1.5 text-[11px] font-semibold md:items-end">
-            <div className="flex items-center gap-2">
+            <div className="relative inline-block" ref={exportMenuRef}>
               <button
                 type="button"
-                onClick={handleDownloadExcel}
-                disabled={isExportingExcel || !dashboard}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#107C41] bg-[#107C41] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0C5A30] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs"
-                title="Export complete multi-sheet Microsoft Excel report (.xlsx)"
+                onClick={() => setIsExportMenuOpen((prev) => !prev)}
+                disabled={anyExporting}
+                aria-expanded={isExportMenuOpen}
+                aria-haspopup="menu"
+                className="inline-flex items-center gap-2 rounded-xl border border-[#D6E2F0] bg-[#165BAA] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#134A91] disabled:opacity-60 disabled:cursor-not-allowed transition-colors shadow-xs"
               >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                {isExportingExcel ? 'Exporting Excel...' : 'Export Excel'}
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadRawWdtData}
-                disabled={isDownloadingRawWdt}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F5C6E] bg-[#0F5C6E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0B4654] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs"
-                title="Download raw WDT submissions and sub-process line items (.xlsx)"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                {isDownloadingRawWdt ? 'Downloading Raw WDT...' : 'Download Raw WDT Data'}
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadWord}
-                disabled={isExportingWord || !dashboard}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2B579A] bg-[#2B579A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#204377] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs"
-                title="Download editable Microsoft Word report (.docx)"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                {isExportingWord ? 'Generating Word...' : 'Download Word'}
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadPdf}
-                disabled={isExporting || !dashboard}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#165BAA] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#134A91] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs"
-                title="Download comprehensive PDF report"
-              >
-                {isExporting ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Generating PDF...
-                  </>
+                {anyExporting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <>
-                    <Download className="h-3.5 w-3.5" />
-                    Download PDF
-                  </>
+                  <Download className="h-3.5 w-3.5" />
                 )}
+                <span>
+                  {isExportingExcel
+                    ? 'Exporting Excel...'
+                    : isDownloadingRawWdt
+                      ? 'Downloading Raw WDT...'
+                      : isExportingWord
+                        ? 'Generating Word...'
+                        : isExporting
+                          ? 'Generating PDF...'
+                          : 'Export'}
+                </span>
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${isExportMenuOpen ? 'rotate-180' : ''}`} />
               </button>
+
+              {isExportMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full z-50 mt-2 w-56 rounded-xl border border-[#E2E8F0] bg-white p-1.5 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={anyExporting || !dashboard}
+                    onClick={() => { setIsExportMenuOpen(false); handleDownloadExcel(); }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 shrink-0 text-[#107C41]" />
+                    <span>Excel Report</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={anyExporting}
+                    onClick={() => { setIsExportMenuOpen(false); handleDownloadRawWdtData(); }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 shrink-0 text-[#0F5C6E]" />
+                    <span>Raw WDT Data</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={anyExporting || !dashboard}
+                    onClick={() => { setIsExportMenuOpen(false); handleDownloadWord(); }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <FileText className="h-4 w-4 shrink-0 text-[#2B579A]" />
+                    <span>Word Report</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={anyExporting || !dashboard}
+                    onClick={() => { setIsExportMenuOpen(false); handleDownloadPdf(); }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <Download className="h-4 w-4 shrink-0 text-rose-600" />
+                    <span>PDF Report</span>
+                  </button>
+                </div>
+              )}
+
+              {exportError && (
+                <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{exportError}</span>
+                  <button type="button" onClick={() => setExportError(null)} aria-label="Dismiss export error" className="ml-1 hover:text-rose-900">
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center rounded-xl border border-[#D6E2F0] bg-[#F7FAFE] px-3 py-1.5 text-[#5F7898]">
@@ -722,8 +784,8 @@ export default function Dashboard() {
             </div>
             <span
               className={`inline-flex items-center rounded-xl border px-3 py-1.5 ${windowStatus?.isOpen
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  : 'border-amber-200 bg-amber-50 text-amber-700'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : 'border-amber-200 bg-amber-50 text-amber-700'
                 }`}
             >
               Submission Window: {windowStatus?.message || 'Unavailable'}
@@ -1272,16 +1334,16 @@ export default function Dashboard() {
       <section
         ref={recentReviewsRef}
         className={`rounded-2xl border p-5 ${safeNumber(summary.pendingReview) > 0
-            ? 'border-[#F5C2C7] bg-[#FFF8F8] shadow-[0_5px_14px_rgba(220,53,69,0.06)]'
-            : 'border-[#DCE5F2] bg-white shadow-[0_4px_12px_rgba(16,42,80,0.04)]'
+          ? 'border-[#F5C2C7] bg-[#FFF8F8] shadow-[0_5px_14px_rgba(220,53,69,0.06)]'
+          : 'border-[#DCE5F2] bg-white shadow-[0_4px_12px_rgba(16,42,80,0.04)]'
           }`}
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <div
               className={`rounded-xl p-3 border ${safeNumber(summary.pendingReview) > 0
-                  ? 'bg-[#F8D7DA] text-[#B02A37] border-[#F5C2C7]'
-                  : 'bg-[#F0F5FC] text-[#35639B] border-[#D6E2F1]'
+                ? 'bg-[#F8D7DA] text-[#B02A37] border-[#F5C2C7]'
+                : 'bg-[#F0F5FC] text-[#35639B] border-[#D6E2F1]'
                 }`}
             >
               <Clock3 className="h-6 w-6" />
@@ -1297,8 +1359,8 @@ export default function Dashboard() {
                 </h3>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${safeNumber(summary.pendingReview) > 0
-                      ? 'bg-[#EA868F] text-white'
-                      : 'bg-[#E8F0FA] text-[#2F6DB5]'
+                    ? 'bg-[#EA868F] text-white'
+                    : 'bg-[#E8F0FA] text-[#2F6DB5]'
                     }`}
                 >
                   {safeNumber(summary.pendingReview)} {safeNumber(summary.pendingReview) === 1 ? 'Submission' : 'Submissions'}
@@ -1345,8 +1407,8 @@ function KpiCard({
   return (
     <article
       className={`rounded-xl border p-3.5 shadow-[0_4px_10px_rgba(15,40,86,0.06)] h-full ${highlight
-          ? 'border-[#295FA7] bg-linear-to-b from-[#153C8B] to-[#2152B8] text-white'
-          : 'border-[#D8E1EE] bg-white'
+        ? 'border-[#295FA7] bg-linear-to-b from-[#153C8B] to-[#2152B8] text-white'
+        : 'border-[#D8E1EE] bg-white'
         }`}
     >
       <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/20 bg-white/10">

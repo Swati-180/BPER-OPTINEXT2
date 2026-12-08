@@ -1,4 +1,4 @@
-import { toPng } from 'html-to-image';
+import { toJpeg } from 'html-to-image';
 import jsPDF from 'jspdf';
 
 const PAGE_W = 210;
@@ -23,8 +23,8 @@ declare global {
   }
 }
 
-async function capture(el: HTMLElement, pixelRatio = 2): Promise<string> {
-  return toPng(el, { quality: 1, pixelRatio, cacheBust: true });
+async function capture(el: HTMLElement, pixelRatio = 1.5): Promise<string> {
+  return toJpeg(el, { quality: 0.88, pixelRatio, cacheBust: true, backgroundColor: '#ffffff' });
 }
 
 interface PdfCursor {
@@ -32,7 +32,7 @@ interface PdfCursor {
 }
 
 function addImage(pdf: jsPDF, dataUrl: string, x: number, y: number, w: number, h: number) {
-  pdf.addImage(dataUrl, 'PNG', x, y, w, h);
+  pdf.addImage(dataUrl, 'JPEG', x, y, w, h, undefined, 'FAST');
 }
 
 async function placeImage(pdf: jsPDF, dataUrl: string, cursor: PdfCursor, gap?: number): Promise<void> {
@@ -49,6 +49,7 @@ async function placeImage(pdf: jsPDF, dataUrl: string, cursor: PdfCursor, gap?: 
 
   addImage(pdf, dataUrl, MARGIN, cursor.value, w, h);
   cursor.value += h + (gap ?? GAP);
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 function createIsolatedCaptureClone(original: HTMLElement): { clone: HTMLElement; cleanup: () => void } {

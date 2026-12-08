@@ -81,6 +81,7 @@ router.get('/processes', verifyToken, async (req, res) => {
 
 router.post('/map', verifyToken, mapActivity);
 router.post('/create', verifyToken, createTaxonomy);
+router.post('/bulk-upload', verifyToken, require('../controllers/taxonomyController').bulkUploadTaxonomy);
 router.put('/:id', verifyToken, updateTaxonomy);
 router.delete('/:id', verifyToken, deleteTaxonomy);
 
