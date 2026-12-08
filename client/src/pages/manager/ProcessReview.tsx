@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers, Loader2, Send, Trash2
+  AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers, Loader2, Send, ShieldCheck, Trash2
 } from 'lucide-react';
 import { apiFetch, getTaxonomyProcesses } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
@@ -28,7 +28,7 @@ export default function ProcessReview() {
   const [status, setStatus] = useState<string>('draft');
   const [loading, setLoading] = useState(true);
   const [selectionLoaded, setSelectionLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<'changes' | 'approve' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -189,14 +189,15 @@ export default function ProcessReview() {
     );
   }
 
-  const sendBack = async () => {
+  const applyReviewAction = async (kind: 'changes' | 'approve') => {
     if (!projectId) return;
     const payloadItems = buildItems();
-    setBusy(true);
+    setBusyAction(kind);
     setError(null);
     setNotice(null);
     try {
-      const res = await apiFetch(`/projects/${projectId}/process-selection/send-back`, {
+      const endpoint = kind === 'approve' ? 'approve-review' : 'send-back';
+      const res = await apiFetch(`/projects/${projectId}/process-selection/${endpoint}`, {
         method: 'POST',
         body: JSON.stringify({ items: payloadItems, note })
       });
@@ -206,15 +207,19 @@ export default function ProcessReview() {
       }
       const payload = await res.json();
       setItems(payloadItems);
-      setStatus(String(payload.processSelection?.status || 'changes_requested'));
+      setStatus(String(payload.processSelection?.status || (kind === 'approve' ? 'approved' : 'changes_requested')));
       if (Array.isArray(payload.processSelection?.history)) {
         setHistory(payload.processSelection.history);
       }
-      setNotice('Process list sent back to the admin with your changes.');
+      setNotice(kind === 'approve'
+        ? 'Process list approved.'
+        : 'Process list sent back to the admin with your changes.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send the process list back.');
+      setError(err instanceof Error
+        ? err.message
+        : (kind === 'approve' ? 'Unable to approve the process list.' : 'Unable to send the process list back.'));
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
@@ -227,14 +232,14 @@ export default function ProcessReview() {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Process list review</h1>
           <p className="mt-1 text-sm text-slate-600">
-            {tenant.projectName} · Uncheck to remove, check to add, then send it back with your changes.
+            {tenant.projectName} · Uncheck to remove, check to add, then request changes or approve the list.
           </p>
         </div>
       </div>
 
       {status !== 'in_review' && (
         <div className="mt-5 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">
-          <Clock size={16} /> No process list is currently awaiting review. You can inspect it below; sending it back is disabled.
+          <Clock size={16} /> No process list is currently awaiting review. You can inspect it below; review actions are disabled.
         </div>
       )}
       {error && (
@@ -373,15 +378,26 @@ export default function ProcessReview() {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
             />
           </label>
-          <button
-            type="button"
-            disabled={busy || loading || loadingCatalog}
-            onClick={sendBack}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg bg-[#165BAA] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#124a8a] disabled:opacity-50"
-          >
-            {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-            Send back to admin
-          </button>
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              disabled={busyAction !== null || loading || loadingCatalog}
+              onClick={() => applyReviewAction('changes')}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#165BAA] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#124a8a] disabled:opacity-50"
+            >
+              {busyAction === 'changes' ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+              Request changes
+            </button>
+            <button
+              type="button"
+              disabled={busyAction !== null || loading || loadingCatalog}
+              onClick={() => applyReviewAction('approve')}
+              className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              {busyAction === 'approve' ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
+              Approve list
+            </button>
+          </div>
         </div>
       )}
 

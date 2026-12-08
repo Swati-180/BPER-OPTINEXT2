@@ -293,10 +293,67 @@ async function approveSelection(req, res) {
   }
 }
 
+/**
+ * POST /api/projects/:id/process-selection/approve-review — Super Manager
+ * approves the list under review, optionally with their edited items.
+ */
+async function approveSelectionReview(req, res) {
+  try {
+    const scope = scopeFrom(req);
+    const selection = await onboardingService.getSelection(scope);
+    if (selection.status !== 'in_review') {
+      return res.status(409).json({
+        message: 'Only a process list under review can be approved by the Super Manager.'
+      });
+    }
+
+    let items = selection.items;
+    if (req.body?.items !== undefined) {
+      try {
+        items = normalizeItems(req.body.items);
+      } catch (err) {
+        return res.status(400).json({ message: err.message });
+      }
+    }
+    if (!items || items.length === 0) {
+      return res.status(400).json({ message: 'Select at least one process before approving the list.' });
+    }
+
+    const actor = actorIdFrom(req);
+    const prev = { status: selection.status, items: selection.items };
+    selection.items = items;
+    selection.status = 'approved';
+    selection.approvedAt = new Date();
+    selection.reviewedBy = actor;
+    selection.reviewedAt = new Date();
+    selection.history.push({
+      action: 'approved',
+      actorId: actor,
+      note: String(req.body?.note || '').slice(0, 1000),
+      at: new Date()
+    });
+    await selection.save();
+
+    await onboardingService.markStep({ ...scope, step: 'processSelection', status: 'approved' });
+    await logWorkflow(req, selection, 'PROCESS_SELECTION_APPROVED',
+      'Super Manager approved the process list for this project.', prev,
+      { status: 'approved', items });
+    await notifyReviewers({
+      scope, req, action: 'approved', submittedBy: selection.submittedBy, note: req.body?.note
+    });
+
+    return respond(res, 'Process list approved by the Super Manager.', selection);
+  } catch (err) {
+    console.error('approveSelectionReview error:', err);
+    return res.status(500).json({ message: 'Unable to approve the process list.', error: err.message });
+  }
+}
+
 module.exports = {
   saveDraft,
   submitForReview,
   sendBackForChanges,
   approveSelection,
+  approveSelectionReview,
   normalizeItems
 };

@@ -17,7 +17,8 @@ const {
   saveDraft,
   submitForReview,
   sendBackForChanges,
-  approveSelection
+  approveSelection,
+  approveSelectionReview
 } = require('../controllers/processSelectionController');
 const { requireProjectSuperManager } = require('../middleware/tenantAuth');
 const { getProjectProcessSelection } = require('../controllers/onboardingController');
@@ -93,6 +94,10 @@ async function run() {
     await UserProjectMembership.create({
       companyId: company._id, projectId: project._id, userId: plainManager._id,
       role: 'manager', isActive: true, createdBy: creatorId
+    });
+    await UserProjectMembership.create({
+      companyId: company._id, projectId: otherProject._id, userId: superManager._id,
+      role: 'super_manager', isActive: true, createdBy: creatorId
     });
 
     // 1. Invalid items are rejected.
@@ -204,10 +209,51 @@ async function run() {
     assert.strictEqual(lastHistory.action, 'approved');
     assert.strictEqual(lastHistory.actorName, 'PA');
 
-    // 11. Another project is untouched.
+    // 11. Another project is untouched until its own workflow runs.
     const other = await onboardingService.getSelection({ companyId: company._id, projectId: otherProject._id });
     assert.strictEqual(other.status, 'draft');
     assert.deepStrictEqual(other.items, []);
+
+    // 12. Super Manager can approve from review, saving their edited items.
+    const otherScope = { companyId: company._id, projectId: otherProject._id };
+    const otherDraft = mockRes();
+    await saveDraft(makeReq(adminUser, otherProject, { items: ITEMS }), otherDraft);
+    assert.strictEqual(otherDraft.statusCode, 200);
+    await UserProjectMembership.findOneAndUpdate(
+      { projectId: otherProject._id, userId: superManager._id },
+      { $set: { isActive: true } }
+    );
+    const otherSubmit = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, {}), otherSubmit);
+    assert.strictEqual(otherSubmit.statusCode, 200, `Other submit failed: ${JSON.stringify(otherSubmit.body)}`);
+
+    const plainGateRes = mockRes();
+    let plainNext = false;
+    await requireProjectSuperManager({
+      user: { userId: plainManager._id, role: 'manager' },
+      headers: { 'x-project-id': String(otherProject._id) },
+      params: { id: String(otherProject._id) }
+    }, plainGateRes, () => { plainNext = true; });
+    assert.strictEqual(plainNext, false);
+    assert.strictEqual(plainGateRes.statusCode, 403);
+
+    const smApproved = mockRes();
+    const smApproveReq = {
+      ...makeReq(smUser, otherProject, { items: [ITEMS[1]], note: 'Approved as-is by SM.' }),
+      project: undefined
+    };
+    await approveSelectionReview(smApproveReq, smApproved);
+    assert.strictEqual(smApproved.statusCode, 200, `SM approve failed: ${JSON.stringify(smApproved.body)}`);
+    assert.strictEqual(smApproved.body.processSelection.status, 'approved');
+    assert.strictEqual(smApproved.body.processSelection.items.length, 1);
+    assert.strictEqual(smApproved.body.processSelection.items[0].process, 'Book closing & Audit');
+    assert.strictEqual(smApproved.body.processSelection.history.at(-1).action, 'approved');
+    assert.strictEqual(smApproved.body.processSelection.history.at(-1).actorName, 'SM');
+    assert.strictEqual(await stepStatus(otherScope), 'approved');
+
+    const smApproveAgain = mockRes();
+    await approveSelectionReview(smApproveReq, smApproveAgain);
+    assert.strictEqual(smApproveAgain.statusCode, 409);
 
     console.log('================================================================');
     console.log('PROJECT ONBOARDING PROCESS WORKFLOW TESTS PASSED');

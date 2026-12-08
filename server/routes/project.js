@@ -29,7 +29,8 @@ const {
   saveDraft,
   submitForReview,
   sendBackForChanges,
-  approveSelection
+  approveSelection,
+  approveSelectionReview
 } = require('../controllers/processSelectionController');
 
 // List authorized projects for current user (Company Admin, Manager, etc.)
@@ -52,6 +53,7 @@ router.put('/:id/process-selection', ...adminTenant, saveDraft);
 router.post('/:id/process-selection/submit', ...adminTenant, submitForReview);
 router.post('/:id/process-selection/approve', ...adminTenant, approveSelection);
 router.post('/:id/process-selection/send-back', verifyToken, resolveTenantScope({ required: true }), requireProjectSuperManager, sendBackForChanges);
+router.post('/:id/process-selection/approve-review', verifyToken, resolveTenantScope({ required: true }), requireProjectSuperManager, approveSelectionReview);
 // Super Managers read the list under review through their own guarded route
 // (the admin GET above requires Project/Company Admin).
 router.get('/:id/process-selection/review', verifyToken, resolveTenantScope({ required: true }), requireProjectSuperManager, getProjectProcessSelection);
