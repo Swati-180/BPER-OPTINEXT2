@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  AlertCircle, ArrowLeft, ArrowRight, Check, CheckCircle2, Clock, Layers,
+  AlertCircle, ArrowLeft, ArrowRight, Check, CheckCircle2, Clock, FolderKanban, Layers,
   Loader2, Mail, RefreshCw, ShieldCheck, UserPlus, Users, XCircle
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
@@ -273,7 +274,17 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
   onChanged: () => void;
   onCompleted: () => void;
 }) {
+  const navigate = useNavigate();
   const tenant = loadTenantContext();
+
+  // Leaving the project never completes/skips onboarding; saved step progress
+  // persists server-side, so re-opening the project resumes where it left off.
+  const exitToProjectSelection = () => {
+    const hubRole = tenant?.role === 'admin'
+      ? 'company_admin'
+      : (tenant?.role === 'project_admin' ? 'project_admin' : tenant?.role);
+    navigate(hubRole ? `/admin/projects?role=${hubRole}` : '/admin/projects');
+  };
   const incompleteIndex = STEP_META.findIndex(step => !isStepDone(data, step.key));
   const firstIncompleteIndex = incompleteIndex === -1 ? STEP_META.length - 1 : incompleteIndex;
   const [active, setActive] = useState(firstIncompleteIndex);
@@ -341,16 +352,25 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
               {[tenant?.companyName, tenant?.projectCode].filter(Boolean).join(' · ')}
             </p>
           </div>
-          <div className="min-w-[200px] rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-            <p className="text-xs font-semibold text-slate-600">{doneCount} of {STEP_META.length} steps complete</p>
-            <div className="mt-2 flex gap-1.5">
-              {STEP_META.map(step => (
-                <span
-                  key={step.key}
-                  className={`h-1.5 flex-1 rounded-full ${isStepDone(data, step.key) ? 'bg-[#165BAA]' : 'bg-slate-200'}`}
-                />
-              ))}
+          <div className="flex min-w-[220px] flex-col items-stretch gap-2">
+            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+              <p className="text-xs font-semibold text-slate-600">{doneCount} of {STEP_META.length} steps complete</p>
+              <div className="mt-2 flex gap-1.5">
+                {STEP_META.map(step => (
+                  <span
+                    key={step.key}
+                    className={`h-1.5 flex-1 rounded-full ${isStepDone(data, step.key) ? 'bg-[#165BAA]' : 'bg-slate-200'}`}
+                  />
+                ))}
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={exitToProjectSelection}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm hover:bg-slate-50"
+            >
+              <FolderKanban size={14} /> Exit to project selection
+            </button>
           </div>
         </div>
 
@@ -405,14 +425,23 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
         )}
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            disabled={active === 0}
-            onClick={() => setActive(i => Math.max(0, i - 1))}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <ArrowLeft size={15} /> Back
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={active === 0}
+              onClick={() => setActive(i => Math.max(0, i - 1))}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <ArrowLeft size={15} /> Back
+            </button>
+            <button
+              type="button"
+              onClick={exitToProjectSelection}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              <FolderKanban size={15} /> Exit to project selection
+            </button>
+          </div>
           <div className="flex items-center gap-3">
             {canAdvance && (
               <button
