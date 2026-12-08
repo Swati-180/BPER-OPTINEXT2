@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  AlertCircle, CheckCircle2, Clock, Loader2, RefreshCw, Users
+  AlertCircle, CheckCircle2, Loader2, Users
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
@@ -56,28 +56,6 @@ export default function TeamInvitesStep({ data, onChanged }: {
         <p className="mt-1 text-sm text-slate-600">
           Optional. Invite managers and employees now, or skip this step — you can always invite people later.
         </p>
-      </div>
-
-      <div className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
-        done
-          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-          : 'border-slate-200 bg-slate-50 text-slate-600'
-      }`}>
-        {done ? <CheckCircle2 size={16} /> : <Clock size={16} />}
-        <span>
-          {status === 'completed'
-            ? 'Team invitations created — this step is complete.'
-            : status === 'skipped'
-              ? 'This step was skipped. You can still invite people below.'
-              : 'No team invitations recorded yet.'}
-        </span>
-        <button
-          type="button"
-          onClick={onChanged}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-        >
-          <RefreshCw size={13} /> Refresh progress
-        </button>
       </div>
 
       {error && (
