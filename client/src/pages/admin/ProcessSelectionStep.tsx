@@ -245,7 +245,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
             <p className="text-sm text-slate-500">No processes are available in the catalog for this department.</p>
           )}
           {grouped.map(([major, rows]) => {
-            const open = expanded[major] !== false;
+            const open = expanded[major] === true;
             const selectedInGroup = rows.filter(row => selectedProcesses.has(keyOf(row.majorProcess, row.process))).length;
             return (
               <div key={major} className="border-b border-slate-200 py-2 last:border-0">
