@@ -353,6 +353,13 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
             </p>
           </div>
           <div className="flex min-w-[220px] flex-col items-stretch gap-2">
+            <button
+              type="button"
+              onClick={exitToProjectSelection}
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm hover:bg-slate-50"
+            >
+              <FolderKanban size={14} /> Exit to project selection
+            </button>
             <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
               <p className="text-xs font-semibold text-slate-600">{doneCount} of {STEP_META.length} steps complete</p>
               <div className="mt-2 flex gap-1.5">
@@ -364,13 +371,6 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
                 ))}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={exitToProjectSelection}
-              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 shadow-sm hover:bg-slate-50"
-            >
-              <FolderKanban size={14} /> Exit to project selection
-            </button>
           </div>
         </div>
 
