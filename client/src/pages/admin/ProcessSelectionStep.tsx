@@ -220,7 +220,6 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
   };
 
   const latestNote = [...(selection.history || [])].reverse().find(entry => entry.note)?.note;
-  const hasSavedDraft = (selection.history || []).some(entry => entry.action === 'draft_saved');
 
   return (
     <div className="space-y-5">
@@ -380,7 +379,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
             >
               {busy === 'draft' ? <Loader2 size={14} className="mx-auto animate-spin" /> : 'Save draft'}
             </button>
-            {hasSavedDraft && !locked && status !== 'sm_approved' && (
+            {!locked && status !== 'sm_approved' && (
               <button
                 type="button"
                 disabled={busy !== null || !smAccepted || items.length === 0}
@@ -395,9 +394,8 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
           </div>
           <p className="text-[11px] leading-relaxed text-slate-500">
             Sending for review is only available once a Super Manager has accepted the invitation.
-            After saving a draft, you can approve the list directly instead.
           </p>
-          {hasSavedDraft && !locked && (
+          {!locked && (
             <button
               type="button"
               disabled={busy !== null || items.length === 0}
