@@ -366,7 +366,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
           })}
         </div>
 
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex h-full flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Selection summary</p>
           <p className="text-sm text-slate-800"><span className="font-bold text-[#165BAA]">{selectedProcesses.size}</span> processes</p>
           <p className="text-sm text-slate-800"><span className="font-bold text-[#165BAA]">{totalActivities}</span> sub-processes / activities</p>
@@ -400,7 +400,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
               type="button"
               disabled={busy !== null || items.length === 0}
               onClick={approve}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
+              className="mt-auto flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
             >
               {busy === 'approve' ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
               Approve
