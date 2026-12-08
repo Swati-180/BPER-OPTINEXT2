@@ -777,6 +777,41 @@ const getAllUsers = async (req, res) => {
       const uid = String(next._id);
       next.companyMemberships = compMap[uid] || [];
       next.projectMemberships = projMap[uid] || [];
+
+      // Tenant-scoped effective role: privileges derive from memberships, so a
+      // global employee promoted to Company Admin must not display as Employee.
+      const scopedProjectRole = (expected) => next.projectMemberships.some(pm =>
+        pm.role === expected && (effectiveProjectId
+          ? String(pm.projectId) === String(effectiveProjectId)
+          : !effectiveCompanyId || String(pm.companyId) === String(effectiveCompanyId))
+      );
+      const scopedCompanyAdmin = next.companyMemberships.some(cm =>
+        cm.role === 'company_admin' && (!effectiveCompanyId || String(cm.companyId) === String(effectiveCompanyId))
+      );
+      const globalRole = String(next.role || '').toLowerCase();
+      if (globalRole === 'super_admin' || globalRole === 'superadmin') {
+        next.effectiveRole = 'super_admin';
+      } else if (next.isArchivedDemo || globalRole === 'archived_demo') {
+        next.effectiveRole = 'archived_demo';
+      } else if (next.isVacant || globalRole === 'position') {
+        next.effectiveRole = 'position';
+      } else if (scopedCompanyAdmin) {
+        next.effectiveRole = 'company_admin';
+      } else if (scopedProjectRole('project_admin')) {
+        next.effectiveRole = 'project_admin';
+      } else if (scopedProjectRole('super_manager')) {
+        next.effectiveRole = 'super_manager';
+      } else if (scopedProjectRole('manager')) {
+        next.effectiveRole = 'manager';
+      } else if (scopedProjectRole('employee')) {
+        next.effectiveRole = 'employee';
+      } else if (globalRole === 'admin' || globalRole === 'company_admin') {
+        next.effectiveRole = 'company_admin';
+      } else if (globalRole === 'manager' || globalRole === 'project_admin') {
+        next.effectiveRole = globalRole;
+      } else {
+        next.effectiveRole = 'employee';
+      }
       next.primaryCompany = next.companyMemberships[0]?.companyName || (next.projectMemberships[0]?.companyName || 'Unassigned');
       next.primaryProject = next.projectMemberships.map(p => p.projectName).join(', ') || 'Unassigned';
       return next;
@@ -832,6 +867,7 @@ const getAllUsers = async (req, res) => {
           supervisorTitle: s.employee?.supervisorTitle || '',
           employeeType: 'Full-time',
           role: isVac ? 'position' : 'employee',
+          effectiveRole: isVac ? 'position' : 'employee',
           status: isVac ? 'Inactive' : 'Active',
           recordCategory: isVac ? 'position' : 'roster_only',
           isRosterOnly: true,

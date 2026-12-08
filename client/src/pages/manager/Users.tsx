@@ -9,6 +9,20 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 
 type UserRole = 'employee' | 'manager' | 'admin' | 'position' | 'archived_demo';
+// Tenant-scoped privilege role from memberships (global User.role is preserved
+// on promotion, so displays/counts must use this, not the global role).
+type EffectiveRole = 'company_admin' | 'project_admin' | 'super_manager' | 'manager' | 'employee' | 'position' | 'archived_demo' | 'super_admin';
+
+const EFFECTIVE_ROLE_LABELS: Record<EffectiveRole, string> = {
+	company_admin: 'Company Admin',
+	project_admin: 'Project Admin',
+	super_manager: 'Super Manager',
+	manager: 'Manager',
+	employee: 'Employee',
+	position: 'Vacant Position',
+	archived_demo: 'Archived Demo',
+	super_admin: 'Super Admin',
+};
 type UserStatus = 'Active' | 'Inactive';
 type RecordCategory = 'all' | 'operational_staff' | 'login_accounts' | 'vacancies' | 'archived_demos';
 
@@ -25,6 +39,7 @@ type UserRow = {
 	supervisorTitle?: string;
 	employeeType?: string;
 	role: UserRole;
+	effectiveRole: EffectiveRole;
 	status: UserStatus;
 	recordCategory: 'operational_staff' | 'login_account' | 'roster_only' | 'position' | 'archived_demo';
 	isRosterOnly?: boolean;
@@ -97,7 +112,7 @@ export default function UsersPage() {
 		archivedDemos: 0,
 	});
 	const [query, setQuery] = useState('');
-	const [roleFilter, setRoleFilter] = useState<'All' | UserRole>('All');
+	const [roleFilter, setRoleFilter] = useState<'All' | EffectiveRole>('All');
 	const [departmentFilter, setDepartmentFilter] = useState<'All' | string>('All');
 	const [statusFilter, setStatusFilter] = useState<'All' | UserStatus>('All');
 	const [currentPage, setCurrentPage] = useState(1);
@@ -151,6 +166,14 @@ export default function UsersPage() {
 						supervisorTitle: u.supervisorTitle || '',
 						employeeType: u.employeeType || 'Full-time',
 						role: (u.role || 'employee').toLowerCase() as UserRole,
+						effectiveRole: ((): EffectiveRole => {
+							const raw = String(u.effectiveRole || '').toLowerCase();
+							if (raw in EFFECTIVE_ROLE_LABELS) return raw as EffectiveRole;
+							const global = String(u.role || 'employee').toLowerCase();
+							if (global === 'admin') return 'company_admin';
+							if (global === 'manager' || global === 'employee' || global === 'position' || global === 'archived_demo') return global;
+							return 'employee';
+						})(),
 						status: (u.status === 'Active' || u.isActive) ? 'Active' : 'Inactive',
 						recordCategory,
 						isRosterOnly: isRoster,
@@ -165,7 +188,7 @@ export default function UsersPage() {
 				// Calculate exact counts across the loaded dataset
 				const counts: WorkforceCounts = {
 					total: mapped.length,
-					operationalStaff: mapped.filter(u => !u.isVacant && !u.isArchivedDemo && u.role === 'employee').length,
+					operationalStaff: mapped.filter(u => !u.isVacant && !u.isArchivedDemo && u.effectiveRole === 'employee').length,
 					loginAccounts: mapped.filter(u => u.recordCategory === 'login_account').length,
 					vacancies: mapped.filter(u => u.isVacant || u.role === 'position' || u.recordCategory === 'position').length,
 					archivedDemos: mapped.filter(u => u.isArchivedDemo || u.role === 'archived_demo' || u.recordCategory === 'archived_demo').length,
@@ -206,7 +229,7 @@ export default function UsersPage() {
 		return userRows.filter((user) => {
 			// 1. Record Category Filter
 			if (categoryFilter === 'operational_staff') {
-				if (user.isVacant || user.isArchivedDemo || user.role !== 'employee') return false;
+				if (user.isVacant || user.isArchivedDemo || user.effectiveRole !== 'employee') return false;
 			} else if (categoryFilter === 'login_accounts') {
 				if (user.recordCategory !== 'login_account') return false;
 			} else if (categoryFilter === 'vacancies') {
@@ -225,7 +248,7 @@ export default function UsersPage() {
 				user.department.toLowerCase().includes(normalized);
 
 			// 3. Dropdown Filters (case-insensitive role matching)
-			const matchesRole = roleFilter === 'All' || user.role.toLowerCase() === roleFilter.toLowerCase();
+			const matchesRole = roleFilter === 'All' || user.effectiveRole.toLowerCase() === roleFilter.toLowerCase();
 			const matchesDepartment = departmentFilter === 'All' || user.department === departmentFilter;
 			const matchesStatus = statusFilter === 'All' || user.status === statusFilter;
 
@@ -612,12 +635,15 @@ export default function UsersPage() {
 						<span className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#637F9F]">Role</span>
 						<select
 							value={roleFilter}
-							onChange={(event) => setRoleFilter(event.target.value as 'All' | UserRole)}
+							onChange={(event) => setRoleFilter(event.target.value as 'All' | EffectiveRole)}
 							className="h-9 w-full rounded-lg border border-[#D6E0EE] bg-white pl-3 pr-8 text-xs font-medium text-[#243A59] outline-none transition-all focus:border-[#6E97CB] focus:ring-2 focus:ring-[#D7E6F7]"
 						>
 							<option value="All">All Roles</option>
-							<option value="Manager">Manager</option>
-							<option value="Employee">Employee</option>
+							<option value="company_admin">Company Admin</option>
+							<option value="project_admin">Project Admin</option>
+							<option value="super_manager">Super Manager</option>
+							<option value="manager">Manager</option>
+							<option value="employee">Employee</option>
 						</select>
 					</label>
 
@@ -665,7 +691,7 @@ export default function UsersPage() {
 							'Department': u.department,
 							'Band': u.band,
 							'Designation': u.designation,
-							'Role': u.role,
+							'Role': EFFECTIVE_ROLE_LABELS[u.effectiveRole] || u.role,
 							'Status': u.status,
 							'Category': u.recordCategory,
 							'Max Monthly Hours': u.maxMonthlyHours
@@ -725,7 +751,7 @@ export default function UsersPage() {
 															{user.name}
 														</p>
 														<p className="mt-0.5 text-xs text-[#6A82A0]">
-															{user.designation} {user.location ? `• ${user.location}` : ''}
+															{EFFECTIVE_ROLE_LABELS[user.effectiveRole]} {user.location ? `• ${user.location}` : ''}
 														</p>
 													</div>
 												</div>
@@ -733,7 +759,7 @@ export default function UsersPage() {
 											<td className="px-4 py-3">
 												{user.recordCategory === 'login_account' && (
 													<span className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
-														Login Account ({user.role})
+														Login Account ({EFFECTIVE_ROLE_LABELS[user.effectiveRole]})
 													</span>
 												)}
 												{user.recordCategory === 'roster_only' && (
@@ -814,7 +840,7 @@ export default function UsersPage() {
 															type="button"
 															onClick={() => openEditUserModal(user)}
 															className="inline-flex items-center gap-1 rounded-md border border-[#D6E0EE] bg-white px-2 py-1 text-xs font-semibold text-[#30537A] hover:bg-[#F0F4FA] hover:text-[#1E5BAA] transition-colors"
-															title={user.role === 'admin' || user.role === 'manager' ? 'Manage system account' : 'Edit employee account'}
+															title={['company_admin', 'project_admin', 'super_manager', 'manager'].includes(user.effectiveRole) ? 'Manage system account' : 'Edit employee account'}
 														>
 															<Pencil className="h-3 w-3" />
 															<span>Edit</span>
