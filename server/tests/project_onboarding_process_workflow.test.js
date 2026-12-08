@@ -244,16 +244,43 @@ async function run() {
     };
     await approveSelectionReview(smApproveReq, smApproved);
     assert.strictEqual(smApproved.statusCode, 200, `SM approve failed: ${JSON.stringify(smApproved.body)}`);
-    assert.strictEqual(smApproved.body.processSelection.status, 'approved');
+    // SM approval is intermediate only — not final, onboarding step incomplete.
+    assert.strictEqual(smApproved.body.processSelection.status, 'sm_approved');
+    assert.strictEqual(smApproved.body.processSelection.approvedAt, null);
     assert.strictEqual(smApproved.body.processSelection.items.length, 1);
     assert.strictEqual(smApproved.body.processSelection.items[0].process, 'Book closing & Audit');
-    assert.strictEqual(smApproved.body.processSelection.history.at(-1).action, 'approved');
+    assert.strictEqual(smApproved.body.processSelection.history.at(-1).action, 'sm_approved');
     assert.strictEqual(smApproved.body.processSelection.history.at(-1).actorName, 'SM');
-    assert.strictEqual(await stepStatus(otherScope), 'approved');
+    assert.strictEqual(await stepStatus(otherScope), 'sm_approved');
 
     const smApproveAgain = mockRes();
     await approveSelectionReview(smApproveReq, smApproveAgain);
     assert.strictEqual(smApproveAgain.statusCode, 409);
+
+    // Admin can still edit from sm_approved (returns to draft), resubmit, get
+    // SM approval again, and only then give the final approval.
+    const editAfterSm = mockRes();
+    await saveDraft(makeReq(adminUser, otherProject, { items: [ITEMS[1]] }), editAfterSm);
+    assert.strictEqual(editAfterSm.statusCode, 200, `Save after SM approval failed: ${JSON.stringify(editAfterSm.body)}`);
+    assert.strictEqual(editAfterSm.body.processSelection.status, 'draft');
+    assert.strictEqual(await stepStatus(otherScope), 'draft');
+
+    const resubmit = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, {}), resubmit);
+    assert.strictEqual(resubmit.statusCode, 200);
+    const smApproved2 = mockRes();
+    await approveSelectionReview(smApproveReq, smApproved2);
+    assert.strictEqual(smApproved2.statusCode, 200);
+    assert.strictEqual(smApproved2.body.processSelection.status, 'sm_approved');
+
+    const finalApprove = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, {}), finalApprove);
+    assert.strictEqual(finalApprove.statusCode, 200, `Final admin approval failed: ${JSON.stringify(finalApprove.body)}`);
+    assert.strictEqual(finalApprove.body.processSelection.status, 'approved');
+    assert.ok(finalApprove.body.processSelection.approvedAt);
+    assert.strictEqual(finalApprove.body.processSelection.history.at(-1).action, 'approved');
+    assert.strictEqual(finalApprove.body.processSelection.history.at(-1).actorName, 'PA');
+    assert.strictEqual(await stepStatus(otherScope), 'approved');
 
     console.log('================================================================');
     console.log('PROJECT ONBOARDING PROCESS WORKFLOW TESTS PASSED');

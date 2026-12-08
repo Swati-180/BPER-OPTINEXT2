@@ -207,12 +207,12 @@ export default function ProcessReview() {
       }
       const payload = await res.json();
       setItems(payloadItems);
-      setStatus(String(payload.processSelection?.status || (kind === 'approve' ? 'approved' : 'changes_requested')));
+      setStatus(String(payload.processSelection?.status || (kind === 'approve' ? 'sm_approved' : 'changes_requested')));
       if (Array.isArray(payload.processSelection?.history)) {
         setHistory(payload.processSelection.history);
       }
       setNotice(kind === 'approve'
-        ? 'Process list approved.'
+        ? 'Process list approved — sent to the admin for final approval.'
         : 'Process list sent back to the admin with your changes.');
     } catch (err) {
       setError(err instanceof Error

@@ -112,7 +112,7 @@ async function saveDraft(req, res) {
   try {
     const scope = scopeFrom(req);
     const selection = await onboardingService.getSelection(scope);
-    if (!['draft', 'changes_requested'].includes(selection.status)) {
+    if (!['draft', 'changes_requested', 'sm_approved'].includes(selection.status)) {
       return res.status(409).json({
         message: 'The process list is currently under review and cannot be edited.'
       });
@@ -256,9 +256,9 @@ async function approveSelection(req, res) {
   try {
     const scope = scopeFrom(req);
     const selection = await onboardingService.getSelection(scope);
-    if (!['draft', 'changes_requested'].includes(selection.status)) {
+    if (!['draft', 'changes_requested', 'sm_approved'].includes(selection.status)) {
       return res.status(409).json({
-        message: 'The process list must be a draft or have requested changes before it can be approved.'
+        message: 'The process list must be a draft, have requested changes, or be Super Manager-approved before it can be approved.'
       });
     }
     if (selection.items.length === 0) {
@@ -295,7 +295,8 @@ async function approveSelection(req, res) {
 
 /**
  * POST /api/projects/:id/process-selection/approve-review — Super Manager
- * approves the list under review, optionally with their edited items.
+ * approves the list under review, optionally with their edited items. This is
+ * intermediate only: final approval always remains with the Project Admin.
  */
 async function approveSelectionReview(req, res) {
   try {
@@ -322,27 +323,27 @@ async function approveSelectionReview(req, res) {
     const actor = actorIdFrom(req);
     const prev = { status: selection.status, items: selection.items };
     selection.items = items;
-    selection.status = 'approved';
-    selection.approvedAt = new Date();
+    selection.status = 'sm_approved';
+    selection.approvedAt = null;
     selection.reviewedBy = actor;
     selection.reviewedAt = new Date();
     selection.history.push({
-      action: 'approved',
+      action: 'sm_approved',
       actorId: actor,
       note: String(req.body?.note || '').slice(0, 1000),
       at: new Date()
     });
     await selection.save();
 
-    await onboardingService.markStep({ ...scope, step: 'processSelection', status: 'approved' });
-    await logWorkflow(req, selection, 'PROCESS_SELECTION_APPROVED',
-      'Super Manager approved the process list for this project.', prev,
-      { status: 'approved', items });
+    await onboardingService.markStep({ ...scope, step: 'processSelection', status: 'sm_approved' });
+    await logWorkflow(req, selection, 'PROCESS_SELECTION_SM_APPROVED',
+      'Super Manager approved the process list; awaiting final admin approval.', prev,
+      { status: 'sm_approved', items });
     await notifyReviewers({
-      scope, req, action: 'approved', submittedBy: selection.submittedBy, note: req.body?.note
+      scope, req, action: 'sm_approved', submittedBy: selection.submittedBy, note: req.body?.note
     });
 
-    return respond(res, 'Process list approved by the Super Manager.', selection);
+    return respond(res, 'Process list approved by the Super Manager and sent to the admin for final approval.', selection);
   } catch (err) {
     console.error('approveSelectionReview error:', err);
     return res.status(500).json({ message: 'Unable to approve the process list.', error: err.message });

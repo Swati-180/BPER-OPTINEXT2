@@ -369,6 +369,11 @@ async function sendOnboardingReviewEmail({
       intro: 'reviewed your process list and requested changes.',
       cta: 'Update the process list'
     },
+    sm_approved: {
+      label: 'Process list approved by Super Manager',
+      intro: 'approved the process list for this project. It is ready for your final approval.',
+      cta: 'Review and approve'
+    },
     approved: {
       label: 'Process list approved',
       intro: 'approved the process list for this project.',
@@ -376,7 +381,7 @@ async function sendOnboardingReviewEmail({
     }
   };
   const template = templates[action] || templates.review_requested;
-  const colors = statusColors(action === 'approved' ? 'Approved' : (action === 'changes_requested' ? 'Changes Requested' : 'Pending'));
+  const colors = statusColors((action === 'approved' || action === 'sm_approved') ? 'Approved' : (action === 'changes_requested' ? 'Changes Requested' : 'Pending'));
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3001';
   const noteHtml = note
     ? `<div style="background:#f8fafc;border-left:3px solid #165BAA;padding:12px 16px;margin:18px 0;">

@@ -159,7 +159,35 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
   const items = buildItems();
 
   const saveDraft = () => run('draft', base, { items }, 'PUT', 'Process list saved as a draft.');
-  const submit = () => run('submit', `${base}/submit`, { note: '' }, 'POST', 'Process list sent to the Super Manager for review.');
+  // Submit persists current selections first, so edits made after an earlier
+  // draft save cannot send a stale stored list to the Super Manager.
+  const submit = async () => {
+    if (!projectId || items.length === 0 || !smAccepted) return;
+    setBusy('submit');
+    setError(null);
+    setNotice(null);
+    try {
+      const draftRes = await apiFetch(base, { method: 'PUT', body: JSON.stringify({ items }) });
+      if (!draftRes.ok) {
+        const payload = await draftRes.json().catch(() => ({}));
+        throw new Error(payload?.message || `Request failed (${draftRes.status})`);
+      }
+      const res = await apiFetch(`${base}/submit`, {
+        method: 'POST',
+        body: JSON.stringify({ note: '' })
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.message || `Request failed (${res.status})`);
+      }
+      setNotice('Process list sent to the Super Manager for review.');
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
 
   // Approve persists the currently visible selections first, so edits made
   // after an earlier draft save cannot approve a stale stored list.
@@ -207,7 +235,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
         </p>
       </div>
 
-      {status !== 'approved' && (
+      {status !== 'approved' && status !== 'sm_approved' && (
         <div className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-sm ${
           smAccepted
             ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -233,6 +261,16 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
         </div>
       )}
 
+      {status === 'sm_approved' && (
+        <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
+          <span>
+            <strong>Super Manager approved this list.</strong>{' '}
+            Review the selection and click Approve for final approval.
+            {latestNote ? <span className="block text-xs">{latestNote}</span> : null}
+          </span>
+        </div>
+      )}
       {status === 'approved' && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           <span className="flex items-center gap-2"><CheckCircle2 size={16} /> Process list approved for this project.</span>
@@ -342,16 +380,18 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
             >
               {busy === 'draft' ? <Loader2 size={14} className="mx-auto animate-spin" /> : 'Save draft'}
             </button>
-            <button
-              type="button"
-              disabled={locked || busy !== null || !smAccepted || items.length === 0}
-              onClick={submit}
-              title={!smAccepted ? 'Invite and have a Super Manager accept before sending for review.' : undefined}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#165BAA] px-3 py-2 text-xs font-semibold text-white hover:bg-[#124a8a] disabled:opacity-40"
-            >
-              {busy === 'submit' ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-              Send to Super Manager
-            </button>
+            {hasSavedDraft && !locked && status !== 'sm_approved' && (
+              <button
+                type="button"
+                disabled={busy !== null || !smAccepted || items.length === 0}
+                onClick={submit}
+                title={!smAccepted ? 'Invite and have a Super Manager accept before sending for review.' : undefined}
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#165BAA] px-3 py-2 text-xs font-semibold text-white hover:bg-[#124a8a] disabled:opacity-40"
+              >
+                {busy === 'submit' ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                Send to Super Manager
+              </button>
+            )}
           </div>
           <p className="text-[11px] leading-relaxed text-slate-500">
             Sending for review is only available once a Super Manager has accepted the invitation.

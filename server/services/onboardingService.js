@@ -13,7 +13,7 @@ const STEP_DEFS = {
     terminal: ['accepted', 'skipped']
   },
   processSelection: {
-    statuses: ['not_started', 'draft', 'in_review', 'changes_requested', 'approved'],
+    statuses: ['not_started', 'draft', 'in_review', 'changes_requested', 'sm_approved', 'approved'],
     terminal: ['approved']
   },
   teamInvites: {

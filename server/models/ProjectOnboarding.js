@@ -21,7 +21,7 @@ const superManagerInviteStepSchema = new mongoose.Schema({
 const processSelectionStepSchema = new mongoose.Schema({
   status: {
     type: String,
-    enum: ['not_started', 'draft', 'in_review', 'changes_requested', 'approved'],
+    enum: ['not_started', 'draft', 'in_review', 'changes_requested', 'sm_approved', 'approved'],
     default: 'not_started'
   },
   completedAt: { type: Date, default: null }

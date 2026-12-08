@@ -12,6 +12,7 @@ const ACTION_LABELS: Record<string, string> = {
   draft_saved: 'Draft saved',
   submitted_for_review: 'Submitted for Super Manager review',
   changes_requested: 'Changes requested',
+  sm_approved: 'Approved by Super Manager',
   approved: 'Approved'
 };
 
