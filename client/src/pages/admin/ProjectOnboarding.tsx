@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle, ArrowLeft, ArrowRight, Check, CheckCircle2, Clock, FolderKanban, Layers,
   Loader2, Mail, RefreshCw, ShieldCheck, UserPlus, Users, XCircle
@@ -288,6 +289,8 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
   const incompleteIndex = STEP_META.findIndex(step => !isStepDone(data, step.key));
   const firstIncompleteIndex = incompleteIndex === -1 ? STEP_META.length - 1 : incompleteIndex;
   const [active, setActive] = useState(firstIncompleteIndex);
+  const [direction, setDirection] = useState(1);
+  const reduceMotion = useReducedMotion() ?? false;
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
   const doneCount = STEP_META.filter(step => isStepDone(data, step.key)).length;
@@ -309,6 +312,15 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
   };
   const canAdvance = active < STEP_META.length - 1
     && (activeDone || (active === 0 && smInviteStatus === 'invited'));
+
+  const goToStep = (index: number) => {
+    setDirection(index >= active ? 1 : -1);
+    setActive(index);
+  };
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+  }, [active, reduceMotion]);
 
   // Keep shared project status fresh (e.g. Super Manager acceptance, another
   // admin's progress) without a manual reload.
@@ -340,7 +352,7 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
   };
 
   return (
-    <div className="min-h-screen bg-[#f5f8fc]">
+    <div className="app-page min-h-screen bg-[#f5f8fc]">
       <div className="mx-auto max-w-5xl px-6 py-10">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -366,7 +378,7 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
                 {STEP_META.map(step => (
                   <span
                     key={step.key}
-                    className={`h-1.5 flex-1 rounded-full ${isStepDone(data, step.key) ? 'bg-[#165BAA]' : 'bg-slate-200'}`}
+                    className={`h-1.5 flex-1 rounded-full transition-colors ${isStepDone(data, step.key) ? 'bg-[#165BAA]' : 'bg-slate-200'}`}
                   />
                 ))}
               </div>
@@ -384,14 +396,14 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
                 key={step.key}
                 type="button"
                 disabled={!reachable}
-                onClick={() => reachable && setActive(index)}
+                onClick={() => reachable && goToStep(index)}
                 className={`flex items-center gap-3 rounded-2xl border p-4 text-left transition ${
                   index === active
                     ? 'border-[#165BAA] bg-white shadow-md ring-2 ring-blue-100'
                     : 'border-slate-200 bg-white/70 hover:bg-white disabled:opacity-60'
                 }`}
               >
-                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold transition-colors ${
                   done ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-50 text-[#165BAA]'
                 }`}>
                   {done ? <Check size={16} /> : index + 1}
@@ -407,15 +419,26 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
         </div>
 
         <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          {active === 0 && <SuperManagerInviteStep data={data} onChanged={onChanged} />}
-          {active === 1 && (
-            <ProcessSelectionStep
-              data={data}
-              onChanged={onChanged}
-              onAdvanced={() => setActive(2)}
-            />
-          )}
-          {active === 2 && <TeamInvitesStep />}
+          <AnimatePresence mode="wait" initial={false} custom={direction}>
+            <motion.div
+              key={active}
+              custom={direction}
+              initial={{ opacity: 0, x: reduceMotion ? 0 : 24 * direction }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: reduceMotion ? 0 : -24 * direction }}
+              transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+            >
+              {active === 0 && <SuperManagerInviteStep data={data} onChanged={onChanged} />}
+              {active === 1 && (
+                <ProcessSelectionStep
+                  data={data}
+                  onChanged={onChanged}
+                  onAdvanced={() => goToStep(2)}
+                />
+              )}
+              {active === 2 && <TeamInvitesStep />}
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         {finishError && (
@@ -428,7 +451,7 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
           <button
             type="button"
             disabled={active === 0}
-            onClick={() => setActive(i => Math.max(0, i - 1))}
+            onClick={() => goToStep(Math.max(0, active - 1))}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
           >
             <ArrowLeft size={15} /> Back
@@ -437,7 +460,7 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
             {canAdvance && (
               <button
                 type="button"
-                onClick={() => setActive(i => Math.min(i + 1, STEP_META.length - 1))}
+                onClick={() => goToStep(Math.min(active + 1, STEP_META.length - 1))}
                 className="inline-flex items-center gap-2 rounded-lg border border-[#165BAA] bg-white px-4 py-2.5 text-sm font-semibold text-[#165BAA] hover:bg-blue-50"
               >
                 Next step <ArrowRight size={15} />
