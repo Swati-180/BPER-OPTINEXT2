@@ -68,7 +68,7 @@ async function findScopedDuplicates(collection) {
   ]).toArray();
 
   const projectScopedDuplicates = await collection.aggregate([
-    { $match: { role: { $in: ['project_admin', 'manager', 'employee'] } } },
+    { $match: { role: { $in: ['project_admin', 'super_manager', 'manager', 'employee'] } } },
     { $group: { _id: { email: '$email', companyId: '$companyId', projectId: '$projectId', role: '$role' }, count: { $sum: 1 } } },
     { $match: { count: { $gt: 1 } } },
     { $limit: 21 }
@@ -132,10 +132,22 @@ async function main() {
       { email: 1, companyId: 1, role: 1 },
       { unique: true, partialFilterExpression: { role: 'company_admin' }, name: 'uniq_company_admin_invite' }
     );
-    await collection.createIndex(
-      { email: 1, companyId: 1, projectId: 1, role: 1 },
-      { unique: true, partialFilterExpression: { role: { $in: ['project_admin', 'manager', 'employee'] } }, name: 'uniq_project_invite' }
-    );
+    const projectIndexSpec = {
+      key: { email: 1, companyId: 1, projectId: 1, role: 1 },
+      unique: true,
+      partialFilterExpression: { role: { $in: ['project_admin', 'super_manager', 'manager', 'employee'] } },
+      name: 'uniq_project_invite'
+    };
+    const existingProjectIndex = indexes.find(idx => idx.name === projectIndexSpec.name);
+    if (existingProjectIndex && JSON.stringify(existingProjectIndex.partialFilterExpression || {}) !== JSON.stringify(projectIndexSpec.partialFilterExpression)) {
+      await collection.dropIndex(projectIndexSpec.name);
+      console.log(`Dropped outdated "${projectIndexSpec.name}" index to include super_manager.`);
+    }
+    await collection.createIndex(projectIndexSpec.key, {
+      unique: projectIndexSpec.unique,
+      partialFilterExpression: projectIndexSpec.partialFilterExpression,
+      name: projectIndexSpec.name
+    });
     indexes = await collection.listIndexes().toArray();
     const missingAfter = COMPOUND_INDEX_NAMES.filter(name => !indexes.some(idx => idx.name === name));
     if (missingAfter.length > 0) {

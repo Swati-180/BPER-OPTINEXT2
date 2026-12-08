@@ -505,7 +505,7 @@ const updateSubmissionStatus = async (req, res) => {
         const projMem = await UserProjectMembership.findOne({
           projectId: submission.projectId,
           userId: actorId,
-          role: { $in: ['project_admin', 'manager'] },
+          role: { $in: ['project_admin', 'super_manager', 'manager'] },
           isActive: true
         });
         if (projMem) {
@@ -679,7 +679,7 @@ const getSubmissionByRefId = async (req, res) => {
           if (!revokedCompPa) {
             isAdmin = true;
           }
-        } else if (projMem.role === 'manager') {
+        } else if (projMem.role === 'super_manager' || projMem.role === 'manager') {
           isManager = true;
         }
       } else {

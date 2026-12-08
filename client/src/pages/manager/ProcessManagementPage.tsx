@@ -15,6 +15,7 @@ import {
   Download,
 } from 'lucide-react';
 import {
+  apiFetch,
   getTowersForDepartment,
   getProcessesForTower,
   getActivitiesForProcess,
@@ -29,6 +30,7 @@ import {
   type Activity,
   type SearchActivity,
 } from '../../lib/api';
+import { loadTenantContext } from '../../lib/authStorage';
 import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 import { buildProcessTaxonomyExportRows } from '../../utils/processTaxonomyExport';
 import { SkeletonBlock, TablePageSkeleton } from '../../components/PortalSkeletons';
@@ -75,18 +77,75 @@ export default function ProcessManagementPage() {
   const hasLoadedRef = useRef(false);
   const modalRoot = typeof document !== 'undefined' ? document.body : null;
 
+  // Only the current project's approved process selection is shown. When no
+  // tenant project is selected (e.g. Super Admin inspection) or the fetch
+  // fails, fall back to the full catalog instead of showing nothing.
+  const tenantProjectId = loadTenantContext()?.projectId;
+  const [approvedSets, setApprovedSets] = useState<{
+    majors: Set<string>;
+    processes: Set<string>;
+    leaves: Map<string, Set<string>>;
+    active: boolean;
+    loaded: boolean;
+  }>({ majors: new Set(), processes: new Set(), leaves: new Map(), active: false, loaded: false });
+
+  useEffect(() => {
+    if (!tenantProjectId) {
+      setApprovedSets({ majors: new Set(), processes: new Set(), leaves: new Map(), active: false, loaded: true });
+      return;
+    }
+    let cancelled = false;
+    setApprovedSets({ majors: new Set(), processes: new Set(), leaves: new Map(), active: false, loaded: false });
+    apiFetch(`/projects/${tenantProjectId}/process-selection`)
+      .then(async res => (res.ok ? res.json() : null))
+      .then(payload => {
+        if (cancelled) return;
+        const selection = payload?.processSelection;
+        if (selection?.status === 'approved' && Array.isArray(selection.items)) {
+          const majors = new Set<string>();
+          const processes = new Set<string>();
+          const leaves = new Map<string, Set<string>>();
+          for (const item of selection.items) {
+            const key = `${item.majorProcess}::${item.process}`;
+            majors.add(item.majorProcess);
+            processes.add(key);
+            leaves.set(key, new Set([...(item.subProcesses || []), ...(item.activities || [])]));
+          }
+          setApprovedSets({ majors, processes, leaves, active: true, loaded: true });
+        } else {
+          setApprovedSets({ majors: new Set(), processes: new Set(), leaves: new Map(), active: true, loaded: true });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setApprovedSets({ majors: new Set(), processes: new Set(), leaves: new Map(), active: false, loaded: true });
+        }
+      });
+    return () => { cancelled = true; };
+  }, [tenantProjectId]);
+
+  const isApprovedMajor = (name: string) => !approvedSets.active || approvedSets.majors.has(name);
+  const isApprovedProcess = (major: string, process: string) =>
+    !approvedSets.active || approvedSets.processes.has(`${major}::${process}`);
+  const isApprovedLeaf = (major: string, process: string, leaf: string) =>
+    !approvedSets.active || (approvedSets.leaves.get(`${major}::${process}`)?.has(leaf) ?? false);
+
   useEffect(() => {
     localStorage.setItem('bper.processManagement.viewMode', viewMode);
   }, [viewMode]);
 
   // Load flat data if view mode is list
   useEffect(() => {
+    if (!approvedSets.loaded) return;
     if (viewMode === 'list') {
       setIsContentLoading(true);
       getTaxonomyProcesses(department)
         .then(data => {
+          const scopedData = approvedSets.active
+            ? data.filter(item => approvedSets.processes.has(`${item.majorProcess}::${item.process}`))
+            : data;
           const flattened: any[] = [];
-          data.forEach(item => {
+          scopedData.forEach(item => {
             flattened.push({
               _id: `major-${item._id}-${item.majorProcess}`,
               name: item.majorProcess,
@@ -123,7 +182,7 @@ export default function ProcessManagementPage() {
         })
         .finally(() => setIsContentLoading(false));
     }
-  }, [viewMode, department]);
+  }, [viewMode, department, approvedSets.loaded, approvedSets.active]);
 
   const filteredFlatData = useMemo(() => {
     if (!searchTerm.trim()) return flatData;
@@ -134,8 +193,9 @@ export default function ProcessManagementPage() {
     );
   }, [flatData, searchTerm]);
 
-  // Load towers on department change
+  // Load towers on department change (once the approved selection is known)
   useEffect(() => {
+    if (!approvedSets.loaded) return;
     async function loadTowers() {
       const isFirstLoad = !hasLoadedRef.current;
 
@@ -152,7 +212,8 @@ export default function ProcessManagementPage() {
 
       try {
         console.log('Fetching towers for department:', department);
-        const towers = await getTowersForDepartment(department);
+        const allTowers = await getTowersForDepartment(department);
+        const towers = (allTowers || []).filter(tower => isApprovedMajor(tower.name));
         console.log('Received towers:', towers);
 
         if (!towers || towers.length === 0) {
@@ -179,7 +240,7 @@ export default function ProcessManagementPage() {
     }
 
     loadTowers();
-  }, [department]);
+  }, [department, approvedSets.loaded]);
 
   // Debounced search
   useEffect(() => {
@@ -198,11 +259,16 @@ export default function ProcessManagementPage() {
     setIsSearching(true);
     try {
       const results = await searchActivities(searchTerm, department !== 'All' ? department : undefined);
-      setSearchResults(results);
+      const visibleResults = approvedSets.active
+        ? results.filter(result =>
+            isApprovedProcess(result.tower.name, result.process.name)
+            && isApprovedLeaf(result.tower.name, result.process.name, result.name))
+        : results;
+      setSearchResults(visibleResults);
 
       // Auto-expand matching branches
       const newExpanded = { ...expanded };
-      results.forEach((result) => {
+      visibleResults.forEach((result) => {
         newExpanded.towers.add(result.tower.name);
         newExpanded.processes.add(`${result.tower.name}-${result.process.name}`);
       });
@@ -246,8 +312,8 @@ export default function ProcessManagementPage() {
   const loadProcesses = useCallback(
     async (towerName: string) => {
       try {
-        const processes = await getProcessesForTower(towerName);
-        const safeProcesses = Array.isArray(processes) ? processes : [];
+        const processes = (await getProcessesForTower(towerName))
+          .filter(proc => isApprovedProcess(towerName, proc.name));
         setTreeData((prev) => ({
           towers: {
             ...(prev?.towers || {}),
@@ -274,7 +340,8 @@ export default function ProcessManagementPage() {
   const loadActivities = useCallback(
     async (towerName: string, processName: string) => {
       try {
-        const activities = await getActivitiesForProcess(towerName, processName);
+        const activities = (await getActivitiesForProcess(towerName, processName))
+          .filter(activity => isApprovedLeaf(towerName, processName, activity.name));
         setTreeData((prev) => ({
           towers: {
             ...prev.towers,
@@ -325,7 +392,8 @@ export default function ProcessManagementPage() {
           let processes = treeData.towers[towerName]?.processes;
 
           if (!processes) {
-            const loadedProcesses = await getProcessesForTower(towerName);
+            const loadedProcesses = (await getProcessesForTower(towerName))
+              .filter(proc => isApprovedProcess(towerName, proc.name));
             processes = loadedProcesses.reduce(
               (acc, proc) => {
                 acc[proc.name] = { data: proc };
@@ -350,7 +418,8 @@ export default function ProcessManagementPage() {
               Object.keys(processes).map(async (processName) => {
                 processKeys.add(`${towerName}-${processName}`);
                 if (!processes?.[processName]?.activities) {
-                  const activities = await getActivitiesForProcess(towerName, processName);
+                  const activities = (await getActivitiesForProcess(towerName, processName))
+          .filter(activity => isApprovedLeaf(towerName, processName, activity.name));
                   setTreeData((prev) => ({
                     towers: {
                       ...prev.towers,
@@ -387,23 +456,15 @@ export default function ProcessManagementPage() {
     setIsExporting(true);
     try {
       const data = await getTaxonomyProcesses(department);
-      const exportData: Array<{
-        'Major Process': string;
-        'Process': string;
-        'Sub-Process': string;
-        'Department': string;
-      }> = [];
-      data.forEach((item) => {
-        const subs = Array.isArray(item.subProcesses) && item.subProcesses.length > 0 ? item.subProcesses : [''];
-        subs.forEach((sub: string) => {
-          exportData.push({
-            'Major Process': item.majorProcess,
-            'Process': item.process,
-            'Sub-Process': sub || '',
-            'Department': item.department || 'All',
-          });
-        });
-      });
+      const scopedData = approvedSets.active
+        ? data.filter(item => approvedSets.processes.has(`${item.majorProcess}::${item.process}`))
+        : data;
+      const exportData = scopedData.map((item) => ({
+        'Major Process': item.majorProcess,
+        'Process': item.process,
+        'Sub Processes': (item.subProcesses || []).join('; '),
+        'Department': item.department || 'All',
+      }));
       const filename = `processes-${department === 'All' ? 'all' : department.toLowerCase().replace(/\s+/g, '-')}-${new Date().toISOString().split('T')[0]}`;
       exportToExcelClient(exportData, filename);
     } catch (err: any) {
@@ -436,6 +497,17 @@ export default function ProcessManagementPage() {
             <p className="mt-1 text-xs text-red-600">{error}</p>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (approvedSets.loaded && approvedSets.active && approvedSets.majors.size === 0) {
+    return (
+      <div className="rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-10 text-center">
+        <p className="text-sm font-bold text-[#1E293B]">No approved processes for this project yet</p>
+        <p className="mt-1 text-xs text-[#64748B]">
+          Processes will appear here once the project process list is approved during onboarding.
+        </p>
       </div>
     );
   }

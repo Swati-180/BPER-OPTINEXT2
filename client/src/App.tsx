@@ -17,6 +17,7 @@ import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
 import EmployeeLayout from './layouts/EmployeeLayout';
 import ManagerLayout from './layouts/ManagerLayout';
 import ProtectedRoute from './components/ProtectedRoute';
+import AdminOnboardingGate from './components/AdminOnboardingGate';
 import PortalSelectionPage from './pages/PortalSelection';
 import InviteSignupPage from './pages/InviteSignup';
 import { TablePageSkeleton } from './components/PortalSkeletons';
@@ -40,6 +41,8 @@ const ProcessOperationsHub = lazy(() => import('./pages/manager/ProcessOperation
 const PersonalProfile = lazy(() => import('./pages/manager/PersonalProfile'));
 const APIDebug = lazy(() => import('./pages/manager/APIDebug'));
 const EmployeeInvites = lazy(() => import('./pages/manager/EmployeeInvites'));
+const ManagerInvites = lazy(() => import('./pages/manager/ManagerInvites'));
+const ProcessReview = lazy(() => import('./pages/manager/ProcessReview'));
 const InviteRegistration = lazy(() => import('./pages/InviteRegistration'));
 const CalculationCenter = lazy(() => import('./pages/manager/CalculationCenter'));
 const WorkforceCapacityPlanning = lazy(() => import('./pages/manager/WorkforceCapacityPlanning'));
@@ -626,6 +629,7 @@ export default function App() {
                     <Route path="forms" element={<ManagerForms />} />
                     <Route path="employee-invites" element={<EmployeeInvites />} />
                     <Route path="assumptions" element={<OrganizationAssumptions />} />
+                    <Route path="process-review" element={<ProcessReview />} />
                     <Route path="dashboard" element={<Navigate to="/manager/forms" replace />} />
                     <Route path="*" element={<Navigate to="/manager/forms" replace />} />
                   </Routes>
@@ -640,35 +644,42 @@ export default function App() {
           path="/admin/*"
           element={
             <ProtectedRoute user={user} allowedRoles={["admin", "project_admin", "super_admin"]}>
-              <ManagerLayout user={user} onLogout={handleLogout}>
-                <Suspense fallback={<TablePageSkeleton rows={7} />}>
-                  <Routes>
-                    <Route path="dashboard" element={<ManagerDashboard />} />
-                    <Route path="all-records" element={<ManagerForms />} />
-                    <Route path="users" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <ManagerUsers />} />
-                    <Route path="forms" element={<ManagerForms />} />
-                    <Route path="wdt-analytics" element={<ManagerWDTAnalytics />} />
-                    <Route path="workforce-capacity" element={<WorkforceCapacityPlanning />} />
-                    <Route path="6x6-analysis" element={<ManagerSixBySixAnalysis />} />
-                    <Route path="deep-analysis" element={<DeepAnalysis />} />
-                    <Route path="process-operations" element={<ProcessOperationsHub />} />
-                    <Route path="activity-requests" element={<Navigate to="/admin/process-operations?tab=requests" replace />} />
-                    <Route path="process-management" element={<Navigate to="/admin/process-operations?tab=process" replace />} />
-                    <Route path="taxonomy" element={<Navigate to="/admin/process-operations?tab=taxonomy" replace />} />
-                    <Route path="audit-logs" element={<Navigate to="/admin/process-operations?tab=audit" replace />} />
-                    <Route path="api-debug" element={<APIDebug />} />
-                    <Route path="my-profile" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <PersonalProfile />} />
-                    <Route path="employee-invites" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <EmployeeInvites />} />
-                    <Route path="fitment-scorer" element={<DeepAnalysis />} />
-                    <Route path="process-analytics" element={<ProcessOperationsHub />} />
-                    <Route path="employee-360" element={<PersonalProfile />} />
-                    <Route path="calculation-center" element={<CalculationCenter />} />
-                    <Route path="utilization-analysis" element={<UtilizationAnalysis />} />
-                    <Route path="assumptions" element={<OrganizationAssumptions />} />
-                    <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
-                  </Routes>
-                </Suspense>
-              </ManagerLayout>
+              <AdminOnboardingGate user={user}>
+                <ManagerLayout user={user} onLogout={handleLogout}>
+                  <Suspense fallback={<TablePageSkeleton rows={7} />}>
+                    <Routes>
+                      <Route path="dashboard" element={<ManagerDashboard />} />
+                      <Route path="all-records" element={<ManagerForms />} />
+                      <Route path="users" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <ManagerUsers />} />
+                      <Route path="forms" element={<ManagerForms />} />
+                      <Route path="wdt-analytics" element={<ManagerWDTAnalytics />} />
+                      <Route path="workforce-capacity" element={<WorkforceCapacityPlanning />} />
+                      <Route path="6x6-analysis" element={<ManagerSixBySixAnalysis />} />
+                      <Route path="deep-analysis" element={<DeepAnalysis />} />
+                      <Route path="process-operations" element={<ProcessOperationsHub />} />
+                      <Route path="activity-requests" element={<Navigate to="/admin/process-operations?tab=requests" replace />} />
+                      <Route path="process-management" element={<Navigate to="/admin/process-operations?tab=process" replace />} />
+                      <Route path="taxonomy" element={<Navigate to="/admin/process-operations?tab=taxonomy" replace />} />
+                      <Route path="audit-logs" element={<Navigate to="/admin/process-operations?tab=audit" replace />} />
+                      <Route path="api-debug" element={<APIDebug />} />
+                      <Route path="my-profile" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <PersonalProfile />} />
+                      <Route path="employee-invites" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <EmployeeInvites />} />
+                      <Route path="manager-invites" element={
+                        user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && loadTenantContext()?.role !== 'admin' && loadTenantContext()?.role !== 'project_admin')
+                          ? <Navigate to="/admin/dashboard" replace />
+                          : <ManagerInvites />
+                      } />
+                      <Route path="fitment-scorer" element={<DeepAnalysis />} />
+                      <Route path="process-analytics" element={<ProcessOperationsHub />} />
+                      <Route path="employee-360" element={<PersonalProfile />} />
+                      <Route path="calculation-center" element={<CalculationCenter />} />
+                      <Route path="utilization-analysis" element={<UtilizationAnalysis />} />
+                      <Route path="assumptions" element={<OrganizationAssumptions />} />
+                      <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
+                    </Routes>
+                  </Suspense>
+                </ManagerLayout>
+              </AdminOnboardingGate>
             </ProtectedRoute>
           }
         />

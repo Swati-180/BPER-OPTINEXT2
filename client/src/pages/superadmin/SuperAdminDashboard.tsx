@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Building2,
   FolderKanban,
@@ -272,6 +273,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
   const [companySearchQuery, setCompanySearchQuery] = useState('');
   const [includeArchived, setIncludeArchived] = useState(false);
   const [companyPage, setCompanyPage] = useState(1);
+  const reduceMotion = useReducedMotion() ?? false;
 
   // Company Admins Search & Pagination
   const [showRevokedPas, setShowRevokedPas] = useState(false);
@@ -602,6 +604,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
 
 
+  const skipInitialArchivedEffect = useRef(true);
   useEffect(() => {
     fetchInitialData();
     fetchUsersList();
@@ -616,9 +619,19 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         }
       })
       .catch(() => { /* Keep the 7-day default when configuration is unavailable. */ });
+  }, []);
+
+  // Toggling Show Archived only changes company/project visibility — refetch
+  // just the governance data in place, not users/invites/config/details.
+  useEffect(() => {
+    if (skipInitialArchivedEffect.current) {
+      skipInitialArchivedEffect.current = false;
+      return;
+    }
+    fetchInitialData({ selectDetails: false });
   }, [includeArchived]);
 
-  const fetchInitialData = async () => {
+  const fetchInitialData = async (options?: { selectDetails?: boolean }) => {
     try {
       setLoading(true);
       setErrorMsg('');
@@ -664,7 +677,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       setAllCompanyAdmins(adminGroups);
       setAllCompanyProjects(projectGroups);
 
-      if (list.length > 0) {
+      if (list.length > 0 && options?.selectDetails !== false) {
         const target = selectedCompany ? (list.find(c => c._id === selectedCompany._id) || list[0]) : list[0];
         selectCompany(target);
       }
@@ -941,13 +954,23 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         const d = await res.json();
         throw new Error(d.message || 'Failed to update company status');
       }
+      const data = await res.json().catch(() => ({}));
+      const updatedCompany = data?.company ? { ...company, ...data.company } : { ...company, isActive: newStatus };
       setSuccessMsg(`Company "${company.name}" is now ${newStatus ? 'Active' : 'Inactive'}.`);
-      fetchInitialData();
+      // Update lists in place — no full dashboard refetch.
+      if (!newStatus && !includeArchived) {
+        setCompanies(prev => prev.filter(c => String(c._id) !== String(company._id)));
+        setAllCompanyProjects(prev => prev.filter(g => String(g.company._id) !== String(company._id)));
+      } else {
+        setCompanies(prev => (prev.some(c => String(c._id) === String(company._id))
+          ? prev.map(c => (String(c._id) === String(company._id) ? updatedCompany : c))
+          : [updatedCompany, ...prev]));
+      }
       if (selectedCompany?._id === company._id) {
-        setSelectedCompany({ ...company, isActive: newStatus });
+        setSelectedCompany(updatedCompany);
       }
       if (detailedCompany?._id === company._id) {
-        setDetailedCompany({ ...detailedCompany, isActive: newStatus });
+        setDetailedCompany(updatedCompany);
       }
     } catch (err: any) {
       setErrorMsg(err.message);
@@ -1161,9 +1184,33 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       const targetCompanyId = typeof project.companyId === 'string'
         ? project.companyId
         : (project.companyId as any)?._id || parentCompany?._id || selectedCompany?._id;
-      const targetComp = companies.find(c => c._id === targetCompanyId) || parentCompany || selectedCompany;
-      if (targetComp) await selectCompany(targetComp);
-      await fetchInitialData();
+      const updatedProject = data?.project;
+      if (updatedProject) {
+        // Update lists in place — no full dashboard refetch.
+        const applyToList = (list: Project[]) => {
+          const exists = list.some(p => String(p._id) === String(project._id));
+          if (nextStatus === 'archived' && !includeArchived) {
+            return list.filter(p => String(p._id) !== String(project._id));
+          }
+          if (!exists) return [...list, updatedProject];
+          return list.map(p => (String(p._id) === String(project._id)
+            ? { ...p, ...updatedProject, companyId: p.companyId }
+            : p));
+        };
+        setAllCompanyProjects(prev => prev.map(group => {
+          const groupCompanyId = String((group.company as any)?._id || '');
+          const inGroup = groupCompanyId === String(targetCompanyId)
+            || group.projects.some(p => String(p._id) === String(project._id));
+          return inGroup ? { ...group, projects: applyToList(group.projects) } : group;
+        }));
+        if (selectedCompany?._id && String(selectedCompany._id) === String(targetCompanyId)) {
+          setCompanyProjects(prev => applyToList(prev));
+        }
+      } else {
+        const targetComp = companies.find(c => c._id === targetCompanyId) || parentCompany || selectedCompany;
+        if (targetComp) await selectCompany(targetComp);
+        await fetchInitialData({ selectDetails: false });
+      }
     } catch (err: any) {
       setErrorMsg(err.message);
     }
@@ -2265,11 +2312,20 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100">
+                    <AnimatePresence initial={false}>
                     {paginatedCompanies.map(c => {
                       const projCount = stats?.projectCountsMap[c._id] ?? 0;
                       const adminCount = stats?.adminCountsMap[c._id] ?? 0;
                       return (
-                        <div key={c._id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors">
+                        <motion.div
+                          key={c._id}
+                          layout
+                          initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 overflow-hidden hover:bg-slate-50 transition-colors"
+                        >
                           <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 font-bold flex items-center justify-center text-xs shrink-0">
                               {c.name.charAt(0)}
@@ -2322,9 +2378,10 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                               <ChevronRight className="w-3.5 h-3.5" />
                             </Button>
                           </div>
-                        </div>
+                        </motion.div>
                       );
                     })}
+                    </AnimatePresence>
                   </div>
                 )}
 
@@ -2412,8 +2469,17 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 </div>
               ) : (
                 <div className="space-y-4">
+                  <AnimatePresence initial={false}>
                   {allCompanyProjects.map(({ company, projects }) => (
-                    <div key={company._id} className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                    <motion.div
+                      key={company._id}
+                      layout
+                      initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+                      className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden"
+                    >
                       <div className="p-4 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5">
                           <Building2 className="w-4 h-4 text-[#165BAA]" />
@@ -2463,8 +2529,17 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                         </div>
                       ) : (
                         <div className="divide-y divide-slate-100">
+                          <AnimatePresence initial={false}>
                           {projects.map(p => (
-                            <div key={p._id} className="p-4 flex items-center justify-between gap-4 text-xs hover:bg-slate-50/70">
+                            <motion.div
+                              key={p._id}
+                              layout
+                              initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.2, 0.8, 0.2, 1] }}
+                              className="p-4 flex items-center justify-between gap-4 overflow-hidden text-xs hover:bg-slate-50/70"
+                            >
                               <div>
                                 <div className="flex items-center gap-2">
                                   <span className="font-bold text-slate-900">{p.name}</span>
@@ -2512,12 +2587,14 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                   Launch Workspace
                                 </Button>
                               </div>
-                            </div>
+                            </motion.div>
                           ))}
+                          </AnimatePresence>
                         </div>
                       )}
-                    </div>
+                    </motion.div>
                   ))}
+                  </AnimatePresence>
                 </div>
               )}
             </div>
@@ -3053,9 +3130,6 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className="font-bold text-slate-900 text-sm leading-tight">
                                     {pa.user.name}
-                                  </span>
-                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 uppercase">
-                                    Global Role: {pa.user.role}
                                   </span>
                                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${pa.isActive && pa.assignedProjects.length > 0
                                     ? pa.accountStatus === 'pending_activation'

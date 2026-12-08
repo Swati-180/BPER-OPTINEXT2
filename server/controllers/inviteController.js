@@ -13,6 +13,7 @@ const {
   buildExpiryDate,
   formatExpiryLabel
 } = require('../utils/inviteExpiry');
+const onboardingService = require('../services/onboardingService');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3001';
 
@@ -28,8 +29,25 @@ function hashToken(token) {
 
 function inviteRoleLabel(role) {
   if (role === 'project_admin') return 'Project Admin';
+  if (role === 'super_manager') return 'Super Manager';
   if (role === 'company_admin') return 'Company Admin';
   return String(role || '').replace(/_/g, ' ');
+}
+
+// Onboarding allows exactly one Super Manager per project. Pending or accepted
+// invitations occupy the slot; revoked/expired/replaced ones do not.
+function activeSuperManagerInviteFilter({ companyId, projectIds }) {
+  if (!projectIds || projectIds.length === 0) return null;
+  const filter = {
+    role: 'super_manager',
+    registrationStatus: { $nin: ['revoked', 'expired', 'registration_failed'] },
+    $or: [
+      { projectId: { $in: projectIds } },
+      { projectIds: { $in: projectIds } }
+    ]
+  };
+  if (companyId) filter.companyId = companyId;
+  return filter;
 }
 
 // Archive the prior lifecycle of an existing invite document and reset it in place
@@ -109,7 +127,7 @@ const createEnterpriseInvite = async (req, res) => {
       return res.status(403).json({ message: 'Super Admin accounts cannot be created via invitation.' });
     }
 
-    const validRoles = ['company_admin', 'project_admin', 'manager', 'employee'];
+    const validRoles = ['company_admin', 'project_admin', 'super_manager', 'manager', 'employee'];
     if (!validRoles.includes(cleanRole)) {
       return res.status(400).json({ message: `Invalid invitation role: ${cleanRole}` });
     }
@@ -201,10 +219,10 @@ const createEnterpriseInvite = async (req, res) => {
             if (!matched) {
               return res.status(403).json({ message: 'Forbidden: You do not have invitation permissions for the selected project.' });
             }
-            if (matched.role === 'project_admin' && !['manager', 'employee'].includes(cleanRole)) {
-              return res.status(403).json({ message: 'Project Admins can only invite Managers or Employees.' });
+            if (matched.role === 'project_admin' && !['super_manager', 'manager', 'employee'].includes(cleanRole)) {
+              return res.status(403).json({ message: 'Project Admins can only invite Super Managers, Managers, or Employees.' });
             }
-            if (matched.role === 'manager' && cleanRole !== 'employee') {
+            if ((matched.role === 'manager' || matched.role === 'super_manager') && cleanRole !== 'employee') {
               return res.status(403).json({ message: 'Managers can only invite Employees.' });
             }
             if (matched.role === 'employee') {
@@ -217,10 +235,10 @@ const createEnterpriseInvite = async (req, res) => {
         } else if (validProjMemberships.length === 1) {
           activeMembership = validProjMemberships[0];
           if (activeMembership.role === 'project_admin') {
-            if (!['manager', 'employee'].includes(cleanRole)) {
-              return res.status(403).json({ message: 'Project Admins can only invite Managers or Employees.' });
+            if (!['super_manager', 'manager', 'employee'].includes(cleanRole)) {
+              return res.status(403).json({ message: 'Project Admins can only invite Super Managers, Managers, or Employees.' });
             }
-          } else if (activeMembership.role === 'manager') {
+          } else if (activeMembership.role === 'manager' || activeMembership.role === 'super_manager') {
             if (cleanRole !== 'employee') {
               return res.status(403).json({ message: 'Managers can only invite Employees.' });
             }
@@ -279,6 +297,21 @@ const createEnterpriseInvite = async (req, res) => {
       return res.status(409).json({
         message: `A pending ${roleLabel} invitation for ${cleanEmail} already exists. You can resend or revoke it from the dashboard.`
       });
+    }
+
+    if (cleanRole === 'super_manager') {
+      const smFilter = activeSuperManagerInviteFilter({
+        companyId: targetCompanyId,
+        projectIds: targetProjectIds
+      });
+      if (smFilter) {
+        const existingSM = await EmployeeInvite.findOne(smFilter).sort({ createdAt: -1 });
+        if (existingSM && String(existingSM._id) !== String(scopedExistingInvite?._id)) {
+          return res.status(409).json({
+            message: 'This project already has a Super Manager invitation or an active Super Manager. Revoke or replace it before inviting another.'
+          });
+        }
+      }
     }
 
     // Generate secure cryptographic token
@@ -369,6 +402,43 @@ const createEnterpriseInvite = async (req, res) => {
         });
       }
       throw err;
+    }
+
+    // Onboarding: an invitation makes the Super Manager step "invited" (not yet
+    // terminal). Acceptance/skip completes it; revoke/release resets it.
+    if (cleanRole === 'super_manager' && targetCompanyId) {
+      for (const pid of targetProjectIds) {
+        if (!pid) continue;
+        try {
+          await onboardingService.markStep({
+            companyId: targetCompanyId,
+            projectId: pid,
+            step: 'superManagerInvite',
+            status: 'invited',
+            metadata: { inviteId: newInvite._id }
+          });
+        } catch (onboardingErr) {
+          console.error('Unable to mark Super Manager invite step:', onboardingErr);
+        }
+      }
+    }
+
+    // Onboarding: creating a manager/employee invitation completes the team
+    // invite step for the selected project(s).
+    if (['manager', 'employee'].includes(cleanRole) && targetCompanyId) {
+      for (const pid of targetProjectIds) {
+        if (!pid) continue;
+        try {
+          await onboardingService.markStep({
+            companyId: targetCompanyId,
+            projectId: pid,
+            step: 'teamInvites',
+            status: 'completed'
+          });
+        } catch (onboardingErr) {
+          console.error('Unable to mark team invite step:', onboardingErr);
+        }
+      }
     }
 
     // Record Audit Log (Phase 8)
@@ -480,7 +550,7 @@ const listPlatformInvites = async (req, res) => {
         const projMemberships = await UserProjectMembership.find({
           userId: actorId,
           isActive: true,
-          role: { $in: ['project_admin', 'manager'] }
+          role: { $in: ['project_admin', 'super_manager', 'manager'] }
         });
 
         const authorizedProjectIds = projMemberships
@@ -687,6 +757,20 @@ const revokeInvite = async (req, res) => {
     // Invalidate token hash so it cannot be used
     invite.tokenHash = null;
     await invite.save();
+
+    // A revoked Super Manager invite frees the project's single SM slot and
+    // reopens the onboarding step so a replacement can be invited.
+    if (invite.role === 'super_manager' && invite.companyId && invite.projectId) {
+      try {
+        await onboardingService.resetStep({
+          companyId: invite.companyId,
+          projectId: invite.projectId,
+          step: 'superManagerInvite'
+        });
+      } catch (onboardingErr) {
+        console.error('Unable to reset Super Manager invite step:', onboardingErr);
+      }
+    }
 
     await AuditLog.create({
       actor: {
@@ -1196,7 +1280,7 @@ const registerViaInvite = async (req, res) => {
         targetUser.mustChangePassword = false;
         targetUser.isRosterOnly = false;
         targetUser.isActive = true;
-        targetUser.role = assignedRole === 'company_admin' ? 'admin' : (assignedRole === 'project_admin' ? 'admin' : assignedRole);
+        targetUser.role = assignedRole === 'company_admin' ? 'admin' : (assignedRole === 'project_admin' ? 'admin' : (assignedRole === 'super_manager' ? 'manager' : assignedRole));
         targetUser.formAccessGranted = true;
         await targetUser.save();
       } else {
@@ -1205,7 +1289,7 @@ const registerViaInvite = async (req, res) => {
           name: invite.name,
           email: invite.email,
           password,
-          role: assignedRole === 'company_admin' ? 'admin' : (assignedRole === 'project_admin' ? 'admin' : assignedRole),
+          role: assignedRole === 'company_admin' ? 'admin' : (assignedRole === 'project_admin' ? 'admin' : (assignedRole === 'super_manager' ? 'manager' : assignedRole)),
           isActive: true,
           isRosterOnly: false,
           isVacant: false,
@@ -1236,7 +1320,7 @@ const registerViaInvite = async (req, res) => {
         },
         { upsert: true, new: true }
       );
-    } else if (invite.companyId && (assignedRole === 'manager' || assignedRole === 'employee')) {
+    } else if (invite.companyId && (assignedRole === 'super_manager' || assignedRole === 'manager' || assignedRole === 'employee')) {
       // If invited as manager or employee, record neutral organizational company association as 'member'
       await CompanyMembership.findOneAndUpdate(
         { companyId: invite.companyId, userId: targetUser._id },
@@ -1265,7 +1349,7 @@ const registerViaInvite = async (req, res) => {
       if (invite.companyId && pid) {
         const membershipRole = assignedRole === 'company_admin'
           ? 'project_admin'
-          : (assignedRole === 'project_admin' ? 'project_admin' : (assignedRole === 'manager' ? 'manager' : 'employee'));
+          : (assignedRole === 'project_admin' ? 'project_admin' : (assignedRole === 'super_manager' ? 'super_manager' : (assignedRole === 'manager' ? 'manager' : 'employee')));
 
         await UserProjectMembership.findOneAndUpdate(
           { projectId: pid, userId: targetUser._id },
@@ -1304,6 +1388,25 @@ const registerViaInvite = async (req, res) => {
     });
     invite.tokenHash = null;
     await invite.save();
+
+    // Onboarding: accepting a Super Manager invitation completes that step for
+    // the project. Bookkeeping failures must never fail the registration itself.
+    if (assignedRole === 'super_manager' && invite.companyId) {
+      for (const pid of targetProjectIds) {
+        if (!pid) continue;
+        try {
+          await onboardingService.markStep({
+            companyId: invite.companyId,
+            projectId: pid,
+            step: 'superManagerInvite',
+            status: 'accepted',
+            metadata: { inviteId: invite._id }
+          });
+        } catch (onboardingErr) {
+          console.error('Unable to mark Super Manager acceptance step:', onboardingErr);
+        }
+      }
+    }
 
     // Audit Logging
     await AuditLog.create({
@@ -1836,6 +1939,23 @@ const sendInvites = async (req, res) => {
         expiresAt: invite.expiresAt,
         ...(deliveryStatus === 'email_sent' ? {} : { inviteLink })
       });
+    }
+
+    // Onboarding: a successful manager/employee batch completes the team step.
+    if (companyId && (projectId || (projectIds && projectIds.length > 0))) {
+      for (const pid of (projectIds && projectIds.length > 0 ? projectIds : [projectId])) {
+        if (!pid) continue;
+        try {
+          await onboardingService.markStep({
+            companyId,
+            projectId: pid,
+            step: 'teamInvites',
+            status: 'completed'
+          });
+        } catch (onboardingErr) {
+          console.error('Unable to mark team invite step from bulk send:', onboardingErr);
+        }
+      }
     }
 
     await AuditLog.create({

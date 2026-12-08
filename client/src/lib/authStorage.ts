@@ -42,6 +42,7 @@ export interface ActiveTenantContext {
   projectName?: string;
   projectCode?: string;
   department?: string;
+  isSuperManager?: boolean;
 }
 
 const AUTH_USER_KEY = 'bper.auth.user';

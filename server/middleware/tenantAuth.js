@@ -199,6 +199,48 @@ async function requireProjectAdmin(req, res, next) {
 }
 
 /**
+ * Validates that the actor holds the project-scoped `super_manager` role.
+ * Used for the onboarding process-list review endpoints. Super Admin bypasses.
+ * Resolution of the project itself is done by `resolveTenantScope` upstream.
+ */
+async function requireProjectSuperManager(req, res, next) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ message: 'Authentication required.' });
+    }
+    if (req.isSuperAdmin || String(req.user.role || '').toLowerCase() === 'super_admin') {
+      req.isSuperAdmin = true;
+      return next();
+    }
+
+    const projectId = req.tenantScope?.projectId || req.headers['x-project-id'] || req.params.projectId || req.params.id;
+    if (!projectId || !mongoose.Types.ObjectId.isValid(projectId)) {
+      return res.status(400).json({ message: 'A valid projectId is required.' });
+    }
+
+    const actorId = req.user.userId || req.user.id || req.user._id;
+    const membership = await UserProjectMembership.findOne({
+      projectId,
+      userId: actorId,
+      role: 'super_manager',
+      isActive: true
+    });
+    if (!membership) {
+      return res.status(403).json({
+        message: 'Forbidden: Super Manager access is required for this project.'
+      });
+    }
+
+    req.projectMembership = membership;
+    req.userProjectRole = 'super_manager';
+    return next();
+  } catch (err) {
+    console.error('requireProjectSuperManager error:', err);
+    return res.status(500).json({ message: 'Internal authorization error.', error: err.message });
+  }
+}
+
+/**
  * Enforces that only Super Admin can invoke the endpoint.
  */
 async function requireSuperAdmin(req, res, next) {
@@ -243,7 +285,7 @@ function requireRolesOrProjectRole(allowedGlobalRoles = [], allowedProjectRoles 
 
     const projectRole = req.userProjectRole ? String(req.userProjectRole).toLowerCase() : null;
     if (projectRole) {
-      if (normProject.includes(projectRole) || (projectRole === 'manager' && normGlobal.includes('manager'))) {
+      if (normProject.includes(projectRole) || ((projectRole === 'manager' || projectRole === 'super_manager') && normGlobal.includes('manager'))) {
         return next();
       }
       return res.status(403).json({ message: 'Insufficient project-level permissions.' });
@@ -262,5 +304,6 @@ module.exports = {
   requireCompanyAdmin,
   requireProjectCreationPermission,
   requireProjectAdmin,
+  requireProjectSuperManager,
   requireRolesOrProjectRole
 };

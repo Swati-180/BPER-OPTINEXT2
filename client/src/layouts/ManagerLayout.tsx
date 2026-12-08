@@ -86,6 +86,43 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
       }
 
       if (!isAdminRoute) {
+        // Keep the Super Manager flag fresh on the manager portal too, so the
+        // Process Review entry appears even when arriving by direct URL.
+        const currentCtx = loadTenantContext();
+        if (String(user.role || '').toLowerCase() === 'manager' && !cancelled) {
+          try {
+            const res = await apiFetch('/projects/my');
+            if (res.ok) {
+              const payload = await res.json();
+              const list: any[] = Array.isArray(payload?.projects) ? payload.projects : [];
+              if (currentCtx?.projectId) {
+                const matched = list.find(p => String(p._id) === String(currentCtx.projectId));
+                if (matched && Boolean(matched.isSuperManager) !== Boolean(currentCtx.isSuperManager)) {
+                  saveTenantContext({ ...currentCtx, isSuperManager: Boolean(matched.isSuperManager) });
+                }
+              } else if (list.length === 1) {
+                // Direct entry with no tenant yet (e.g. single-project Super
+                // Manager login): bootstrap context so the project badge,
+                // Switch Project, and Process Review menu appear.
+                const project = list[0];
+                const company = project.companyId && typeof project.companyId === 'object' ? project.companyId : null;
+                const projectRole = String(project.myProjectRole || 'manager').toLowerCase();
+                saveTenantContext({
+                  companyId: String(company?._id || project.companyId || ''),
+                  projectId: String(project._id),
+                  role: projectRole === 'company_admin' ? 'admin' : projectRole,
+                  companyName: company?.name,
+                  projectName: project.name,
+                  projectCode: project.code,
+                  department: project.department,
+                  isSuperManager: Boolean(project.isSuperManager)
+                });
+              }
+            }
+          } catch {
+            // Keep the existing tenant context; hub selection already saved the flag.
+          }
+        }
         if (!cancelled) {
           setProjectAccessDeniedMsg(null);
           setIsValidatingTenant(false);
@@ -158,7 +195,8 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
           companyName: matched.companyId?.name || 'Selected Company',
           projectName: matched.name,
           projectCode: matched.code,
-          department: matched.department
+          department: matched.department,
+          isSuperManager: Boolean(matched.isSuperManager)
         };
 
         if (
@@ -246,6 +284,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
         { name: 'Assumptions', path: `${basePath}/assumptions`, icon: Sliders },
       ]
     : [
+        ...(tenant?.isSuperManager ? [{ name: 'Process Review', path: `${basePath}/process-review`, icon: Layers }] : []),
         { name: 'Forms', path: `${basePath}/forms`, icon: FileText },
         { name: 'Users', path: `${basePath}/users`, icon: Users },
         { name: 'Employee Invites', path: `${basePath}/employee-invites`, icon: Mail },

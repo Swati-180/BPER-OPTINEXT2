@@ -333,7 +333,7 @@ const assignProjectAdmin = async (req, res) => {
       return res.status(404).json({ message: 'Target user not found.' });
     }
 
-    if (!['project_admin', 'manager', 'employee'].includes(role)) {
+    if (!['project_admin', 'super_manager', 'manager', 'employee'].includes(role)) {
       return res.status(400).json({ message: 'Invalid project role.' });
     }
 
@@ -478,9 +478,13 @@ const listMyAuthorizedProjects = async (req, res) => {
       .map(p => {
         const plain = typeof p.toObject === 'function' ? p.toObject() : { ...p };
         const cid = String(p.companyId._id || p.companyId);
+        const projectRole = projRoleMap.get(String(p._id)) || 'employee';
         plain.myProjectRole = adminCompanySet.has(cid)
           ? 'company_admin'
-          : (projRoleMap.get(String(p._id)) || 'employee');
+          : (projectRole === 'super_manager' ? 'manager' : projectRole);
+        // Expose the scoped Super Manager role as a separate flag so the client
+        // can show review controls without changing portal routing.
+        plain.isSuperManager = projectRole === 'super_manager';
         return plain;
       });
 
