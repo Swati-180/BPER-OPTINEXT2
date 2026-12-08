@@ -58,7 +58,6 @@ function SuperManagerInviteStep({ data, onChanged }: {
 
   const [name, setName] = useState(current?.name || '');
   const [email, setEmail] = useState(current?.email || '');
-  const [deliveryMethod, setDeliveryMethod] = useState<'email' | 'manual'>('email');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -95,7 +94,7 @@ function SuperManagerInviteStep({ data, onChanged }: {
       role: 'super_manager',
       companyId: tenant?.companyId,
       projectIds: [projectId],
-      deliveryMethod
+      deliveryMethod: 'email'
     }, 'Super Manager invitation created.');
   };
 
@@ -220,26 +219,6 @@ function SuperManagerInviteStep({ data, onChanged }: {
                 placeholder="super.manager@company.com"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
               />
-            </label>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-              <input
-                type="radio"
-                name="sm-delivery"
-                checked={deliveryMethod === 'email'}
-                onChange={() => setDeliveryMethod('email')}
-              />
-              Send by email
-            </label>
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-              <input
-                type="radio"
-                name="sm-delivery"
-                checked={deliveryMethod === 'manual'}
-                onChange={() => setDeliveryMethod('manual')}
-              />
-              Generate a link to share manually
             </label>
           </div>
           <div className="flex flex-wrap gap-2">
