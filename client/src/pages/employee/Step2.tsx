@@ -2,9 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, CircleHelp, Plus, Trash2, Sparkles, AlertCircle, Lock, GitPullRequest, CheckCircle2, Clock, XCircle, Maximize2, Minimize2 } from "lucide-react";
 import type { WdtActivityRow, WdtPayload, EmployeeSnapshot } from "./formTypes";
-import { apiFetch, getMyActivityRequests, type ActivityRequestItem } from "../../lib/api";
+import { apiFetch, getMyActivityRequests, getOrganizationAssumptions, type ActivityRequestItem } from "../../lib/api";
 import { RequestActivityModal } from "./MyActivityRequests";
 import UniversalDownloadButton from "../../components/common/UniversalDownloadButton";
+import {
+  DEFAULT_WORKING_DAYS_PER_MONTH,
+  getWorkingDaysPerMonth,
+  calculateVolumesPerFrequency,
+  calculateVolumesMonthlyFromFrequency,
+} from "../../utils/workloadCalculations";
 
 type EditorKind = "single" | "multi" | "number" | "select";
 
@@ -80,6 +86,29 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
   const [requestTargetRowIndex, setRequestTargetRowIndex] = useState<number | null>(null);
   const [requestSuccessBanner, setRequestSuccessBanner] = useState<string | null>(null);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const [configuredWorkingDays, setConfiguredWorkingDays] = useState<number>(DEFAULT_WORKING_DAYS_PER_MONTH);
+
+  useEffect(() => {
+    let cancelled = false;
+    getOrganizationAssumptions()
+      .then((assumptions) => {
+        const days = Number((assumptions as any)?.screeningSettings?.workingDaysPerMonth);
+        if (!cancelled && Number.isFinite(days) && days > 0) {
+          setConfiguredWorkingDays(days);
+        }
+      })
+      .catch(() => {
+        // Fallback to DEFAULT_WORKING_DAYS_PER_MONTH (22)
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const workingDaysPerMonth = useMemo(
+    () => getWorkingDaysPerMonth(configuredWorkingDays),
+    [configuredWorkingDays]
+  );
   const [isAdditionalFullScreen, setIsAdditionalFullScreen] = useState(false);
 
   // Handle ESC key to exit full screen modes cleanly
@@ -283,46 +312,6 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
   };
 
   const applicationSuggestions = ["SAP", "ServiceNow", "Excel", "Power BI", "Concur"];
-
-  // Helper: Calculate volume per frequency from volumesMonthly
-  const calculateVolumesPerFrequency = (volumesMonthly: number, frequency: string): number => {
-    switch (frequency) {
-      case "Daily":
-        return Math.round((volumesMonthly / 30) * 100) / 100;
-      case "Weekly":
-        return Math.round((volumesMonthly / 4) * 100) / 100;
-      case "Fortnightly":
-        return Math.round((volumesMonthly / 2) * 100) / 100;
-      case "Monthly":
-        return volumesMonthly;
-      case "Quarterly":
-        return Math.round((volumesMonthly / 3) * 100) / 100;
-      case "Annual":
-        return Math.round((volumesMonthly / 12) * 100) / 100;
-      default:
-        return volumesMonthly;
-    }
-  };
-
-  // Helper: Calculate volumesMonthly from volume per frequency
-  const calculateVolumesMonthlyFromFrequency = (volumesPerFrequency: number, frequency: string): number => {
-    switch (frequency) {
-      case "Daily":
-        return Math.round(volumesPerFrequency * 30);
-      case "Weekly":
-        return Math.round(volumesPerFrequency * 4);
-      case "Fortnightly":
-        return Math.round(volumesPerFrequency * 2);
-      case "Monthly":
-        return Math.round(volumesPerFrequency);
-      case "Quarterly":
-        return Math.round(volumesPerFrequency * 3);
-      case "Annual":
-        return Math.round(volumesPerFrequency * 12);
-      default:
-        return Math.round(volumesPerFrequency);
-    }
-  };
 
   const coreEntries = useMemo(
     () => rows.map((row, rowIndex) => ({ row, rowIndex })).filter((entry) => entry.row.activityCategory !== "support"),
@@ -531,10 +520,10 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
 
     // Auto-fill related fields in the same row
     if (target.majorProcess) {
-       updateRow(editor.rowIndex, "majorProcess", target.majorProcess);
+      updateRow(editor.rowIndex, "majorProcess", target.majorProcess);
     }
     if (target.process) {
-       updateRow(editor.rowIndex, "process", target.process);
+      updateRow(editor.rowIndex, "process", target.process);
     }
 
     // Update the custom text to the mapped suggestion to keep it standardized
@@ -542,10 +531,10 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
 
     // Set AI Mapping Flags (must update them sequentially via setRows manually to ensure we catch all at once)
     setRows(prev => prev.map((r, idx) => idx === editor.rowIndex ? {
-        ...r,
-        isAiMapped: true,
-        aiConfidence: targetConfidence,
-        originalCustomInput: editorDraft // save what they typed initially
+      ...r,
+      isAiMapped: true,
+      aiConfidence: targetConfidence,
+      originalCustomInput: editorDraft // save what they typed initially
     } : r));
 
     setMapSuggestion(null);
@@ -576,11 +565,10 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
           <button
             type="button"
             onClick={() => setIsFullScreen(!isFullScreen)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold transition-all shadow-2xs ${
-              isFullScreen
-                ? 'border-blue-300 bg-blue-100 text-blue-900 hover:bg-blue-200'
-                : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-800'
-            }`}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold transition-all shadow-2xs ${isFullScreen
+              ? 'border-blue-300 bg-blue-100 text-blue-900 hover:bg-blue-200'
+              : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-800'
+              }`}
             title={isFullScreen ? 'Exit dedicated full screen workspace (Esc)' : 'Expand table to dedicated full screen workspace'}
           >
             {isFullScreen ? (
@@ -1019,16 +1007,16 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
             )}
           </div>
         </div>
-          <div className="mt-5 flex justify-start">
-            <button
-              type="button"
-              onClick={triggerAddRow}
-              disabled={hoursExceeded}
-              className="text-blue-700 font-semibold text-sm bg-white border border-slate-300 py-2.5 px-5 rounded-md hover:border-blue-600 hover:text-blue-800 transition-colors inline-flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-slate-300 disabled:hover:text-blue-700"
-            >
-              <Plus size={16} /> Add Row
-            </button>
-          </div>
+        <div className="mt-5 flex justify-start">
+          <button
+            type="button"
+            onClick={triggerAddRow}
+            disabled={hoursExceeded}
+            className="text-blue-700 font-semibold text-sm bg-white border border-slate-300 py-2.5 px-5 rounded-md hover:border-blue-600 hover:text-blue-800 transition-colors inline-flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-slate-300 disabled:hover:text-blue-700"
+          >
+            <Plus size={16} /> Add Row
+          </button>
+        </div>
 
         <div className="mt-8 rounded-xl border border-slate-200 bg-white shadow-[0_8px_20px_-14px_rgba(15,23,42,0.35)] overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-100 bg-linear-to-r from-blue-50 to-slate-50 flex items-center justify-between gap-3 shrink-0">
@@ -1057,11 +1045,10 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
               <button
                 type="button"
                 onClick={() => setIsAdditionalFullScreen(!isAdditionalFullScreen)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-all shadow-2xs ${
-                  isAdditionalFullScreen
-                    ? 'border-blue-300 bg-blue-100 text-blue-900 hover:bg-blue-200'
-                    : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-800'
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-all shadow-2xs ${isAdditionalFullScreen
+                  ? 'border-blue-300 bg-blue-100 text-blue-900 hover:bg-blue-200'
+                  : 'border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-800'
+                  }`}
                 title={isAdditionalFullScreen ? 'Exit dedicated full screen workspace (Esc)' : 'Expand Additional Activities to full screen workspace'}
               >
                 {isAdditionalFullScreen ? (
@@ -1362,26 +1349,25 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Hours / Mo</span>
                 </div>
                 <div className="flex flex-col items-end">
-                   <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">Capacity</span>
-                    <span className={`text-xs font-bold ${ ((totalHours || 0) / effectiveLimit) > 1 ? 'text-red-600' : 'text-slate-700'}`}>
+                    <span className={`text-xs font-bold ${((totalHours || 0) / effectiveLimit) > 1 ? 'text-red-600' : 'text-slate-700'}`}>
                       {(((totalHours || 0) / effectiveLimit) * 100).toFixed(0)}%
                     </span>
-                   </div>
-                   <span className="text-[9px] font-semibold text-slate-400">Max: {effectiveLimit}h</span>
+                  </div>
+                  <span className="text-[9px] font-semibold text-slate-400">Max: {effectiveLimit}h</span>
                 </div>
               </div>
 
               {/* Progress Bar Strip */}
               <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden border border-slate-200/50">
                 <div
-                  className={`h-full rounded-full transition-all duration-700 ease-out ${
-                    (totalHours / effectiveLimit) > 1
-                      ? 'bg-red-500'
-                      : (totalHours / effectiveLimit) > 0.8
-                        ? 'bg-amber-500'
-                        : 'bg-emerald-500'
-                  }`}
+                  className={`h-full rounded-full transition-all duration-700 ease-out ${(totalHours / effectiveLimit) > 1
+                    ? 'bg-red-500'
+                    : (totalHours / effectiveLimit) > 0.8
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                    }`}
                   style={{ width: `${Math.min(100, (totalHours / effectiveLimit) * 100)}%` }}
                 />
               </div>
@@ -1398,11 +1384,10 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
             type="button"
             onClick={handleNext}
             disabled={!isStepValid || hoursExceeded}
-            className={`font-bold py-3 px-8 rounded-xl shadow-lg transition-all inline-flex items-center gap-2 group ${
-              isStepValid && !hoursExceeded
-                ? "bg-blue-700 hover:bg-blue-800 text-white hover:translate-y-[-1px] active:translate-y-[1px]"
-                : "bg-slate-200 text-slate-400 cursor-not-allowed"
-            }`}
+            className={`font-bold py-3 px-8 rounded-xl shadow-lg transition-all inline-flex items-center gap-2 group ${isStepValid && !hoursExceeded
+              ? "bg-blue-700 hover:bg-blue-800 text-white hover:translate-y-[-1px] active:translate-y-[1px]"
+              : "bg-slate-200 text-slate-400 cursor-not-allowed"
+              }`}
           >
             Next: Review <ArrowRight size={18} className="transition-transform group-hover:translate-x-1" />
           </button>
@@ -1414,7 +1399,7 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
       {editor &&
         typeof document !== "undefined" &&
         createPortal(
-          <div className="fixed inset-0 z-120 bg-slate-900/45 p-4 flex items-center justify-center">
+          <div className="fixed inset-0 z-[1000000] bg-slate-900/45 p-4 flex items-center justify-center">
             <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden max-h-[82vh] overflow-y-auto">
               <div className="px-6 py-5 border-b border-slate-100 bg-linear-to-r from-blue-50 to-white">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">Expanded field editor</p>
@@ -1426,163 +1411,161 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
                 {editor.kind === "multi" ? (
                   <div className="space-y-4">
                     {/* Activity Description always uses custom entry */}
-                      <>
-                        <textarea
-                          value={editorDraft}
-                          onChange={(event) => setEditorDraft(event.target.value)}
-                          placeholder={editor.placeholder}
-                          className="w-full min-h-44 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                        />
-                        {editor.field === "subProcess" && (
-                          <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-4 mt-4">
-                            <div className="flex items-center justify-between mb-3">
-                               <div>
-                                 <h4 className="text-sm font-semibold text-blue-900 flex items-center gap-1.5"><Sparkles size={16} className="text-blue-600" /> AI Auto-Mapping</h4>
-                                 <p className="text-xs text-blue-700/80 mt-0.5">Find standardized process matches for your custom input.</p>
-                               </div>
-                               <button
-                                 type="button"
-                                 disabled={isMapping || !editorDraft.trim()}
-                                 onClick={() => triggerMapping(editorDraft)}
-                                 className="rounded-lg bg-white border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 hover:border-blue-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                               >
-                                 {isMapping ? "Analyzing..." : "Map Custom Input"}
-                               </button>
+                    <>
+                      <textarea
+                        value={editorDraft}
+                        onChange={(event) => setEditorDraft(event.target.value)}
+                        placeholder={editor.placeholder}
+                        className="w-full min-h-44 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                      />
+                      {editor.field === "subProcess" && (
+                        <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-4 mt-4">
+                          <div className="flex items-center justify-between mb-3">
+                            <div>
+                              <h4 className="text-sm font-semibold text-blue-900 flex items-center gap-1.5"><Sparkles size={16} className="text-blue-600" /> AI Auto-Mapping</h4>
+                              <p className="text-xs text-blue-700/80 mt-0.5">Find standardized process matches for your custom input.</p>
                             </div>
-                            {mapSuggestion && (
-                               mapSuggestion.noMatch ? (
-                                 <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200/70 p-3 shadow-sm animate-in fade-in zoom-in-95 duration-200">
-                                   <div className="flex gap-2.5">
-                                     <AlertCircle className="text-amber-600 shrink-0 mt-0.5" size={16} />
-                                     <div className="flex-1">
-                                       <div className="flex justify-between items-start">
-                                         <h5 className="text-xs font-semibold text-amber-900">No exact matches found (HR & Finance only)</h5>
-                                         <button
-                                           type="button"
-                                           onClick={() => setMapSuggestion(null)}
-                                           className="text-[10px] font-semibold text-amber-600 hover:text-amber-800 transition-colors"
-                                         >
-                                           Dismiss
-                                         </button>
-                                       </div>
-
-                                       {mapSuggestion.suggestion && (
-                                         <div className="mt-2.5 pt-2.5 border-t border-amber-200/40">
-                                           <span className="text-[9px] font-bold uppercase tracking-wider text-amber-800/80 block mb-1">Closest Suggestion:</span>
-                                           <div className="rounded border border-amber-200/60 bg-white/80 p-2">
-                                             <div className="text-xs font-semibold text-slate-800">
-                                               {mapSuggestion.suggestion.majorProcess} <span className="text-slate-400 mx-0.5">/</span> {mapSuggestion.suggestion.process}
-                                             </div>
-                                             <div className="text-xs text-slate-600 mt-0.5 font-medium">
-                                               {mapSuggestion.suggestion.subProcess}
-                                             </div>
-                                             <div className="mt-2 flex gap-1.5 justify-end">
-                                               <button
-                                                 type="button"
-                                                 onClick={() => applyMapping()}
-                                                 className="rounded bg-amber-600 hover:bg-amber-700 px-2.5 py-1 text-[10px] font-semibold text-white transition-colors"
-                                               >
-                                                 Accept Suggestion
-                                               </button>
-                                               <button
-                                                  type="button"
-                                                  onClick={handleKeepCustomRequest}
-                                                  className="inline-flex items-center gap-1 rounded bg-white border border-slate-200 hover:bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-700 transition-colors"
-                                                  title="Submit request to add this custom activity to the official taxonomy"
-                                                >
-                                                  <GitPullRequest size={11} className="text-blue-600" />
-                                                  Keep Custom & Request Approval
-                                                </button>
-                                             </div>
-                                           </div>
-                                         </div>
-                                       )}
-                                     </div>
-                                   </div>
-                                 </div>
-                               ) : (
-                                 <div className="mt-3 rounded-lg bg-white border border-blue-100 shadow-sm animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
-                                     <div className="p-3 bg-blue-50/30">
-                                       <div className="flex justify-between items-start mb-2">
-                                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Top Suggested Match</span>
-                                         <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                                           mapSuggestion.confidence >= 70
-                                             ? 'bg-emerald-100 text-emerald-700'
-                                             : mapSuggestion.confidence >= 35
-                                               ? 'bg-amber-100 text-amber-700'
-                                               : 'bg-slate-100 text-slate-600'
-                                         }`}>
-                                           {mapSuggestion.confidence >= 35
-                                             ? `${mapSuggestion.confidence}% Confidence`
-                                             : `Closest Match (${mapSuggestion.confidence}%)`
-                                           }
-                                         </span>
-                                       </div>
-                                       <div className="text-sm font-medium text-slate-800">
-                                         {mapSuggestion.suggestion.majorProcess} <span className="text-slate-400 mx-1">/</span> {mapSuggestion.suggestion.process}
-                                       </div>
-                                       <div className="text-xs text-slate-500 mt-1">
-                                         Matches: "{mapSuggestion.suggestion.subProcess}"
-                                       </div>
-                                       <div className="mt-3 pt-3 border-t border-slate-100 flex gap-2">
-                                         <button
-                                           type="button"
-                                           onClick={() => applyMapping()}
-                                           className="flex-1 rounded border border-blue-200 bg-blue-50 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
-                                         >
-                                           Accept Top Match
-                                         </button>
-                                         <button
-                                            type="button"
-                                            onClick={handleKeepCustomRequest}
-                                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded border border-blue-200 bg-white py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition-colors"
-                                            title="Submit request to add this custom activity to the official taxonomy"
-                                          >
-                                            <GitPullRequest size={13} className="text-blue-600" />
-                                            Keep Custom Flow
-                                          </button>
-                                       </div>
-                                     </div>
-
-                                     {mapSuggestion.alternatives && mapSuggestion.alternatives.length > 0 && (
-                                       <div className="border-t border-blue-100 p-3 bg-slate-50/50">
-                                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2 block">Other Possible Matches</span>
-                                         <div className="space-y-2">
-                                           {mapSuggestion.alternatives.map((alt: any, idx: number) => (
-                                             <div key={idx} className="flex items-center justify-between gap-3 text-xs p-2 rounded-md hover:bg-white border border-transparent hover:border-slate-200 transition-colors">
-                                               <div>
-                                                 <div className="font-semibold text-slate-700">{alt.subProcess}</div>
-                                                 <div className="text-slate-400 mt-0.5">{alt.majorProcess} / {alt.process}</div>
-                                               </div>
-                                               <div className="flex items-center gap-2">
-                                                 <span className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-sm ${
-                                                   alt.confidence >= 70
-                                                     ? 'bg-emerald-50 text-emerald-600'
-                                                     : alt.confidence >= 35
-                                                       ? 'bg-amber-50 text-amber-600'
-                                                       : 'bg-slate-100 text-slate-500'
-                                                 }`}>
-                                                   {alt.confidence}%
-                                                 </span>
-                                                 <button
-                                                   type="button"
-                                                   onClick={() => applyMapping(alt, alt.confidence)}
-                                                   className="text-[10px] font-semibold text-blue-600 hover:text-blue-800 border border-blue-200 rounded px-2 py-1 bg-white"
-                                                 >
-                                                   Accept
-                                                 </button>
-                                               </div>
-                                             </div>
-                                           ))}
-                                         </div>
-                                       </div>
-                                     )}
-                                 </div>
-                               )
-                             )}
+                            <button
+                              type="button"
+                              disabled={isMapping || !editorDraft.trim()}
+                              onClick={() => triggerMapping(editorDraft)}
+                              className="rounded-lg bg-white border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 hover:border-blue-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              {isMapping ? "Analyzing..." : "Map Custom Input"}
+                            </button>
                           </div>
-                        )}
-                      </>
+                          {mapSuggestion && (
+                            mapSuggestion.noMatch ? (
+                              <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200/70 p-3 shadow-sm animate-in fade-in zoom-in-95 duration-200">
+                                <div className="flex gap-2.5">
+                                  <AlertCircle className="text-amber-600 shrink-0 mt-0.5" size={16} />
+                                  <div className="flex-1">
+                                    <div className="flex justify-between items-start">
+                                      <h5 className="text-xs font-semibold text-amber-900">No exact matches found (HR & Finance only)</h5>
+                                      <button
+                                        type="button"
+                                        onClick={() => setMapSuggestion(null)}
+                                        className="text-[10px] font-semibold text-amber-600 hover:text-amber-800 transition-colors"
+                                      >
+                                        Dismiss
+                                      </button>
+                                    </div>
+
+                                    {mapSuggestion.suggestion && (
+                                      <div className="mt-2.5 pt-2.5 border-t border-amber-200/40">
+                                        <span className="text-[9px] font-bold uppercase tracking-wider text-amber-800/80 block mb-1">Closest Suggestion:</span>
+                                        <div className="rounded border border-amber-200/60 bg-white/80 p-2">
+                                          <div className="text-xs font-semibold text-slate-800">
+                                            {mapSuggestion.suggestion.majorProcess} <span className="text-slate-400 mx-0.5">/</span> {mapSuggestion.suggestion.process}
+                                          </div>
+                                          <div className="text-xs text-slate-600 mt-0.5 font-medium">
+                                            {mapSuggestion.suggestion.subProcess}
+                                          </div>
+                                          <div className="mt-2 flex gap-1.5 justify-end">
+                                            <button
+                                              type="button"
+                                              onClick={() => applyMapping()}
+                                              className="rounded bg-amber-600 hover:bg-amber-700 px-2.5 py-1 text-[10px] font-semibold text-white transition-colors"
+                                            >
+                                              Accept Suggestion
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={handleKeepCustomRequest}
+                                              className="inline-flex items-center gap-1 rounded bg-white border border-slate-200 hover:bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-700 transition-colors"
+                                              title="Submit request to add this custom activity to the official taxonomy"
+                                            >
+                                              <GitPullRequest size={11} className="text-blue-600" />
+                                              Keep Custom & Request Approval
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="mt-3 rounded-lg bg-white border border-blue-100 shadow-sm animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
+                                <div className="p-3 bg-blue-50/30">
+                                  <div className="flex justify-between items-start mb-2">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Top Suggested Match</span>
+                                    <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${mapSuggestion.confidence >= 70
+                                      ? 'bg-emerald-100 text-emerald-700'
+                                      : mapSuggestion.confidence >= 35
+                                        ? 'bg-amber-100 text-amber-700'
+                                        : 'bg-slate-100 text-slate-600'
+                                      }`}>
+                                      {mapSuggestion.confidence >= 35
+                                        ? `${mapSuggestion.confidence}% Confidence`
+                                        : `Closest Match (${mapSuggestion.confidence}%)`
+                                      }
+                                    </span>
+                                  </div>
+                                  <div className="text-sm font-medium text-slate-800">
+                                    {mapSuggestion.suggestion.majorProcess} <span className="text-slate-400 mx-1">/</span> {mapSuggestion.suggestion.process}
+                                  </div>
+                                  <div className="text-xs text-slate-500 mt-1">
+                                    Matches: "{mapSuggestion.suggestion.subProcess}"
+                                  </div>
+                                  <div className="mt-3 pt-3 border-t border-slate-100 flex gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => applyMapping()}
+                                      className="flex-1 rounded border border-blue-200 bg-blue-50 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+                                    >
+                                      Accept Top Match
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={handleKeepCustomRequest}
+                                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded border border-blue-200 bg-white py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition-colors"
+                                      title="Submit request to add this custom activity to the official taxonomy"
+                                    >
+                                      <GitPullRequest size={13} className="text-blue-600" />
+                                      Keep Custom Flow
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {mapSuggestion.alternatives && mapSuggestion.alternatives.length > 0 && (
+                                  <div className="border-t border-blue-100 p-3 bg-slate-50/50">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2 block">Other Possible Matches</span>
+                                    <div className="space-y-2">
+                                      {mapSuggestion.alternatives.map((alt: any, idx: number) => (
+                                        <div key={idx} className="flex items-center justify-between gap-3 text-xs p-2 rounded-md hover:bg-white border border-transparent hover:border-slate-200 transition-colors">
+                                          <div>
+                                            <div className="font-semibold text-slate-700">{alt.subProcess}</div>
+                                            <div className="text-slate-400 mt-0.5">{alt.majorProcess} / {alt.process}</div>
+                                          </div>
+                                          <div className="flex items-center gap-2">
+                                            <span className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-sm ${alt.confidence >= 70
+                                              ? 'bg-emerald-50 text-emerald-600'
+                                              : alt.confidence >= 35
+                                                ? 'bg-amber-50 text-amber-600'
+                                                : 'bg-slate-100 text-slate-500'
+                                              }`}>
+                                              {alt.confidence}%
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => applyMapping(alt, alt.confidence)}
+                                              className="text-[10px] font-semibold text-blue-600 hover:text-blue-800 border border-blue-200 rounded px-2 py-1 bg-white"
+                                            >
+                                              Accept
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          )}
+                        </div>
+                      )}
+                    </>
                   </div>
                 ) : editor.kind === "number" ? (
                   <input
@@ -1662,7 +1645,7 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
       {/* MAIN WDT TABLE FULL-SCREEN PORTAL WORKSPACE (True Viewport) */}
       {/* ------------------------------------------------------------- */}
       {isFullScreen && typeof document !== "undefined" && createPortal(
-        <div 
+        <div
           className="fixed inset-0 z-[999999] flex flex-col bg-slate-100 overflow-hidden select-none animate-in fade-in duration-200"
           style={{ width: "100vw", height: "100vh" }}
         >
@@ -1698,10 +1681,9 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
                   </div>
                 </div>
                 <div className="w-24 h-2 rounded-full bg-slate-200 overflow-hidden ml-2">
-                  <div 
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      (totalHours / effectiveLimit) > 1 ? 'bg-red-500' : (totalHours / effectiveLimit) > 0.8 ? 'bg-amber-500' : 'bg-emerald-500'
-                    }`}
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${(totalHours / effectiveLimit) > 1 ? 'bg-red-500' : (totalHours / effectiveLimit) > 0.8 ? 'bg-amber-500' : 'bg-emerald-500'
+                      }`}
                     style={{ width: `${Math.min(100, ((totalHours || 0) / effectiveLimit) * 100)}%` }}
                   />
                 </div>
@@ -2017,7 +1999,7 @@ export function Step2({ employee, payload, onNext, onPrev, onPayloadChange, onAd
       {/* ADDITIONAL ACTIVITIES FULL-SCREEN PORTAL WORKSPACE (True Viewport)      */}
       {/* ----------------------------------------------------------------------- */}
       {isAdditionalFullScreen && typeof document !== "undefined" && createPortal(
-        <div 
+        <div
           className="fixed inset-0 z-[999999] flex flex-col bg-slate-100 overflow-hidden select-none animate-in fade-in duration-200"
           style={{ width: "100vw", height: "100vh" }}
         >
@@ -2320,9 +2302,8 @@ function CellPreview({
       className={`w-full min-h-11 rounded-lg border border-slate-200 bg-slate-100/90 px-2.5 py-2 text-sm text-slate-700 transition-colors hover:border-blue-400 hover:bg-white flex items-center ${alignmentClass}`}
     >
       <span
-        className={`block ${multiline ? "line-clamp-2 leading-relaxed" : "truncate"} ${mono ? "font-mono tabular-nums font-semibold" : ""} ${
-          hasValue ? "text-slate-800" : "text-slate-400 italic"
-        }`}
+        className={`block ${multiline ? "line-clamp-2 leading-relaxed" : "truncate"} ${mono ? "font-mono tabular-nums font-semibold" : ""} ${hasValue ? "text-slate-800" : "text-slate-400 italic"
+          }`}
         title={hasValue ? value : undefined}
       >
         {hasValue ? value : placeholder}

@@ -26,6 +26,7 @@ import { loadTenantContext, type ActiveTenantContext } from '../lib/authStorage'
 interface EmployeeDraftGuardContextValue {
   hasUnsavedDraft: boolean;
   setHasUnsavedDraft: (value: boolean) => void;
+  registerSaveDraftHandler?: (fn: (() => Promise<boolean>) | null) => void;
 }
 
 export const EmployeeDraftGuardContext = createContext<EmployeeDraftGuardContextValue | null>(null);
@@ -419,7 +420,7 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
           <LeaveWarningModal
             onStay={cancelLeave}
             onLeave={confirmLeave}
-            title="Fill this form first"
+            title="Unsaved WDT Draft"
             message="You have an in-progress BPER draft. If you leave now, the current step progress and added rows will be discarded and you will return to Step 1 when you come back."
           />,
           document.body
@@ -444,12 +445,59 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
 }
 
 function LeaveWarningModal({ onStay, onLeave, title, message }: { onStay: () => void; onLeave: () => void; title: string; message: string }) {
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [discardError, setDiscardError] = useState<string | null>(null);
+
+  const handleSaveAndLeave = async () => {
+    setIsSaving(true);
+    setSaveError(null);
+    setDiscardError(null);
+    try {
+      const saved = await (window as any).__bperSaveDraftBeforeLeave?.();
+      if (saved === false) {
+        setSaveError((window as any).__bperLastDraftError || 'Failed to save draft. Please retry.');
+        return;
+      }
+      onLeave();
+    } catch (err: any) {
+      setSaveError((window as any).__bperLastDraftError || err?.message || 'Failed to save draft. Please retry.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDiscard = async () => {
+    if (!discardError && !window.confirm('Discard your saved draft? This cannot be undone.')) return;
+    setIsSaving(true);
+    setSaveError(null);
+    setDiscardError(null);
+    try {
+      const { deleteWdtDraft } = await import('../lib/api');
+      const ok = await deleteWdtDraft();
+      if (!ok) {
+        setDiscardError('Failed to discard draft on server. Please retry.');
+        return;
+      }
+      try {
+        localStorage.removeItem('bper_wdt_draft');
+      } catch {
+        // ignore storage errors
+      }
+      onLeave();
+    } catch {
+      setDiscardError('Failed to discard draft on server. Please retry.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4">
       <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-100 bg-linear-to-r from-blue-50 to-white px-6 py-5">
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-500 mb-1">Draft warning</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-500 mb-1">Unsaved changes</p>
             <h3 className="text-2xl font-bold text-slate-900">{title}</h3>
           </div>
           <button type="button" onClick={onStay} className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:bg-slate-100">
@@ -458,26 +506,40 @@ function LeaveWarningModal({ onStay, onLeave, title, message }: { onStay: () => 
         </div>
 
         <div className="px-6 py-6 space-y-5">
-          <p className="text-sm leading-relaxed text-slate-600">{message}</p>
+          <p className="text-sm leading-relaxed text-slate-600">
+            You have unsaved changes on this form. Choose <strong>Save Draft &amp; Leave</strong> to keep your progress for later, <strong>Stay on Form</strong> to continue editing, or <strong>Discard Draft</strong> to permanently delete your draft.
+          </p>
 
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            Complete and submit the form to keep your changes. Otherwise, the draft will be reset.
-          </div>
+          {(saveError || discardError) && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {discardError || saveError}
+            </div>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-3 sm:justify-end pt-1">
             <button
               type="button"
-              onClick={onStay}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              onClick={handleDiscard}
+              disabled={isSaving}
+              className="rounded-lg border border-red-200 bg-white px-4 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
             >
-              Stay on form
+              {discardError ? 'Retry Discard' : 'Discard Draft'}
             </button>
             <button
               type="button"
-              onClick={onLeave}
-              className="rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+              onClick={onStay}
+              disabled={isSaving}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
-              Leave and discard draft
+              Stay on Form
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveAndLeave}
+              disabled={isSaving}
+              className="rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+            >
+              {isSaving ? 'Saving…' : saveError ? 'Retry Save & Leave' : 'Save Draft & Leave'}
             </button>
           </div>
         </div>

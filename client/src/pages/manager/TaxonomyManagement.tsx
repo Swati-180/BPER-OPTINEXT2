@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { PaginationBar } from '../../components/common/PaginationBar';
 import { Search, Plus, Trash2, Edit2, Check, X, ChevronRight, LayoutGrid } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { InlineLoadingBlock } from '../../components/PortalSkeletons';
@@ -16,6 +17,12 @@ export default function TaxonomyManagement() {
     const [taxonomy, setTaxonomy] = useState<TaxonomyItem[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
+    const [currentPage, setCurrentPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
+
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [searchQuery]);
     const [isAdding, setIsAdding] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [formError, setFormError] = useState('');
@@ -223,7 +230,9 @@ export default function TaxonomyManagement() {
                         <p className="text-xs">Adjust your search or add a new process family.</p>
                     </div>
                 ) : (
-                    filteredTaxonomy.map(item => (
+                    filteredTaxonomy
+                        .slice((currentPage - 1) * pageSize, currentPage * pageSize)
+                        .map(item => (
                         <div key={item._id} className="group relative overflow-hidden rounded-2xl border border-[#D9E4F2] bg-white p-6 transition-all hover:shadow-xl hover:shadow-blue-900/5">
                             <div className="flex items-start justify-between">
                                 <div className="space-y-1">
@@ -266,6 +275,14 @@ export default function TaxonomyManagement() {
                     ))
                 )}
             </div>
+            <PaginationBar
+                currentPage={currentPage}
+                totalItems={filteredTaxonomy.length}
+                pageSize={pageSize}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={(s) => { setPageSize(s); setCurrentPage(1); }}
+                itemLabel="processes"
+            />
         </div>
     );
 }

@@ -550,7 +550,7 @@ async function exportFTEReportExcel(req, res) {
         });
       });
     });
-    autoWidth(actSheet);
+    autoWidth(actSheet, 100);
 
     const dateStr = new Date().toISOString().slice(0, 10);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

@@ -44,6 +44,7 @@ export default function OrganizationAssumptionsPage() {
   const [efficiencyFactor, setEfficiencyFactor] = useState<number>(0.35);
   const [costPerFteLakhs, setCostPerFteLakhs] = useState<number>(10);
   const [standardMonthlyHours, setStandardMonthlyHours] = useState<number>(160);
+  const [workingDaysPerMonth, setWorkingDaysPerMonth] = useState<number>(22);
   const [screeningThresholdHours, setScreeningThresholdHours] = useState<number>(26);
   const [keywords, setKeywords] = useState<string[]>(['automation', 'rpa', 'repeat']);
   const [newKeywordInput, setNewKeywordInput] = useState<string>('');
@@ -66,6 +67,7 @@ export default function OrganizationAssumptionsPage() {
       setEfficiencyFactor(data.scenarioAssumptions?.efficiencyFactor ?? 0.35);
       setCostPerFteLakhs(data.scenarioAssumptions?.costPerFteLakhs ?? 10);
       setStandardMonthlyHours(data.screeningSettings?.standardMonthlyHours ?? 160);
+      setWorkingDaysPerMonth(data.screeningSettings?.workingDaysPerMonth ?? 22);
       setScreeningThresholdHours(data.screeningSettings?.screeningThresholdHours ?? 26);
       setKeywords(data.screeningSettings?.screeningKeywords ?? ['automation', 'rpa', 'repeat']);
       setProcessMappings(Array.isArray(data.processCategoryMappings) ? data.processCategoryMappings : []);
@@ -145,6 +147,7 @@ export default function OrganizationAssumptionsPage() {
         },
         screeningSettings: {
           standardMonthlyHours: Number(standardMonthlyHours),
+          workingDaysPerMonth: Number(workingDaysPerMonth),
           screeningThresholdHours: Number(screeningThresholdHours),
           screeningKeywords: keywords,
         },

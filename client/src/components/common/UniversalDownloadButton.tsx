@@ -9,7 +9,7 @@ export interface UniversalDownloadButtonProps {
   /** Target element ID (alternative to ref) for querySelector capture */
   targetElementId?: string;
   /** Underlying dataset for Excel and CSV export */
-  getData?: () => Record<string, any>[] | any[];
+  getData?: () => Record<string, any>[] | any[] | Promise<Record<string, any>[] | any[]>;
   /** Direct table data array (alternative to getData) */
   tableData?: Record<string, any>[] | any[];
   /** Default filename prefix without extension */
@@ -123,16 +123,16 @@ export const UniversalDownloadButton: React.FC<UniversalDownloadButtonProps> = (
     }
   };
 
-  const getResolvedData = () => {
+  const getResolvedData = async () => {
     if (tableData) return tableData;
-    if (getData) return getData();
+    if (getData) return await Promise.resolve(getData());
     return [];
   };
 
-  const handleDownloadExcel = (e: React.MouseEvent) => {
+  const handleDownloadExcel = async (e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      const data = getResolvedData();
+      const data = await getResolvedData();
       if (!data || data.length === 0) {
         console.warn('No data available for Excel export');
         setIsOpen(false);
@@ -146,10 +146,10 @@ export const UniversalDownloadButton: React.FC<UniversalDownloadButtonProps> = (
     }
   };
 
-  const handleDownloadCsv = (e: React.MouseEvent) => {
+  const handleDownloadCsv = async (e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      const data = getResolvedData();
+      const data = await getResolvedData();
       if (!data || data.length === 0) {
         console.warn('No data available for CSV export');
         setIsOpen(false);
@@ -195,7 +195,7 @@ export const UniversalDownloadButton: React.FC<UniversalDownloadButtonProps> = (
           onClick={(e) => e.stopPropagation()}
         >
           {title && (
-            <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 mb-1 truncate">
+            <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 mb-1 whitespace-normal break-words leading-snug">
               Export {title}
             </div>
           )}

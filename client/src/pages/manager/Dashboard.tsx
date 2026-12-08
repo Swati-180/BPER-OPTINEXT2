@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowRight,
   Check,
+  ChevronDown,
   Clock3,
   Download,
   FileCheck2,
@@ -17,6 +18,7 @@ import { exportDashboardExcel } from '../../lib/dashboardExcelExport';
 import { FileText, FileSpreadsheet, Layers, Loader2 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import {
+  apiFetch,
   getDashboardReport,
   getFteConsolidationSummaryReport,
   getFteSummaryReport,
@@ -240,7 +242,7 @@ export default function Dashboard() {
   const isAdmin = user?.role === 'admin' || isSuperAdmin || isCompanyAdmin;
   const basePath = isAdmin ? '/admin' : '/manager';
   const roleLabel = isSuperAdmin ? 'Super Admin' : isCompanyAdmin ? 'Company Admin' : isAdmin ? 'Admin' : 'Manager';
-  const dashboardHeading = activeTenant?.projectName 
+  const dashboardHeading = activeTenant?.projectName
     ? `${activeTenant.projectName} — Workforce Overview`
     : isSuperAdmin || isCompanyAdmin
       ? 'Workforce Operations Dashboard'
@@ -281,6 +283,30 @@ export default function Dashboard() {
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingWord, setIsExportingWord] = useState(false);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
+  const [isDownloadingRawWdt, setIsDownloadingRawWdt] = useState(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  const anyExporting = isExporting || isExportingWord || isExportingExcel || isDownloadingRawWdt;
+
+  useEffect(() => {
+    if (!isExportMenuOpen) return;
+    function handleOutsideClick(e: MouseEvent) {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setIsExportMenuOpen(false);
+      }
+    }
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === 'Escape') setIsExportMenuOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isExportMenuOpen]);
 
   const headerRef = useRef<HTMLDivElement>(null);
   const chartsRowRef = useRef<HTMLDivElement>(null);
@@ -437,7 +463,7 @@ export default function Dashboard() {
     return () => window.removeEventListener('bper:assumptions-updated', handleAssumptionsUpdated);
   }, [loadAllReports]);
 
-    async function handleDownloadWord() {
+  async function handleDownloadWord() {
     if (isExportingWord || !dashboard) return;
     setIsExportingWord(true);
     try {
@@ -490,7 +516,34 @@ export default function Dashboard() {
     }
   }
 
-    async function handleDownloadExcel() {
+  async function handleDownloadRawWdtData() {
+    if (anyExporting) return;
+    setExportError(null);
+    setIsDownloadingRawWdt(true);
+    try {
+      const response = await apiFetch('/export/wdt-submissions');
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => null);
+        throw new Error(errBody?.message || `Failed to download raw WDT data (HTTP ${response.status})`);
+      }
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `BPER_Raw_WDT_Data_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      console.error('Failed to download raw WDT data:', err);
+      setExportError(err?.message || 'Failed to download raw WDT data.');
+    } finally {
+      setIsDownloadingRawWdt(false);
+    }
+  }
+
+  async function handleDownloadExcel() {
     if (isExportingExcel || !dashboard) return;
     setIsExportingExcel(true);
     try {
@@ -664,46 +717,91 @@ export default function Dashboard() {
           </div>
 
           <div className="flex flex-col gap-1.5 text-[11px] font-semibold md:items-end">
-            <div className="flex items-center gap-2">
-                            <button
-                type="button"
-                onClick={handleDownloadExcel}
-                disabled={isExportingExcel || !dashboard}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#107C41] bg-[#107C41] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0C5A30] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs"
-                title="Export complete multi-sheet Microsoft Excel report (.xlsx)"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                {isExportingExcel ? 'Exporting Excel...' : 'Export Excel'}
-              </button>
-<button
-                type="button"
-                onClick={handleDownloadWord}
-                disabled={isExportingWord || !dashboard}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2B579A] bg-[#2B579A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#204377] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs"
-                title="Download editable Microsoft Word report (.docx)"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                {isExportingWord ? 'Generating Word...' : 'Download Word'}
-              </button>
+            <div className="relative inline-block" ref={exportMenuRef}>
               <button
                 type="button"
-                onClick={handleDownloadPdf}
-                disabled={isExporting || !dashboard}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#165BAA] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#134A91] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs"
-                title="Download comprehensive PDF report"
+                onClick={() => setIsExportMenuOpen((prev) => !prev)}
+                disabled={anyExporting}
+                aria-expanded={isExportMenuOpen}
+                aria-haspopup="menu"
+                className="inline-flex items-center gap-2 rounded-xl border border-[#D6E2F0] bg-[#165BAA] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#134A91] disabled:opacity-60 disabled:cursor-not-allowed transition-colors shadow-xs"
               >
-                {isExporting ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Generating PDF...
-                  </>
+                {anyExporting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <>
-                    <Download className="h-3.5 w-3.5" />
-                    Download PDF
-                  </>
+                  <Download className="h-3.5 w-3.5" />
                 )}
+                <span>
+                  {isExportingExcel
+                    ? 'Exporting Excel...'
+                    : isDownloadingRawWdt
+                      ? 'Downloading Raw WDT...'
+                      : isExportingWord
+                        ? 'Generating Word...'
+                        : isExporting
+                          ? 'Generating PDF...'
+                          : 'Export'}
+                </span>
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${isExportMenuOpen ? 'rotate-180' : ''}`} />
               </button>
+
+              {isExportMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full z-50 mt-2 w-56 rounded-xl border border-[#E2E8F0] bg-white p-1.5 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={anyExporting || !dashboard}
+                    onClick={() => { setIsExportMenuOpen(false); handleDownloadExcel(); }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 shrink-0 text-[#107C41]" />
+                    <span>Excel Report</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={anyExporting}
+                    onClick={() => { setIsExportMenuOpen(false); handleDownloadRawWdtData(); }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 shrink-0 text-[#0F5C6E]" />
+                    <span>Raw WDT Data</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={anyExporting || !dashboard}
+                    onClick={() => { setIsExportMenuOpen(false); handleDownloadWord(); }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <FileText className="h-4 w-4 shrink-0 text-[#2B579A]" />
+                    <span>Word Report</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={anyExporting || !dashboard}
+                    onClick={() => { setIsExportMenuOpen(false); handleDownloadPdf(); }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <Download className="h-4 w-4 shrink-0 text-rose-600" />
+                    <span>PDF Report</span>
+                  </button>
+                </div>
+              )}
+
+              {exportError && (
+                <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{exportError}</span>
+                  <button type="button" onClick={() => setExportError(null)} aria-label="Dismiss export error" className="ml-1 hover:text-rose-900">
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center rounded-xl border border-[#D6E2F0] bg-[#F7FAFE] px-3 py-1.5 text-[#5F7898]">
@@ -712,11 +810,10 @@ export default function Dashboard() {
               <InlineUpdatingBadge show={isRefreshing} />
             </div>
             <span
-              className={`inline-flex items-center rounded-xl border px-3 py-1.5 ${
-                windowStatus?.isOpen
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  : 'border-amber-200 bg-amber-50 text-amber-700'
-              }`}
+              className={`inline-flex items-center rounded-xl border px-3 py-1.5 ${windowStatus?.isOpen
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : 'border-amber-200 bg-amber-50 text-amber-700'
+                }`}
             >
               Submission Window: {windowStatus?.message || 'Unavailable'}
             </span>
@@ -738,40 +835,68 @@ export default function Dashboard() {
           <SectionError message={dashboardError} onRetry={() => loadDashboardData(false)} />
         ) : safeNumber(summary.totalSubmissions) === 0 && safeNumber(summary.totalStaff) === 0 && safeNumber(summary.vacantPositions) === 0 ? (
           <>
-          {/* Universal Standard Layout on Empty Project */}
-          <StandardWorkforceSummaryKpis summary={summary} roleLabel={roleLabel} isEmpty={true} />
-          <StandardFteReconciliationSection summary={summary} isEmpty={true} />
-          <div className="mt-3.5 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center">
-            <Users className="mx-auto h-8 w-8 text-[#94A3B8]" />
-            <h3 className="mt-2 text-sm font-bold text-[#1E293B]">Workspace Initialized — Zero Workforce Records</h3>
-            <p className="mt-1 text-xs text-[#64748B]">This project is active and empty. Once baseline WDT or employee submissions are imported, metrics and tower analytics will calculate dynamically.</p>
-          </div>
+            {/* Universal Standard Layout on Empty Project */}
+            <StandardWorkforceSummaryKpis summary={summary} roleLabel={roleLabel} isEmpty={true} />
+            <StandardFteReconciliationSection summary={summary} isEmpty={true} />
+            <div className="mt-3.5 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center">
+              <Users className="mx-auto h-8 w-8 text-[#94A3B8]" />
+              <h3 className="mt-2 text-sm font-bold text-[#1E293B]">Workspace Initialized — Zero Workforce Records</h3>
+              <p className="mt-1 text-xs text-[#64748B]">This project is active and empty. Once baseline WDT or employee submissions are imported, metrics and tower analytics will calculate dynamically.</p>
+            </div>
           </>
         ) : (
           <>
-          {/* Universal Standard Layout on Populated Project */}
-          <StandardWorkforceSummaryKpis
-            summary={summary}
-            roleLabel={roleLabel}
-            isEmpty={false}
-            onDrillDown={(target) => {
-              const isSuper = user?.role === 'super_admin';
-              if (target === 'pending_review') navigate(`${basePath}/forms?status=${encodeURIComponent('Under Review')}`);
-              else if (target === 'vacant_positions') navigate(isSuper ? `${basePath}/workforce-capacity` : `${basePath}/users?category=vacancies`);
-              else if (target === 'filled_positions') navigate(isSuper ? `${basePath}/wdt-analytics` : `${basePath}/users?category=operational_staff`);
-              else navigate(isSuper ? `${basePath}/wdt-analytics` : `${basePath}/users?category=all`);
-            }}
-          />
-          <StandardFteReconciliationSection
-            summary={summary}
-            isEmpty={false}
-            onWorkloadDrillDown={(target) => {
-              const isSuper = user?.role === 'super_admin';
-              if (target === 'staffed') navigate(`${basePath}/wdt-analytics`);
-              else if (target === 'vacant') navigate(isSuper ? `${basePath}/workforce-capacity` : `${basePath}/users?category=vacancies`);
-              else navigate(`${basePath}/workforce-capacity`);
-            }}
-          />
+            {/* Sticky Quick Navigation Bar */}
+            <nav
+              aria-label="Dashboard quick navigation"
+              className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-[#D4E2F4] bg-white/95 px-3 py-2 shadow-sm backdrop-blur-sm"
+            >
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#6B85A5] mr-1">Jump to:</span>
+              {[
+                { id: 'fte-distribution', label: 'FTE Distribution by Tower' },
+                { id: 'submission-status', label: 'Employee Submission Status' },
+                { id: 'activities-by-fte', label: 'Activities by FTE' },
+                { id: 'team-utilization', label: 'Team Utilization Overview' },
+                { id: 'consolidation-potential', label: 'Consolidation Potential' },
+                { id: 'pending-reviews', label: 'Pending Reviews' },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById(item.id);
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="rounded-lg border border-[#DCE6F5] bg-[#F6FAFF] px-2.5 py-1 text-xs font-semibold text-[#1E4B85] transition-colors hover:border-[#2F6DB5] hover:bg-[#EAF3FF]"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+
+            {/* Universal Standard Layout on Populated Project */}
+            <StandardWorkforceSummaryKpis
+              summary={summary}
+              roleLabel={roleLabel}
+              isEmpty={false}
+              onDrillDown={(target) => {
+                const isSuper = user?.role === 'super_admin';
+                if (target === 'pending_review') navigate(`${basePath}/forms?status=${encodeURIComponent('Under Review')}`);
+                else if (target === 'vacant_positions') navigate(isSuper ? `${basePath}/workforce-capacity` : `${basePath}/users?category=vacancies`);
+                else if (target === 'filled_positions') navigate(isSuper ? `${basePath}/wdt-analytics` : `${basePath}/users?category=operational_staff`);
+                else navigate(isSuper ? `${basePath}/wdt-analytics` : `${basePath}/users?category=all`);
+              }}
+            />
+            <StandardFteReconciliationSection
+              summary={summary}
+              isEmpty={false}
+              onWorkloadDrillDown={(target) => {
+                const isSuper = user?.role === 'super_admin';
+                if (target === 'staffed') navigate(`${basePath}/wdt-analytics`);
+                else if (target === 'vacant') navigate(isSuper ? `${basePath}/workforce-capacity` : `${basePath}/users?category=vacancies`);
+                else navigate(`${basePath}/workforce-capacity`);
+              }}
+            />
           </>
         )}
       </section>
@@ -803,7 +928,7 @@ export default function Dashboard() {
         <article ref={towerChartRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <h3 className="text-xl font-bold text-[#102846]">FTE Distribution by Tower</h3>
+              <h3 id="fte-distribution" className="scroll-mt-20 text-xl font-bold text-[#102846]">FTE Distribution by Tower</h3>
               <span className="rounded-md border border-[#BFD5F2] bg-[#EEF5FF] px-2 py-0.5 text-[11px] font-bold text-[#1E5EAB]">
                 {towerDistribution.length > 0 ? `${towerDistribution.length} Towers` : '18 Towers'}
               </span>
@@ -897,7 +1022,7 @@ export default function Dashboard() {
 
         <article ref={statusDonutRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
           <div className="flex items-center justify-between">
-            <h3 className="text-xl font-bold text-[#102846]">Employee Submission Status</h3>
+            <h3 id="submission-status" className="scroll-mt-20 text-xl font-bold text-[#102846]">Employee Submission Status</h3>
             <UniversalDownloadButton
               targetRef={statusDonutRef}
               isChart={true}
@@ -954,15 +1079,15 @@ export default function Dashboard() {
         <article ref={activitiesTableRef} className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_5px_14px_rgba(16,42,80,0.06)] overflow-hidden flex flex-col h-[320px]">
           <div className="flex items-center justify-between border-b border-[#E4ECF7] px-4 py-3 shrink-0">
             <div>
-              <h3 className="text-xl font-bold text-[#102846]">Activities by FTE</h3>
+              <h3 id="activities-by-fte" className="scroll-mt-20 text-xl font-bold text-[#102846]">Activities by FTE</h3>
               <p className="text-[11px] text-[#6E86A3]">Highest effort activities ranked by workload FTE across selected scope</p>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold uppercase tracking-[0.14em] text-[#8AA0BA]">
                 {topActivities.length > 0
                   ? (dashboard?.charts?.totalActivitiesCount && dashboard.charts.totalActivitiesCount > topActivities.length
-                      ? `Top ${topActivities.length} of ${dashboard.charts.totalActivitiesCount} Activities`
-                      : `${topActivities.length} Activities`)
+                    ? `Top ${topActivities.length} of ${dashboard.charts.totalActivitiesCount} Activities`
+                    : `${topActivities.length} Activities`)
                   : 'Live Aggregation'}
               </span>
               <UniversalDownloadButton
@@ -1061,7 +1186,7 @@ export default function Dashboard() {
 
         <article ref={teamUtilizationRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] flex flex-col h-[320px]">
           <div className="flex items-center justify-between">
-            <h3 className="text-xl font-bold text-[#102846]">Team Utilization Overview</h3>
+            <h3 id="team-utilization" className="scroll-mt-20 text-xl font-bold text-[#102846]">Team Utilization Overview</h3>
             <div className="flex items-center gap-2">
               <span className="rounded-md bg-[#EEF4FB] px-2.5 py-1 text-xs font-semibold text-[#6E86A3]">Live</span>
               <UniversalDownloadButton
@@ -1195,7 +1320,7 @@ export default function Dashboard() {
         ) : (
           <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-[1.35fr_1.4fr_auto] xl:items-start">
             <div>
-              <h3 className="text-2xl font-bold leading-tight text-white">Consolidation Potential</h3>
+              <h3 id="consolidation-potential" className="scroll-mt-20 text-2xl font-bold leading-tight text-white">Consolidation Potential</h3>
               <p className="mt-1 text-xs leading-relaxed text-[#BFD9FF]">
                 Estimated scenario outcomes based on screened candidate activities and fitment coverage.
               </p>
@@ -1255,28 +1380,52 @@ export default function Dashboard() {
         )}
       </section>
 
-      {/* Problem 4(i): Conditional Pending Reviews Card - surfaces action queue only when pending review submissions exist */}
-      {safeNumber(summary.pendingReview) > 0 && (
-        <section ref={recentReviewsRef} className="rounded-2xl border border-[#F5C2C7] bg-[#FFF8F8] p-5 shadow-[0_5px_14px_rgba(220,53,69,0.06)]">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5">
-              <div className="rounded-xl bg-[#F8D7DA] p-3 text-[#B02A37] border border-[#F5C2C7]">
-                <Clock3 className="h-6 w-6" />
+      {/* Pending Reviews Card - always rendered as a scroll target */}
+      <section
+        ref={recentReviewsRef}
+        className={`rounded-2xl border p-5 ${safeNumber(summary.pendingReview) > 0
+          ? 'border-[#F5C2C7] bg-[#FFF8F8] shadow-[0_5px_14px_rgba(220,53,69,0.06)]'
+          : 'border-[#DCE5F2] bg-white shadow-[0_4px_12px_rgba(16,42,80,0.04)]'
+          }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`rounded-xl p-3 border ${safeNumber(summary.pendingReview) > 0
+                ? 'bg-[#F8D7DA] text-[#B02A37] border-[#F5C2C7]'
+                : 'bg-[#F0F5FC] text-[#35639B] border-[#D6E2F1]'
+                }`}
+            >
+              <Clock3 className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3
+                  id="pending-reviews"
+                  className={`scroll-mt-20 text-lg font-bold ${safeNumber(summary.pendingReview) > 0 ? 'text-[#58151C]' : 'text-[#102846]'
+                    }`}
+                >
+                  Pending Reviews
+                </h3>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${safeNumber(summary.pendingReview) > 0
+                    ? 'bg-[#EA868F] text-white'
+                    : 'bg-[#E8F0FA] text-[#2F6DB5]'
+                    }`}
+                >
+                  {safeNumber(summary.pendingReview)} {safeNumber(summary.pendingReview) === 1 ? 'Submission' : 'Submissions'}
+                </span>
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-lg font-bold text-[#58151C]">Pending Reviews</h3>
-                  <span className="rounded-full bg-[#EA868F] px-2.5 py-0.5 text-xs font-bold text-white">
-                    {summary.pendingReview} {summary.pendingReview === 1 ? 'Submission' : 'Submissions'}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-[#842029]">
-                  {summary.pendingReview === 1
+              <p className={`mt-1 text-xs ${safeNumber(summary.pendingReview) > 0 ? 'text-[#842029]' : 'text-[#627C9D]'}`}>
+                {safeNumber(summary.pendingReview) === 0
+                  ? 'No operational submissions currently awaiting review.'
+                  : summary.pendingReview === 1
                     ? '1 submission requires your attention and review approval.'
                     : `${summary.pendingReview} submissions require your attention and review approval.`}
-                </p>
-              </div>
+              </p>
             </div>
+          </div>
+          {safeNumber(summary.pendingReview) > 0 && (
             <button
               type="button"
               onClick={() => navigate(`${basePath}/forms`)}
@@ -1285,9 +1434,9 @@ export default function Dashboard() {
               Review Submissions
               <ArrowRight className="h-4 w-4" />
             </button>
-          </div>
-        </section>
-      )}
+          )}
+        </div>
+      </section>
     </div>
   );
 }
@@ -1307,11 +1456,10 @@ function KpiCard({
 }) {
   return (
     <article
-      className={`rounded-xl border p-3.5 shadow-[0_4px_10px_rgba(15,40,86,0.06)] h-full ${
-        highlight
-          ? 'border-[#295FA7] bg-linear-to-b from-[#153C8B] to-[#2152B8] text-white'
-          : 'border-[#D8E1EE] bg-white'
-      }`}
+      className={`rounded-xl border p-3.5 shadow-[0_4px_10px_rgba(15,40,86,0.06)] h-full ${highlight
+        ? 'border-[#295FA7] bg-linear-to-b from-[#153C8B] to-[#2152B8] text-white'
+        : 'border-[#D8E1EE] bg-white'
+        }`}
     >
       <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/20 bg-white/10">
         <Icon className={`h-4.5 w-4.5 ${highlight ? 'text-white' : 'text-[#C8D2DF]'}`} />
@@ -1325,7 +1473,7 @@ function KpiCard({
   );
 }
 
-function StatusRow({ label, value, colorClass, count }: { label: string; value: number; colorClass: string; count: number; [key: string]: any }) {
+function StatusRow({ label, value, colorClass, count }: { label: string; value: number; colorClass: string; count: number;[key: string]: any }) {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between text-xs font-medium text-[#36506F]">
@@ -1357,7 +1505,7 @@ function TrendSpark({ trend, monthlyHours }: { trend: Trend; monthlyHours?: numb
   );
 }
 
-function UtilizationRow({ label, value }: { label: string; value: number; [key: string]: any }) {
+function UtilizationRow({ label, value }: { label: string; value: number;[key: string]: any }) {
   return (
     <div>
       <div className="flex items-center justify-between text-xs font-semibold text-[#2E4766]">

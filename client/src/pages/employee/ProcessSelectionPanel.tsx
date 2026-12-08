@@ -1,13 +1,24 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Search, ChevronRight, Check, Sparkles, X } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import type { ProcessSelection } from "./formTypes";
+
+export interface ProcessSelectionDraftState {
+  stage: SelectionStage;
+  selectedMajors: string[];
+  selectedProcesses: string[];
+  selectedSubProcesses: string[];
+  completedSelections: ProcessSelection[];
+}
 
 interface ProcessSelectionPanelProps {
   department?: string;
   existingSubProcesses?: string[];
   onSelectionComplete: (selection: ProcessSelection[]) => void;
+  onSelectionChange?: (selection: ProcessSelection[]) => void;
   initialSelection?: ProcessSelection | ProcessSelection[] | null;
+  initialDraftState?: Partial<ProcessSelectionDraftState> | null;
+  onDraftStateChange?: (state: ProcessSelectionDraftState) => void;
   hideAdditionalActivities?: boolean;
 }
 
@@ -122,6 +133,9 @@ export function ProcessSelectionPanel({
   existingSubProcesses = [],
   onSelectionComplete,
   initialSelection,
+  onSelectionChange,
+  initialDraftState,
+  onDraftStateChange,
   hideAdditionalActivities = false,
 }: ProcessSelectionPanelProps) {
   const [stage, setStage] = useState<SelectionStage>("major");
@@ -149,7 +163,7 @@ export function ProcessSelectionPanel({
       setLoadingMajor(true);
       try {
         const queryParams = department ? `?department=${encodeURIComponent(department)}` : "";
-        const res = await apiFetch(`/taxonomy/major-processes${queryParams}`);
+        const res = await apiFetch(`/taxonomy/major-processes${queryParams}`, { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
           setMajorProcesses(
@@ -165,11 +179,45 @@ export function ProcessSelectionPanel({
     load();
   }, [department]);
 
+  const hasHydratedRef = useRef(false);
+
   useEffect(() => {
+    if (hasHydratedRef.current) return;
+    if (initialDraftState) {
+      hasHydratedRef.current = true;
+      const validStages: SelectionStage[] = ["major", "process", "subprocess", "review"];
+      const nextStage = validStages.includes(initialDraftState.stage as SelectionStage)
+        ? (initialDraftState.stage as SelectionStage)
+        : "major";
+      const nextCompleted = Array.isArray(initialDraftState.completedSelections)
+        ? initialDraftState.completedSelections
+        : [];
+      setStage(nextStage === "review" && nextCompleted.length === 0 ? "major" : nextStage);
+      if (Array.isArray(initialDraftState.selectedMajors)) setSelectedMajors(initialDraftState.selectedMajors);
+      if (Array.isArray(initialDraftState.selectedProcesses)) setSelectedProcesses(initialDraftState.selectedProcesses);
+      if (Array.isArray(initialDraftState.selectedSubProcesses)) setSelectedSubProcesses(initialDraftState.selectedSubProcesses);
+      setCompletedSelections(nextCompleted);
+      return;
+    }
     if (!initialSelection) return;
+    hasHydratedRef.current = true;
     const initialList = Array.isArray(initialSelection) ? initialSelection : [initialSelection];
     setCompletedSelections(initialList);
-  }, [initialSelection]);
+    if (initialList.length > 0) {
+      setStage("review");
+    }
+  }, [initialSelection, initialDraftState]);
+
+  useEffect(() => {
+    onSelectionChange?.(completedSelections);
+    onDraftStateChange?.({
+      stage,
+      selectedMajors,
+      selectedProcesses,
+      selectedSubProcesses,
+      completedSelections,
+    });
+  }, [stage, selectedMajors, selectedProcesses, selectedSubProcesses, completedSelections]);
 
   // Load processes when majors are selected
   useEffect(() => {
@@ -221,7 +269,9 @@ export function ProcessSelectionPanel({
         const queryParams = department ? `&department=${encodeURIComponent(department)}` : "";
         const lists = await Promise.all(
           selectedProcesses.map((procStr) => {
-            const [maj, proc] = procStr.split(" / ").map((s) => s.trim());
+            const sepIdx = procStr.indexOf(" / ");
+            const maj = sepIdx >= 0 ? procStr.slice(0, sepIdx).trim() : procStr.trim();
+            const proc = sepIdx >= 0 ? procStr.slice(sepIdx + 3).trim() : "";
             return apiFetch(`/taxonomy/subprocesses-by-process?major=${encodeURIComponent(maj)}&process=${encodeURIComponent(proc)}${queryParams}`)
               .then((r) => (r.ok ? r.json().catch(() => []) : []))
               .then((subs) => ({ major: maj, process: proc, subs: subs || [] }));
@@ -636,9 +686,18 @@ export function ProcessSelectionPanel({
             }}
           />
           {subProcesses.length === 0 && !loadingSub && (
-            <p className="text-xs text-slate-500 mt-1">
-              No sub-processes found. You can proceed to enter details manually.
-            </p>
+            <div className="mt-2 space-y-3">
+              <p className="text-xs text-slate-500">
+                No sub-processes found. You can proceed to enter details manually.
+              </p>
+              <button
+                type="button"
+                onClick={handleAddSelections}
+                className="w-full rounded-full bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors"
+              >
+                Add Activity & Continue Manually
+              </button>
+            </div>
           )}
           {selectedSubProcesses.length > 0 && (
             <SelectionBadgeStrip

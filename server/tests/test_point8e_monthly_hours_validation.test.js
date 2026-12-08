@@ -1,5 +1,6 @@
 const assert = require('assert');
 const mongoose = require('mongoose');
+const { MongoMemoryServer } = require('mongodb-memory-server');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
 
@@ -26,7 +27,8 @@ function createMockResponse() {
 
 async function runTests() {
   console.log('=== POINT 8(e): MONTHLY HOURS VALIDATION REGRESSION TEST SUITE ===');
-  await mongoose.connect(process.env.MONGODB_URI);
+  const mongod = await MongoMemoryServer.create();
+  await mongoose.connect(mongod.getUri());
 
   // Preserve initial organization assumptions
   const initialConfigDoc = await SystemConfig.findOne({ key: SystemConfig.DEFAULT_ASSUMPTIONS_KEY }).lean();
@@ -265,6 +267,36 @@ async function runTests() {
     assert.ok(res.body.message.includes('valid non-negative number'), `Message mismatch: ${res.body.message}`);
     console.log('✓ Scenario 12 passed: Negative and non-finite hour values rejected');
 
+    // ─── SCENARIO 13: Global FTE Reconciliation (79,913.91 hrs) at 160h vs 161h + cache invalidation ───
+    const totalHours = 79913.91;
+    const staffedHours = 60000.0;
+    const vacantHours = 19913.91;
+
+    await SystemConfig.findOneAndUpdate(
+      { key: SystemConfig.DEFAULT_ASSUMPTIONS_KEY },
+      { $set: { 'screeningSettings.standardMonthlyHours': 160 } },
+      { upsert: true }
+    );
+    invalidateAssumptionsCache();
+    let effHours = await getEffectiveStandardMonthlyHours();
+    assert.strictEqual(effHours, 160, 'Expected effective standardMonthlyHours = 160');
+    assert.strictEqual(Number((totalHours / effHours).toFixed(2)), 499.46, '160h total FTE should be 499.46');
+    assert.strictEqual(Number((staffedHours / effHours).toFixed(2)), 375.00, '160h staffed FTE should be 375.00');
+    assert.strictEqual(Number((vacantHours / effHours).toFixed(2)), 124.46, '160h vacant FTE should be 124.46');
+
+    await SystemConfig.findOneAndUpdate(
+      { key: SystemConfig.DEFAULT_ASSUMPTIONS_KEY },
+      { $set: { 'screeningSettings.standardMonthlyHours': 161 } },
+      { upsert: true }
+    );
+    invalidateAssumptionsCache();
+    effHours = await getEffectiveStandardMonthlyHours();
+    assert.strictEqual(effHours, 161, 'Expected effective standardMonthlyHours = 161 after cache invalidation');
+    assert.strictEqual(Number((totalHours / effHours).toFixed(2)), 496.36, '161h total FTE should be 496.36');
+    assert.strictEqual(Number((staffedHours / effHours).toFixed(2)), 372.67, '161h staffed FTE should be 372.67');
+    assert.strictEqual(Number((vacantHours / effHours).toFixed(2)), 123.69, '161h vacant FTE should be 123.69');
+    console.log('✓ Scenario 13 passed: 79,913.91h FTE reconciliation (160h -> 499.46, 161h -> 496.36) and cache invalidation');
+
   } finally {
     // Clean up test records
     const WDTSubmission = require('../models/WDTSubmission');
@@ -278,6 +310,7 @@ async function runTests() {
     );
     invalidateAssumptionsCache();
     await mongoose.disconnect();
+    await mongod.stop();
     console.log('\n=== ALL POINT 8(e) REGRESSION SCENARIOS PASSED SUCCESSFULLY ===');
   }
 }
