@@ -22,6 +22,7 @@ const {
   getProjectProcessSelection,
   completeProjectOnboarding,
   skipSuperManagerInvite,
+  skipTeamInvites,
   releaseSuperManager
 } = require('../controllers/onboardingController');
 const {
@@ -42,6 +43,7 @@ router.get('/:id/onboarding', verifyToken, requireProjectAdmin, getProjectOnboar
 router.get('/:id/process-selection', verifyToken, requireProjectAdmin, getProjectProcessSelection);
 router.post('/:id/onboarding/complete', verifyToken, requireProjectAdmin, completeProjectOnboarding);
 router.post('/:id/onboarding/super-manager/skip', verifyToken, requireProjectAdmin, skipSuperManagerInvite);
+router.post('/:id/onboarding/team-invites/skip', verifyToken, requireProjectAdmin, skipTeamInvites);
 router.post('/:id/onboarding/super-manager/release', verifyToken, requireProjectAdmin, releaseSuperManager);
 
 // Onboarding process list: admin drafts/submits/approves; Super Manager reviews.

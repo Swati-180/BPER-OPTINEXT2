@@ -423,6 +423,24 @@ const createEnterpriseInvite = async (req, res) => {
       }
     }
 
+    // Onboarding: creating a manager/employee invitation completes the team
+    // invite step for the selected project(s).
+    if (['manager', 'employee'].includes(cleanRole) && targetCompanyId) {
+      for (const pid of targetProjectIds) {
+        if (!pid) continue;
+        try {
+          await onboardingService.markStep({
+            companyId: targetCompanyId,
+            projectId: pid,
+            step: 'teamInvites',
+            status: 'completed'
+          });
+        } catch (onboardingErr) {
+          console.error('Unable to mark team invite step:', onboardingErr);
+        }
+      }
+    }
+
     // Record Audit Log (Phase 8)
     await AuditLog.create({
       actor: {
@@ -1921,6 +1939,23 @@ const sendInvites = async (req, res) => {
         expiresAt: invite.expiresAt,
         ...(deliveryStatus === 'email_sent' ? {} : { inviteLink })
       });
+    }
+
+    // Onboarding: a successful manager/employee batch completes the team step.
+    if (companyId && (projectId || (projectIds && projectIds.length > 0))) {
+      for (const pid of (projectIds && projectIds.length > 0 ? projectIds : [projectId])) {
+        if (!pid) continue;
+        try {
+          await onboardingService.markStep({
+            companyId,
+            projectId: pid,
+            step: 'teamInvites',
+            status: 'completed'
+          });
+        } catch (onboardingErr) {
+          console.error('Unable to mark team invite step from bulk send:', onboardingErr);
+        }
+      }
     }
 
     await AuditLog.create({

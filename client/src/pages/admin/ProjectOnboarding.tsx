@@ -7,6 +7,7 @@ import { apiFetch } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
 import type { ProjectOnboardingData } from '../../components/AdminOnboardingGate';
 import ProcessSelectionStep from './ProcessSelectionStep';
+import TeamInvitesStep from './TeamInvitesStep';
 
 const STEP_META = [
   { key: 'superManagerInvite', label: 'Invite a Super Manager', hint: 'Optional', icon: UserPlus },
@@ -267,20 +268,6 @@ function SuperManagerInviteStep({ data, onChanged }: {
   );
 }
 
-function UpcomingStep({ label }: { label: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-50 text-[#165BAA]">
-        <Clock size={22} />
-      </div>
-      <p className="text-sm font-semibold text-slate-800">{label}</p>
-      <p className="max-w-md text-xs text-slate-500">
-        This page opens after the current step is complete. Your progress on this project is saved automatically.
-      </p>
-    </div>
-  );
-}
-
 export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
   data: ProjectOnboardingData;
   onChanged: () => void;
@@ -290,8 +277,31 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
   const incompleteIndex = STEP_META.findIndex(step => !isStepDone(data, step.key));
   const firstIncompleteIndex = incompleteIndex === -1 ? STEP_META.length - 1 : incompleteIndex;
   const [active, setActive] = useState(firstIncompleteIndex);
+  const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
   const doneCount = STEP_META.filter(step => isStepDone(data, step.key)).length;
   const activeDone = isStepDone(data, STEP_META[active].key);
+
+  const finish = async () => {
+    if (!tenant?.projectId) return;
+    setFinishing(true);
+    setFinishError(null);
+    try {
+      const res = await apiFetch(`/projects/${tenant.projectId}/onboarding/complete`, {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.message || `Unable to finish onboarding (${res.status})`);
+      }
+      onCompleted();
+    } catch (err) {
+      setFinishError(err instanceof Error ? err.message : 'Unable to finish onboarding.');
+    } finally {
+      setFinishing(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#f5f8fc]">
@@ -360,8 +370,14 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
               onAdvanced={() => setActive(2)}
             />
           )}
-          {active === 2 && <UpcomingStep label="Invite managers and employees" />}
+          {active === 2 && <TeamInvitesStep data={data} onChanged={onChanged} />}
         </div>
+
+        {finishError && (
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <AlertCircle size={16} className="mt-0.5 shrink-0" /> {finishError}
+          </div>
+        )}
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
           <button
@@ -383,14 +399,19 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
               </button>
             )}
             <span className="hidden text-xs text-slate-500 sm:inline">
-              Finish unlocks when every step is complete.
+              {data.onboarding.ready
+                ? 'All steps complete — you can finish onboarding.'
+                : 'Finish unlocks when every step is complete.'}
             </span>
             <button
               type="button"
-              disabled
-              onClick={onCompleted}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#165BAA] px-4 py-2.5 text-sm font-semibold text-white opacity-50"
+              disabled={!data.onboarding.ready || finishing}
+              onClick={finish}
+              className={`inline-flex items-center gap-2 rounded-lg bg-[#165BAA] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#124a8a] ${
+                !data.onboarding.ready || finishing ? 'opacity-50' : ''
+              }`}
             >
+              {finishing ? <Loader2 size={15} className="animate-spin" /> : null}
               Finish onboarding <ArrowRight size={15} />
             </button>
           </div>

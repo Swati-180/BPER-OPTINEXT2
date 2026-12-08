@@ -151,6 +151,37 @@ async function skipSuperManagerInvite(req, res) {
 }
 
 /**
+ * POST /api/projects/:id/onboarding/team-invites/skip
+ * Inviting managers/employees is optional; skipping is a real action that
+ * advances the shared project step.
+ */
+async function skipTeamInvites(req, res) {
+  try {
+    const scope = scopeFrom(req);
+    const current = await onboardingService.getOrCreateOnboarding(scope);
+    if (current.status === 'completed') {
+      return res.status(409).json({
+        message: 'Onboarding for this project is already completed.',
+        onboarding: onboardingService.serializeOnboarding(current)
+      });
+    }
+
+    const updated = await onboardingService.markStep({
+      ...scope,
+      step: 'teamInvites',
+      status: 'skipped'
+    });
+    return res.status(200).json({
+      message: 'Team invites skipped.',
+      onboarding: onboardingService.serializeOnboarding(updated)
+    });
+  } catch (err) {
+    console.error('skipTeamInvites error:', err);
+    return res.status(500).json({ message: 'Unable to skip team invites.', error: err.message });
+  }
+}
+
+/**
  * POST /api/projects/:id/onboarding/super-manager/release
  * Revokes the current Super Manager's invitation and project access so a
  * replacement can be invited (only one Super Manager per project at a time).
@@ -218,5 +249,6 @@ module.exports = {
   getProjectProcessSelection,
   completeProjectOnboarding,
   skipSuperManagerInvite,
+  skipTeamInvites,
   releaseSuperManager
 };
