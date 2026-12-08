@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Building2,
   FolderKanban,
@@ -602,6 +602,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
 
 
+  const skipInitialArchivedEffect = useRef(true);
   useEffect(() => {
     fetchInitialData();
     fetchUsersList();
@@ -616,9 +617,19 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         }
       })
       .catch(() => { /* Keep the 7-day default when configuration is unavailable. */ });
+  }, []);
+
+  // Toggling Show Archived only changes company/project visibility — refetch
+  // just the governance data in place, not users/invites/config/details.
+  useEffect(() => {
+    if (skipInitialArchivedEffect.current) {
+      skipInitialArchivedEffect.current = false;
+      return;
+    }
+    fetchInitialData({ selectDetails: false });
   }, [includeArchived]);
 
-  const fetchInitialData = async () => {
+  const fetchInitialData = async (options?: { selectDetails?: boolean }) => {
     try {
       setLoading(true);
       setErrorMsg('');
@@ -664,7 +675,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       setAllCompanyAdmins(adminGroups);
       setAllCompanyProjects(projectGroups);
 
-      if (list.length > 0) {
+      if (list.length > 0 && options?.selectDetails !== false) {
         const target = selectedCompany ? (list.find(c => c._id === selectedCompany._id) || list[0]) : list[0];
         selectCompany(target);
       }
@@ -941,13 +952,23 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         const d = await res.json();
         throw new Error(d.message || 'Failed to update company status');
       }
+      const data = await res.json().catch(() => ({}));
+      const updatedCompany = data?.company ? { ...company, ...data.company } : { ...company, isActive: newStatus };
       setSuccessMsg(`Company "${company.name}" is now ${newStatus ? 'Active' : 'Inactive'}.`);
-      fetchInitialData();
+      // Update lists in place — no full dashboard refetch.
+      if (!newStatus && !includeArchived) {
+        setCompanies(prev => prev.filter(c => String(c._id) !== String(company._id)));
+        setAllCompanyProjects(prev => prev.filter(g => String(g.company._id) !== String(company._id)));
+      } else {
+        setCompanies(prev => (prev.some(c => String(c._id) === String(company._id))
+          ? prev.map(c => (String(c._id) === String(company._id) ? updatedCompany : c))
+          : [updatedCompany, ...prev]));
+      }
       if (selectedCompany?._id === company._id) {
-        setSelectedCompany({ ...company, isActive: newStatus });
+        setSelectedCompany(updatedCompany);
       }
       if (detailedCompany?._id === company._id) {
-        setDetailedCompany({ ...detailedCompany, isActive: newStatus });
+        setDetailedCompany(updatedCompany);
       }
     } catch (err: any) {
       setErrorMsg(err.message);
@@ -1161,9 +1182,33 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
       const targetCompanyId = typeof project.companyId === 'string'
         ? project.companyId
         : (project.companyId as any)?._id || parentCompany?._id || selectedCompany?._id;
-      const targetComp = companies.find(c => c._id === targetCompanyId) || parentCompany || selectedCompany;
-      if (targetComp) await selectCompany(targetComp);
-      await fetchInitialData();
+      const updatedProject = data?.project;
+      if (updatedProject) {
+        // Update lists in place — no full dashboard refetch.
+        const applyToList = (list: Project[]) => {
+          const exists = list.some(p => String(p._id) === String(project._id));
+          if (nextStatus === 'archived' && !includeArchived) {
+            return list.filter(p => String(p._id) !== String(project._id));
+          }
+          if (!exists) return [...list, updatedProject];
+          return list.map(p => (String(p._id) === String(project._id)
+            ? { ...p, ...updatedProject, companyId: p.companyId }
+            : p));
+        };
+        setAllCompanyProjects(prev => prev.map(group => {
+          const groupCompanyId = String((group.company as any)?._id || '');
+          const inGroup = groupCompanyId === String(targetCompanyId)
+            || group.projects.some(p => String(p._id) === String(project._id));
+          return inGroup ? { ...group, projects: applyToList(group.projects) } : group;
+        }));
+        if (selectedCompany?._id && String(selectedCompany._id) === String(targetCompanyId)) {
+          setCompanyProjects(prev => applyToList(prev));
+        }
+      } else {
+        const targetComp = companies.find(c => c._id === targetCompanyId) || parentCompany || selectedCompany;
+        if (targetComp) await selectCompany(targetComp);
+        await fetchInitialData({ selectDetails: false });
+      }
     } catch (err: any) {
       setErrorMsg(err.message);
     }
