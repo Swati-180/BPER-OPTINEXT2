@@ -443,22 +443,26 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
                 Next step <ArrowRight size={15} />
               </button>
             )}
-            <span className="hidden text-xs text-slate-500 sm:inline">
-              {data.onboarding.ready
-                ? 'All steps complete — you can finish onboarding.'
-                : 'Finish unlocks when every step is complete.'}
-            </span>
-            <button
-              type="button"
-              disabled={!data.onboarding.ready || finishing}
-              onClick={finish}
-              className={`inline-flex items-center gap-2 rounded-lg bg-[#165BAA] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#124a8a] ${
-                !data.onboarding.ready || finishing ? 'opacity-50' : ''
-              }`}
-            >
-              {finishing ? <Loader2 size={15} className="animate-spin" /> : null}
-              Finish onboarding <ArrowRight size={15} />
-            </button>
+            {active === STEP_META.length - 1 && (
+              <>
+                <span className="hidden text-xs text-slate-500 sm:inline">
+                  {data.onboarding.ready
+                    ? 'All steps complete — you can finish onboarding.'
+                    : 'Finish unlocks when every step is complete.'}
+                </span>
+                <button
+                  type="button"
+                  disabled={!data.onboarding.ready || finishing}
+                  onClick={finish}
+                  className={`inline-flex items-center gap-2 rounded-lg bg-[#165BAA] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#124a8a] ${
+                    !data.onboarding.ready || finishing ? 'opacity-50' : ''
+                  }`}
+                >
+                  {finishing ? <Loader2 size={15} className="animate-spin" /> : null}
+                  Finish onboarding <ArrowRight size={15} />
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
