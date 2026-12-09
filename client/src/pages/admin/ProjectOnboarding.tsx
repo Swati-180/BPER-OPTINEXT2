@@ -13,13 +13,13 @@ import TeamInvitesStep from './TeamInvitesStep';
 import SuperManagerInviteStep from './SuperManagerInviteStep';
 
 const STEP_META = [
-  { key: 'superManagerInvite', label: 'Invite a Super Manager', hint: 'Optional', icon: UserPlus },
+  { key: 'superManagerInvite', label: 'Invite a Super Manager', hint: 'Required', icon: UserPlus },
   { key: 'processSelection', label: 'Select processes', hint: 'Required', icon: Layers },
   { key: 'teamInvites', label: 'Invite your team', hint: 'Optional', icon: Users }
 ] as const;
 
 const TERMINAL_STATUSES: Record<string, string[]> = {
-  superManagerInvite: ['accepted', 'skipped'],
+  superManagerInvite: ['accepted'],
   processSelection: ['approved'],
   teamInvites: ['completed', 'skipped']
 };
@@ -70,7 +70,7 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
     return isStepDone(data, 'processSelection') || isStepDone(data, 'teamInvites');
   };
   const canAdvance = active < STEP_META.length - 1
-    && (activeDone || (active === 0 && smInviteStatus === 'invited'));
+    && (activeDone || (active === 0 && (smInviteStatus === 'invited' || smInviteStatus === 'skipped')));
 
   const goToStep = (index: number) => {
     setDirection(index >= active ? 1 : -1);

@@ -54,7 +54,7 @@ async function run() {
     for (const key of ['superManagerInvite', 'processSelection']) {
       await onboardingService.markStep({
         companyId: company._id, projectId: skipProject._id,
-        step: key, status: key === 'processSelection' ? 'approved' : 'skipped'
+        step: key, status: key === 'processSelection' ? 'approved' : 'accepted'
       });
     }
     const skipRes = mockRes();
@@ -106,7 +106,7 @@ async function run() {
     for (const key of ['superManagerInvite', 'processSelection']) {
       await onboardingService.markStep({
         companyId: company._id, projectId: finishProject._id,
-        step: key, status: key === 'processSelection' ? 'approved' : 'skipped'
+        step: key, status: key === 'processSelection' ? 'approved' : 'accepted'
       });
     }
     state = await onboardingService.getOrCreateOnboarding({ companyId: company._id, projectId: finishProject._id });

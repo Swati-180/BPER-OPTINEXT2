@@ -102,6 +102,11 @@ async function run() {
     assert.strictEqual(premature.body.reason, 'not_ready');
 
     // 4. Completing by one admin marks the shared doc — not a per-admin copy.
+    //    (SM acceptance is mandatory; the earlier skip alone was not enough.)
+    await onboardingService.markStep({
+      companyId: company._id, projectId: project._id,
+      step: 'superManagerInvite', status: 'accepted'
+    });
     await onboardingService.markStep({
       companyId: company._id, projectId: project._id,
       step: 'processSelection', status: 'approved'

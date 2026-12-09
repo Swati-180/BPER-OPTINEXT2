@@ -10,7 +10,9 @@ const User = require('../models/User');
 const STEP_DEFS = {
   superManagerInvite: {
     statuses: ['not_started', 'invited', 'accepted', 'skipped'],
-    terminal: ['accepted', 'skipped']
+    // Acceptance is mandatory to complete onboarding; 'skipped' is only a
+    // deferral (admin can draft processes first) and stays non-terminal.
+    terminal: ['accepted']
   },
   processSelection: {
     statuses: ['not_started', 'draft', 'in_review', 'changes_requested', 'changes_made', 'sm_approved', 'approved'],
