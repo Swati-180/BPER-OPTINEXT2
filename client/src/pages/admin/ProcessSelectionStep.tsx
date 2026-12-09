@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers,
-  Loader2, Send, ShieldCheck
+  Loader2, Plus, Send, ShieldCheck
 } from 'lucide-react';
-import { apiFetch, getTaxonomyProcesses } from '../../lib/api';
+import { apiFetch, createCustomActivity, createCustomProcess, getTaxonomyProcesses } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
 import ProcessSelectionTimeline from '../../components/ProcessSelectionTimeline';
 import type { ProcessSelectionItem, ProjectOnboardingData } from '../../components/AdminOnboardingGate';
@@ -39,6 +39,11 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
   const [selectedProcesses, setSelectedProcesses] = useState<Set<string>>(() => new Set());
   const [leaves, setLeaves] = useState<Record<string, Set<string>>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [customMajor, setCustomMajor] = useState('');
+  const [showNewMajor, setShowNewMajor] = useState(false);
+  const [newMajorName, setNewMajorName] = useState('');
+  const [customProcessName, setCustomProcessName] = useState('');
+  const [customLeavesText, setCustomLeavesText] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -58,23 +63,22 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
     setLeaves(leafMap);
   }, [selection.items]);
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadCatalog = useCallback(async () => {
     setLoadingCatalog(true);
     setCatalogError(null);
-    getTaxonomyProcesses(tenant?.department || 'All')
-      .then(rows => {
-        if (cancelled) return;
-        setCatalog(Array.isArray(rows) ? rows : []);
-        setLoadingCatalog(false);
-      })
-      .catch(err => {
-        if (cancelled) return;
-        setCatalogError(err instanceof Error ? err.message : 'Unable to load the process catalog.');
-        setLoadingCatalog(false);
-      });
-    return () => { cancelled = true; };
+    try {
+      const rows = await getTaxonomyProcesses(tenant?.department || 'All');
+      setCatalog(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      setCatalogError(err instanceof Error ? err.message : 'Unable to load the process catalog.');
+    } finally {
+      setLoadingCatalog(false);
+    }
   }, [tenant?.department]);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, TaxonomyRow[]>();
@@ -209,6 +213,54 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleAddCustom = async () => {
+    if (locked || busy !== null) return;
+    const major = (showNewMajor ? newMajorName : customMajor).trim();
+    const processName = customProcessName.trim();
+    if (!major) {
+      setError('Select or enter a major process for the custom process.');
+      return;
+    }
+    if (!processName) {
+      setError('Enter a name for the custom process.');
+      return;
+    }
+    const leafNames: string[] = Array.from<string>(new Set(customLeavesText.split(',').map(value => value.trim()).filter(value => value.length > 0)));
+    const departmentId = tenant?.department || 'All';
+    setBusy('custom');
+    setError(null);
+    setNotice(null);
+    try {
+      const existingRow = catalog.find(row => row.majorProcess === major && row.process === processName);
+      if (!existingRow) {
+        await createCustomProcess({ towerId: major, departmentId, name: processName });
+      }
+      for (const leaf of leafNames) {
+        if (!(existingRow?.subProcesses || []).includes(leaf)) {
+          await createCustomActivity({ departmentId, towerId: major, processId: processName, name: leaf });
+        }
+      }
+      await loadCatalog();
+      const key = keyOf(major, processName);
+      setSelectedProcesses(previous => new Set(previous).add(key));
+      setLeaves(previous => ({
+        ...previous,
+        [key]: new Set([...(previous[key] || []), ...leafNames])
+      }));
+      setExpanded(previous => ({ ...previous, [major]: true }));
+      setCustomMajor(major);
+      setShowNewMajor(false);
+      setNewMajorName('');
+      setCustomProcessName('');
+      setCustomLeavesText('');
+      setNotice('Custom process added to the list.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add custom process.');
     } finally {
       setBusy(null);
     }
@@ -377,6 +429,76 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
           )}
         </div>
       </div>
+
+      {!locked && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="text-sm font-semibold text-slate-800">Add custom process</h3>
+          <p className="mt-1 text-xs text-slate-500">
+            Creates a new catalog process (and any sub-processes you list), checks it, and adds it to this selection.
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="custom-major">Major process</label>
+              <select
+                id="custom-major"
+                value={showNewMajor ? '__new__' : customMajor}
+                onChange={event => {
+                  if (event.target.value === '__new__') {
+                    setShowNewMajor(true);
+                  } else {
+                    setShowNewMajor(false);
+                    setCustomMajor(event.target.value);
+                  }
+                }}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+              >
+                <option value="">Select major process…</option>
+                {grouped.map(([major]) => (
+                  <option key={major} value={major}>{major}</option>
+                ))}
+                <option value="__new__">+ New major process</option>
+              </select>
+              {showNewMajor && (
+                <input
+                  value={newMajorName}
+                  onChange={event => setNewMajorName(event.target.value)}
+                  placeholder="New major process name"
+                  className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+                />
+              )}
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="custom-process">Process name</label>
+              <input
+                id="custom-process"
+                value={customProcessName}
+                onChange={event => setCustomProcessName(event.target.value)}
+                placeholder="New process name"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="custom-leaves">Sub-processes / activities</label>
+              <input
+                id="custom-leaves"
+                value={customLeavesText}
+                onChange={event => setCustomLeavesText(event.target.value)}
+                placeholder="Comma separated (optional)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={busy !== null || !customProcessName.trim() || !(showNewMajor ? newMajorName.trim() : customMajor)}
+            onClick={handleAddCustom}
+            className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[#165BAA] px-3 py-2 text-xs font-semibold text-[#165BAA] hover:bg-blue-50 disabled:opacity-50"
+          >
+            {busy === 'custom' ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+            Add custom process
+          </button>
+        </div>
+      )}
 
       <ProcessSelectionTimeline history={selection.history} />
     </div>

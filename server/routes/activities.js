@@ -1,12 +1,16 @@
 const express = require('express');
 const router = express.Router();
 const verifyToken = require('../middleware/verifyToken');
+const { resolveTenantScope } = require('../middleware/tenantContext');
+const { requireRolesOrProjectRole } = require('../middleware/tenantAuth');
 const Taxonomy = require('../models/Taxonomy');
 
-// Helper: Check if user has permission to add custom activities
-function canAddCustom(userRole) {
-  return ['admin', 'manager'].includes(userRole);
-}
+// Custom catalog creation is membership-aware: Company/Project/Super Managers
+// qualify via tenant scope even when their global role is employee.
+const requireCustomCreator = [
+  resolveTenantScope({ required: false }),
+  requireRolesOrProjectRole(['admin', 'manager', 'super_admin'], ['project_admin', 'manager'])
+];
 
 function isHRTower(majorProcess) {
   if (!majorProcess) return false;
@@ -222,12 +226,8 @@ router.get('/search', verifyToken, async (req, res) => {
  * POST /api/activities/custom
  * Create a new custom activity
  */
-router.post('/custom', verifyToken, async (req, res) => {
+router.post('/custom', verifyToken, ...requireCustomCreator, async (req, res) => {
   try {
-    // Check permissions
-    if (!canAddCustom(req.user.role)) {
-      return res.status(403).json({ message: 'Insufficient permissions to add custom activities' });
-    }
 
     const { 
       departmentId, 
@@ -351,11 +351,8 @@ router.post('/tower/custom', verifyToken, async (req, res) => {
  * POST /api/activities/process/custom
  * Create a new custom process
  */
-router.post('/process/custom', verifyToken, async (req, res) => {
+router.post('/process/custom', verifyToken, ...requireCustomCreator, async (req, res) => {
   try {
-    if (!['admin', 'manager'].includes(req.user.role)) {
-      return res.status(403).json({ message: 'Insufficient permissions' });
-    }
 
     const { towerId, departmentId, name } = req.body;
 
