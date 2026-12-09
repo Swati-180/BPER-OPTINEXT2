@@ -16,7 +16,8 @@ const ProjectProcessSelection = require('../models/ProjectProcessSelection');
 const onboardingService = require('../services/onboardingService');
 const {
   getProjectOnboarding,
-  completeProjectOnboarding
+  completeProjectOnboarding,
+  completeAssumptionsStep
 } = require('../controllers/onboardingController');
 const { requireProjectAdmin } = require('../middleware/tenantAuth');
 
@@ -78,6 +79,7 @@ async function run() {
     assert.strictEqual(second.onboarding.completed, false);
     assert.strictEqual(await ProjectOnboarding.countDocuments({ projectId: project._id }), 1);
     assert.strictEqual(first.onboarding.ready, false);
+    assert.strictEqual(first.onboarding.steps.assumptions.status, 'not_started');
     assert.strictEqual(first.processSelection.status, 'draft');
     assert.deepStrictEqual(first.processSelection.items, []);
 
@@ -102,14 +104,31 @@ async function run() {
     assert.strictEqual(premature.body.reason, 'not_ready');
 
     // 4. Completing by one admin marks the shared doc — not a per-admin copy.
+    //    (SM acceptance is mandatory; the earlier skip alone was not enough.)
+    await onboardingService.markStep({
+      companyId: company._id, projectId: project._id,
+      step: 'superManagerInvite', status: 'accepted'
+    });
     await onboardingService.markStep({
       companyId: company._id, projectId: project._id,
       step: 'processSelection', status: 'approved'
     });
+    // Assumptions are required too — finishing before completing them fails.
+    const prematureAssumptions = mockRes();
+    await completeProjectOnboarding({ project, user: adminA }, prematureAssumptions);
+    assert.strictEqual(prematureAssumptions.statusCode, 409);
+    assert.strictEqual(prematureAssumptions.body.reason, 'not_ready');
+
+    const assumptionsDoneMain = mockRes();
+    await completeAssumptionsStep({ project, user: adminA }, assumptionsDoneMain);
+    assert.strictEqual(assumptionsDoneMain.statusCode, 200, `Assumptions complete failed: ${JSON.stringify(assumptionsDoneMain.body)}`);
+    assert.strictEqual(assumptionsDoneMain.body.onboarding.steps.assumptions.status, 'completed');
+
     const done = mockRes();
     await completeProjectOnboarding({ project, user: adminA }, done);
     assert.strictEqual(done.statusCode, 200, `Completion failed: ${JSON.stringify(done.body)}`);
     assert.strictEqual(done.body.onboarding.completed, true);
+    assert.strictEqual(done.body.onboarding.steps.assumptions.status, 'completed');
     assert.strictEqual(String(done.body.onboarding.completedBy), String(adminA._id));
     assert.strictEqual(await ProjectOnboarding.countDocuments({ projectId: project._id }), 1);
 
@@ -145,6 +164,13 @@ async function run() {
     assert.strictEqual(concurrent.teamInvites.status, 'completed');
     assert.ok(concurrent.teamInvites.completedAt);
     assert.strictEqual(await ProjectOnboarding.countDocuments({ projectId: otherProject._id }), 1);
+
+    // 6b. Assumptions step completes via its endpoint.
+    const assumptionsDone = mockRes();
+    await completeAssumptionsStep({ project: otherProject, user: adminB }, assumptionsDone);
+    assert.strictEqual(assumptionsDone.statusCode, 200, `Assumptions complete failed: ${JSON.stringify(assumptionsDone.body)}`);
+    assert.strictEqual(assumptionsDone.body.onboarding.steps.assumptions.status, 'completed');
+    assert.ok(assumptionsDone.body.onboarding.steps.assumptions.completedAt);
 
     // 7. Process selection is also one doc per project.
     const selectionA = await onboardingService.getSelection({ companyId: company._id, projectId: project._id });

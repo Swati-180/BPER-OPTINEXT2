@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Sliders,
   ShieldCheck,
@@ -15,12 +15,13 @@ import {
   Sparkles
 } from 'lucide-react';
 import {
+  apiFetch,
   getOrganizationAssumptions,
   updateOrganizationAssumptions,
   OrganizationAssumptions as IAssumptions,
   UpdateAssumptionsPayload
 } from '../../lib/api';
-import { loadAuthUser } from '../../lib/authStorage';
+import { loadAuthUser, loadTenantContext } from '../../lib/authStorage';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -28,9 +29,14 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import UniversalDownloadButton from '../../components/common/UniversalDownloadButton';
 
-export default function OrganizationAssumptionsPage() {
+export default function OrganizationAssumptionsPage({ embedded = false, selectedMajorProcesses, onSaved }: {
+  embedded?: boolean;
+  selectedMajorProcesses?: string[];
+  onSaved?: () => void;
+} = {}) {
   const user = loadAuthUser();
-  const isAdmin = user?.role === 'admin';
+  const tenantRole = loadTenantContext()?.role;
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin' || tenantRole === 'admin';
 
   // Loading & Data State
   const [loading, setLoading] = useState(true);
@@ -53,6 +59,19 @@ export default function OrganizationAssumptionsPage() {
   const [processMappings, setProcessMappings] = useState<Array<{ majorProcess: string; category: 'core' | 'support' }>>([]);
   const [unmappedProcesses, setUnmappedProcesses] = useState<string[]>([]);
   const [processSearchQuery, setProcessSearchQuery] = useState('');
+  const [fetchedSelectedMajors, setFetchedSelectedMajors] = useState<string[] | null>(null);
+  const effectiveSelectedMajors = selectedMajorProcesses ?? fetchedSelectedMajors;
+
+  const selectedMajorSet = useMemo(
+    () => (effectiveSelectedMajors ? new Set(effectiveSelectedMajors.map(major => major.toLowerCase())) : null),
+    [effectiveSelectedMajors]
+  );
+  const visibleProcessMappings = useMemo(
+    () => (selectedMajorSet
+      ? processMappings.filter(m => selectedMajorSet.has(m.majorProcess.toLowerCase()))
+      : processMappings),
+    [processMappings, selectedMajorSet]
+  );
 
   // Confirmation Modal
   const [showConfirmModal, setShowConfirmModal] = useState<boolean>(false);
@@ -62,6 +81,27 @@ export default function OrganizationAssumptionsPage() {
     try {
       setLoading(true);
       setError(null);
+      // Standalone page: scope classification to this project's approved
+      // selection majors when one exists (embedded onboarding passes them in).
+      let majorsToShow = selectedMajorProcesses;
+      if (!embedded && !majorsToShow) {
+        const tenantProjectId = loadTenantContext()?.projectId;
+        if (tenantProjectId) {
+          try {
+            const selRes = await apiFetch(`/projects/${tenantProjectId}/process-selection`);
+            if (selRes.ok) {
+              const payload = await selRes.json().catch(() => null);
+              const selection = payload?.processSelection;
+              if (selection?.status === 'approved' && Array.isArray(selection.items)) {
+                majorsToShow = [...new Set(selection.items.map((item: any) => item.majorProcess).filter(Boolean))] as string[];
+                setFetchedSelectedMajors(majorsToShow);
+              }
+            }
+          } catch {
+            // Fail open: show the full mapping list.
+          }
+        }
+      }
       const data = await getOrganizationAssumptions();
       setOriginalConfig(data);
       setEfficiencyFactor(data.scenarioAssumptions?.efficiencyFactor ?? 0.35);
@@ -70,7 +110,16 @@ export default function OrganizationAssumptionsPage() {
       setWorkingDaysPerMonth(data.screeningSettings?.workingDaysPerMonth ?? 22);
       setScreeningThresholdHours(data.screeningSettings?.screeningThresholdHours ?? 26);
       setKeywords(data.screeningSettings?.screeningKeywords ?? ['automation', 'rpa', 'repeat']);
-      setProcessMappings(Array.isArray(data.processCategoryMappings) ? data.processCategoryMappings : []);
+      const baseMappings = Array.isArray(data.processCategoryMappings) ? data.processCategoryMappings : [];
+      if (majorsToShow && majorsToShow.length > 0) {
+        const existing = new Set(baseMappings.map((m: any) => String(m.majorProcess || '').toLowerCase()));
+        const missing = majorsToShow
+          .filter(major => !existing.has(major.toLowerCase()))
+          .map(major => ({ majorProcess: major, category: 'core' as const }));
+        setProcessMappings([...baseMappings, ...missing]);
+      } else {
+        setProcessMappings(baseMappings);
+      }
       setUnmappedProcesses(Array.isArray(data.unmappedProcesses) ? data.unmappedProcesses : []);
     } catch (err: any) {
       setError(err?.message || 'Failed to load organization assumptions.');
@@ -161,6 +210,8 @@ export default function OrganizationAssumptionsPage() {
         setOriginalConfig(result.data);
       }
 
+      onSaved?.();
+
       // Signal background components (Dashboard & Deep Analysis) to bust local caches
       try {
         window.dispatchEvent(new CustomEvent('bper:assumptions-updated', { detail: payload }));
@@ -183,6 +234,7 @@ export default function OrganizationAssumptionsPage() {
   return (
     <div className="max-w-5xl mx-auto space-y-6 animate-in fade-in duration-300">
       {/* Header Banner */}
+      {!embedded && (
       <div className="rounded-2xl border border-[#DCE7F5] bg-white p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2.5">
@@ -216,6 +268,7 @@ export default function OrganizationAssumptionsPage() {
           )}
         </div>
       </div>
+      )}
 
       {/* Disclaimers & Governance Alert */}
       <Alert className="border-[#B8D5FA] bg-[#F0F6FF] text-[#102B52] py-2.5">
@@ -457,7 +510,7 @@ export default function OrganizationAssumptionsPage() {
             />
             <UniversalDownloadButton
               title="Major Process Classification"
-              tableData={processMappings
+              tableData={visibleProcessMappings
                 .filter(m => m.majorProcess.toLowerCase().includes(processSearchQuery.toLowerCase()))
                 .map(m => ({
                   "Major Process": m.majorProcess,
@@ -470,7 +523,7 @@ export default function OrganizationAssumptionsPage() {
         </div>
 
         {/* Unmapped Processes Notice if any */}
-        {unmappedProcesses.length > 0 && (
+        {!embedded && unmappedProcesses.length > 0 && (
           <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-900 flex items-start gap-2.5">
             <span className="font-bold uppercase tracking-wider text-[10px] bg-amber-200 text-amber-800 px-2 py-0.5 rounded">Action Required</span>
             <div>
@@ -486,14 +539,14 @@ export default function OrganizationAssumptionsPage() {
           <table className="w-full text-xs text-left">
             <thead className="bg-[#F5F9FE] text-[#4F6888] font-semibold border-b border-[#EAF0F8]">
               <tr>
-                <th className="py-2.5 px-4">Major Process ({processMappings.length})</th>
+                <th className="py-2.5 px-4">Major Process ({visibleProcessMappings.length})</th>
                 <th className="py-2.5 px-4">Status</th>
                 <th className="py-2.5 px-4">Current Category</th>
                 <th className="py-2.5 px-4 text-right">Classification Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EAF0F8]">
-              {processMappings
+              {visibleProcessMappings
                 .filter(m => m.majorProcess.toLowerCase().includes(processSearchQuery.toLowerCase()))
                 .map((m, idx) => {
                   const isSupport = m.category === 'support';

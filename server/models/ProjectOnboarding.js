@@ -27,6 +27,15 @@ const processSelectionStepSchema = new mongoose.Schema({
   completedAt: { type: Date, default: null }
 }, { _id: false });
 
+const assumptionsStepSchema = new mongoose.Schema({
+  status: {
+    type: String,
+    enum: ['not_started', 'completed', 'skipped'],
+    default: 'not_started'
+  },
+  completedAt: { type: Date, default: null }
+}, { _id: false });
+
 const teamInvitesStepSchema = new mongoose.Schema({
   status: {
     type: String,
@@ -61,6 +70,10 @@ const projectOnboardingSchema = new mongoose.Schema({
   },
   processSelection: {
     type: processSelectionStepSchema,
+    default: () => ({})
+  },
+  assumptions: {
+    type: assumptionsStepSchema,
     default: () => ({})
   },
   teamInvites: {

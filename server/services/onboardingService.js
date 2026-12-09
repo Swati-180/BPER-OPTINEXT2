@@ -10,11 +10,17 @@ const User = require('../models/User');
 const STEP_DEFS = {
   superManagerInvite: {
     statuses: ['not_started', 'invited', 'accepted', 'skipped'],
-    terminal: ['accepted', 'skipped']
+    // Acceptance is mandatory to complete onboarding; 'skipped' is only a
+    // deferral (admin can draft processes first) and stays non-terminal.
+    terminal: ['accepted']
   },
   processSelection: {
     statuses: ['not_started', 'draft', 'in_review', 'changes_requested', 'changes_made', 'sm_approved', 'approved'],
     terminal: ['approved']
+  },
+  assumptions: {
+    statuses: ['not_started', 'completed', 'skipped'],
+    terminal: ['completed', 'skipped']
   },
   teamInvites: {
     statuses: ['not_started', 'completed', 'skipped'],
@@ -30,9 +36,11 @@ function isTerminal(step, status) {
 function isReady(doc) {
   if (!doc || doc.status === 'completed') return false;
   // Team invites are optional: finishing with nobody invited implicitly
-  // skips that step, so only the Super Manager and process steps gate Finish.
+  // skips that step. Super Manager, process, and assumptions gate Finish —
+  // assumptions must be genuinely completed, not merely skipped.
   return isTerminal('superManagerInvite', doc.superManagerInvite?.status)
-    && isTerminal('processSelection', doc.processSelection?.status);
+    && isTerminal('processSelection', doc.processSelection?.status)
+    && doc.assumptions?.status === 'completed';
 }
 
 function getOrCreateOnboarding({ companyId, projectId }) {
@@ -49,6 +57,8 @@ function getOrCreateOnboarding({ companyId, projectId }) {
         'superManagerInvite.completedAt': null,
         'processSelection.status': 'not_started',
         'processSelection.completedAt': null,
+        'assumptions.status': 'not_started',
+        'assumptions.completedAt': null,
         'teamInvites.status': 'not_started',
         'teamInvites.completedAt': null,
         completedBy: null,
@@ -152,9 +162,8 @@ async function resetStep({ companyId, projectId, step }) {
 
 /**
  * Completes onboarding when the required steps are terminal. Finishing with
- * nobody invited implicitly skips the optional team-invite step (recorded as
- * skipped, never overwriting a completed step). There is deliberately no
- * client endpoint to mark individual steps — those come from real actions.
+ * nobody invited implicitly skips only the optional team-invite step
+ * (recorded as skipped, never overwriting a completed step).
  */
 async function completeIfReady({ companyId, projectId, actorId }) {
   const onboarding = await getOrCreateOnboarding({ companyId, projectId });
@@ -192,6 +201,7 @@ function serializeOnboarding(doc) {
     steps: {
       superManagerInvite: { ...plain.superManagerInvite },
       processSelection: { ...plain.processSelection },
+      assumptions: { ...plain.assumptions },
       teamInvites: { ...plain.teamInvites }
     }
   };
