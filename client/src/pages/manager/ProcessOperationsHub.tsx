@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { apiFetch } from '../../lib/api';
+import { loadAuthUser, loadTenantContext } from '../../lib/authStorage';
+import { TablePageSkeleton } from '../../components/PortalSkeletons';
 import { Workflow, LayoutGrid, ShieldCheck, GitPullRequest } from 'lucide-react';
 import ProcessManagementPage from './ProcessManagementPage';
 import TaxonomyManagement from './TaxonomyManagement';
@@ -49,7 +52,39 @@ function getValidTab(value: string | null): ProcessOpsTab {
 
 export default function ProcessOperationsHub() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const activeTab = getValidTab(searchParams.get('tab'));
+  const [checkingSelection, setCheckingSelection] = useState(false);
+
+  // If the project's process list is being edited (not approved), land on the
+  // standalone process editor instead of the Process tab. Other admin pages
+  // are unaffected — only this hub redirects.
+  useEffect(() => {
+    if (activeTab !== 'process') {
+      setCheckingSelection(false);
+      return;
+    }
+    const user = loadAuthUser();
+    const tenant = loadTenantContext();
+    if (!user || user.role === 'super_admin' || !tenant?.projectId) {
+      setCheckingSelection(false);
+      return;
+    }
+    let cancelled = false;
+    setCheckingSelection(true);
+    apiFetch(`/projects/${tenant.projectId}/process-selection`)
+      .then(async res => (res.ok ? res.json() : null))
+      .then(payload => {
+        if (!cancelled && payload?.processSelection?.status && payload.processSelection.status !== 'approved') {
+          navigate('/admin/process-operations/edit', { replace: true });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setCheckingSelection(false);
+      });
+    return () => { cancelled = true; };
+  }, [activeTab, navigate]);
   const [mountedTabs, setMountedTabs] = useState<Record<ProcessOpsTab, boolean>>({
     process: true,
     taxonomy: false,
@@ -71,6 +106,10 @@ export default function ProcessOperationsHub() {
   const tabMeta = useMemo(() => {
     return TABS.find((tab) => tab.key === activeTab) || TABS[0];
   }, [activeTab]);
+
+  if (checkingSelection) {
+    return <TablePageSkeleton rows={7} />;
+  }
 
   return (
     <div className="app-stable-panel space-y-5 animate-in fade-in duration-500">

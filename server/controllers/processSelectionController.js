@@ -112,7 +112,7 @@ async function saveDraft(req, res) {
   try {
     const scope = scopeFrom(req);
     const selection = await onboardingService.getSelection(scope);
-    if (!['draft', 'changes_requested', 'sm_approved'].includes(selection.status)) {
+    if (!['draft', 'changes_requested', 'sm_approved', 'approved'].includes(selection.status)) {
       return res.status(409).json({
         message: 'The process list is currently under review and cannot be edited.'
       });

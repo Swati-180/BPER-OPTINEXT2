@@ -20,10 +20,11 @@ function keyOf(majorProcess: string, process: string) {
   return `${majorProcess}::${process}`;
 }
 
-export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
+export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEditMode = false }: {
   data: ProjectOnboardingData;
   onChanged: () => void;
   onAdvanced: () => void;
+  isEditMode?: boolean;
 }) {
   const tenant = loadTenantContext();
   const projectId = tenant?.projectId;
@@ -113,7 +114,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
   const totalActivities = Array.from(selectedProcesses).reduce(
     (sum, key) => sum + (leaves[key]?.size || 0), 0
   );
-  const locked = status === 'in_review' || status === 'approved';
+  const locked = status === 'in_review' || (status === 'approved' && !isEditMode);
 
   const toggleProcess = (key: string) => {
     if (locked) return;
@@ -269,7 +270,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
           </span>
         </div>
       )}
-      {status === 'approved' && (
+      {status === 'approved' && !isEditMode && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           <span className="flex items-center gap-2"><CheckCircle2 size={16} /> Process list approved for this project.</span>
           <button type="button" onClick={onAdvanced} className="rounded-lg bg-[#165BAA] px-3 py-2 text-xs font-semibold text-white hover:bg-[#124a8a]">

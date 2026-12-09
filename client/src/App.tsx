@@ -38,6 +38,7 @@ const ManagerWDTAnalytics = lazy(() => import('./pages/manager/WDTAnalytics'));
 const ManagerSixBySixAnalysis = lazy(() => import('./pages/manager/SixBySixAnalysis'));
 const DeepAnalysis = lazy(() => import('./pages/manager/DeepAnalysis'));
 const ProcessOperationsHub = lazy(() => import('./pages/manager/ProcessOperationsHub'));
+const ProcessSelectionEditPage = lazy(() => import('./pages/admin/ProcessSelectionEditPage'));
 const PersonalProfile = lazy(() => import('./pages/manager/PersonalProfile'));
 const APIDebug = lazy(() => import('./pages/manager/APIDebug'));
 const EmployeeInvites = lazy(() => import('./pages/manager/EmployeeInvites'));
@@ -53,7 +54,7 @@ const ProjectSelectionHub = lazy(() => import('./pages/admin/ProjectSelectionHub
 
 import Unauthorized from './pages/Unauthorized';
 import { clearActiveUnderReviewReferenceId } from './pages/employee/bperSubmissionStorage';
-import { clearAuthUser, loadAuthUser, saveAuthUser, type AppAuthUser, type PortalRole } from './lib/authStorage';
+import { clearAuthUser, loadAuthUser, loadTenantContext, saveAuthUser, type AppAuthUser, type PortalRole } from './lib/authStorage';
 import { API_ENDPOINTS } from './lib/config';
 
 const LOGIN_SESSION_KEY = 'bper.session.loginAt';
@@ -657,6 +658,7 @@ export default function App() {
                       <Route path="6x6-analysis" element={<ManagerSixBySixAnalysis />} />
                       <Route path="deep-analysis" element={<DeepAnalysis />} />
                       <Route path="process-operations" element={<ProcessOperationsHub />} />
+                      <Route path="process-operations/edit" element={<ProcessSelectionEditPage />} />
                       <Route path="activity-requests" element={<Navigate to="/admin/process-operations?tab=requests" replace />} />
                       <Route path="process-management" element={<Navigate to="/admin/process-operations?tab=process" replace />} />
                       <Route path="taxonomy" element={<Navigate to="/admin/process-operations?tab=taxonomy" replace />} />

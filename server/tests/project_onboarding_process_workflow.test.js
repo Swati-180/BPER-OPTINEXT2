@@ -282,6 +282,42 @@ async function run() {
     assert.strictEqual(finalApprove.body.processSelection.history.at(-1).actorName, 'PA');
     assert.strictEqual(await stepStatus(otherScope), 'approved');
 
+    // 13. Post-completion edit: saving from approved reopens the selection to
+    //     draft while the onboarding doc itself stays completed.
+    await onboardingService.markStep({ ...otherScope, step: 'superManagerInvite', status: 'accepted' });
+    const completedDoc = await onboardingService.completeIfReady({ ...otherScope, actorId: admin._id });
+    assert.strictEqual(completedDoc.completed, true);
+    let otherDoc = await onboardingService.getOrCreateOnboarding(otherScope);
+    assert.strictEqual(otherDoc.status, 'completed');
+
+    const reopenDraft = mockRes();
+    await saveDraft(makeReq(adminUser, otherProject, { items: [ITEMS[0]] }), reopenDraft);
+    assert.strictEqual(reopenDraft.statusCode, 200, `Reopen save failed: ${JSON.stringify(reopenDraft.body)}`);
+    assert.strictEqual(reopenDraft.body.processSelection.status, 'draft');
+    otherDoc = await onboardingService.getOrCreateOnboarding(otherScope);
+    assert.strictEqual(otherDoc.status, 'completed', 'onboarding doc must stay completed during edit');
+    assert.strictEqual(otherDoc.processSelection.status, 'draft');
+
+    const reopenSubmit = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, {}), reopenSubmit);
+    assert.strictEqual(reopenSubmit.statusCode, 200);
+    otherDoc = await onboardingService.getOrCreateOnboarding(otherScope);
+    assert.strictEqual(otherDoc.status, 'completed');
+    assert.strictEqual(otherDoc.processSelection.status, 'in_review');
+
+    const reopenSmApprove = mockRes();
+    await approveSelectionReview(smApproveReq, reopenSmApprove);
+    assert.strictEqual(reopenSmApprove.statusCode, 200);
+    assert.strictEqual(reopenSmApprove.body.processSelection.status, 'sm_approved');
+
+    const reopenFinal = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, {}), reopenFinal);
+    assert.strictEqual(reopenFinal.statusCode, 200);
+    assert.strictEqual(reopenFinal.body.processSelection.status, 'approved');
+    otherDoc = await onboardingService.getOrCreateOnboarding(otherScope);
+    assert.strictEqual(otherDoc.status, 'completed');
+    assert.strictEqual(otherDoc.processSelection.status, 'approved');
+
     console.log('================================================================');
     console.log('PROJECT ONBOARDING PROCESS WORKFLOW TESTS PASSED');
     console.log('================================================================');

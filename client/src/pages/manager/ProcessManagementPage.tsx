@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { TaxonomyBulkUploadModal } from '../../components/common/TaxonomyBulkUploadModal';
 import { PaginationBar } from '../../components/common/PaginationBar';
-import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ChevronDown,
   ChevronRight,
-  Plus,
+  Pencil,
   Search,
   Upload,
   X,
@@ -20,9 +20,6 @@ import {
   getProcessesForTower,
   getActivitiesForProcess,
   searchActivities,
-  createCustomActivity,
-  createCustomTower,
-  createCustomProcess,
   getTaxonomyProcesses,
   exportToExcelClient,
   type Tower,
@@ -33,7 +30,7 @@ import {
 import { loadTenantContext } from '../../lib/authStorage';
 import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 import { buildProcessTaxonomyExportRows } from '../../utils/processTaxonomyExport';
-import { SkeletonBlock, TablePageSkeleton } from '../../components/PortalSkeletons';
+import { TablePageSkeleton } from '../../components/PortalSkeletons';
 
 const DEPARTMENTS = [
   { id: 'All', label: 'All' },
@@ -51,6 +48,7 @@ type TreeData = {
 };
 
 export default function ProcessManagementPage() {
+  const navigate = useNavigate();
   const [department, setDepartment] = useState<string>('All');
   const [treeData, setTreeData] = useState<TreeData>({ towers: {} });
   const [expanded, setExpanded] = useState<ExpandedState>({ towers: new Set(), processes: new Set() });
@@ -60,10 +58,10 @@ export default function ProcessManagementPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [searchResults, setSearchResults] = useState<SearchActivity[]>([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [showModal, setShowModal] = useState(false);
   const [showBulkUploadModal, setShowBulkUploadModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
 
   const [viewMode, setViewMode] = useState<'tree' | 'list'>(() => {
@@ -75,7 +73,6 @@ export default function ProcessManagementPage() {
   const [flatData, setFlatData] = useState<any[]>([]);
 
   const hasLoadedRef = useRef(false);
-  const modalRoot = typeof document !== 'undefined' ? document.body : null;
 
   // Only the current project's approved process selection is shown. When no
   // tenant project is selected (e.g. Super Admin inspection) or the fetch
@@ -182,7 +179,7 @@ export default function ProcessManagementPage() {
         })
         .finally(() => setIsContentLoading(false));
     }
-  }, [viewMode, department, approvedSets.loaded, approvedSets.active]);
+  }, [viewMode, department, approvedSets.loaded, approvedSets.active, refreshKey]);
 
   const filteredFlatData = useMemo(() => {
     if (!searchTerm.trim()) return flatData;
@@ -240,7 +237,7 @@ export default function ProcessManagementPage() {
     }
 
     loadTowers();
-  }, [department, approvedSets.loaded]);
+  }, [department, approvedSets.loaded, refreshKey]);
 
   // Debounced search
   useEffect(() => {
@@ -312,7 +309,7 @@ export default function ProcessManagementPage() {
   const loadProcesses = useCallback(
     async (towerName: string) => {
       try {
-        const processes = (await getProcessesForTower(towerName))
+        const safeProcesses = (await getProcessesForTower(towerName))
           .filter(proc => isApprovedProcess(towerName, proc.name));
         setTreeData((prev) => ({
           towers: {
@@ -533,11 +530,11 @@ export default function ProcessManagementPage() {
               Upload Excel
             </button>
             <button
-              onClick={() => setShowModal(true)}
+              onClick={() => navigate('/admin/process-operations/edit')}
               className="inline-flex items-center gap-2 rounded-lg bg-[#2367AE] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1a4f8a]"
             >
-              <Plus className="h-4 w-4" />
-              Add Custom Process
+              <Pencil className="h-4 w-4" />
+              Edit
             </button>
           </div>
         </div>
@@ -877,410 +874,13 @@ export default function ProcessManagementPage() {
         </div>
 
       </section>
-
-      {/* Modal */}
       <TaxonomyBulkUploadModal
         isOpen={showBulkUploadModal}
         onClose={() => setShowBulkUploadModal(false)}
         onSuccess={() => {
-          loadProcesses(department);
+          setRefreshKey((key) => key + 1);
         }}
       />
-      {showModal && modalRoot && createPortal(
-        <AddCustomProcessModal onClose={() => setShowModal(false)} onSuccess={() => { }} />,
-        modalRoot
-      )}
-    </div>
-  );
-}
-
-function AddCustomProcessModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
-  const [step, setStep] = useState<1 | 2>(1);
-  const [department, setDepartment] = useState('HR');
-  const [towers, setTowers] = useState<Tower[]>([]);
-  const [tower, setTower] = useState('');
-  const [showNewTower, setShowNewTower] = useState(false);
-  const [newTowerName, setNewTowerName] = useState('');
-  const [processes, setProcesses] = useState<Process[]>([]);
-  const [process, setProcess] = useState('');
-  const [showNewProcess, setShowNewProcess] = useState(false);
-  const [newProcessName, setNewProcessName] = useState('');
-  const [activityName, setActivityName] = useState('');
-  const [description, setDescription] = useState('');
-  const [automation, setAutomation] = useState('Not Assessed');
-  const [notes, setNotes] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-
-  // Load towers on department change
-  useEffect(() => {
-    async function loadTowers() {
-      setIsLoading(true);
-      try {
-        const data = await getTowersForDepartment(department);
-        setTowers(data);
-        setTower('');
-        setProcesses([]);
-        setProcess('');
-      } catch (err: any) {
-        setError(err?.message || 'Failed to load towers');
-      } finally {
-        setIsLoading(false);
-      }
-    }
-
-    loadTowers();
-  }, [department]);
-
-  // Load processes on tower change
-  useEffect(() => {
-    async function loadProcesses() {
-      if (!tower || showNewTower) return;
-      setIsLoading(true);
-      try {
-        const data = await getProcessesForTower(tower);
-        setProcesses(data);
-        setProcess('');
-      } catch (err: any) {
-        setError(err?.message || 'Failed to load processes');
-      } finally {
-        setIsLoading(false);
-      }
-    }
-
-    loadProcesses();
-  }, [tower, showNewTower]);
-
-  const handleCreateTower = async () => {
-    if (!newTowerName.trim()) {
-      setError('Tower name is required');
-      return;
-    }
-    try {
-      const result = await createCustomTower({ departmentId: department, name: newTowerName });
-      setTowers([...towers, result.tower]);
-      setTower(result.tower.name);
-      setShowNewTower(false);
-      setNewTowerName('');
-      setSuccess('Tower created successfully');
-    } catch (err: any) {
-      setError(err?.message || 'Failed to create tower');
-    }
-  };
-
-  const handleCreateProcess = async () => {
-    if (!newProcessName.trim()) {
-      setError('Process name is required');
-      return;
-    }
-    try {
-      const result = await createCustomProcess({
-        towerId: tower,
-        departmentId: department,
-        name: newProcessName,
-      });
-      setProcesses([...processes, result.process]);
-      setProcess(result.process.name);
-      setShowNewProcess(false);
-      setNewProcessName('');
-      setSuccess('Process created successfully');
-    } catch (err: any) {
-      setError(err?.message || 'Failed to create process');
-    }
-  };
-
-  const handleSave = async () => {
-    if (!activityName.trim()) {
-      setError('Activity name is required');
-      return;
-    }
-    if (!tower || !process) {
-      setError('Please select a tower and process');
-      return;
-    }
-
-    setIsSaving(true);
-    setError(null);
-    try {
-      await createCustomActivity({
-        departmentId: department,
-        towerId: tower,
-        processId: process,
-        name: activityName,
-        description: description || undefined,
-        automationPotential: automation !== 'Not Assessed' ? automation : undefined,
-        notes: notes || undefined,
-      });
-
-      setSuccess('Process added successfully');
-      setTimeout(() => {
-        onClose();
-      }, 1500);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to save process');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 p-4">
-      <div className="w-full max-w-lg rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_20px_40px_rgba(16,42,80,0.15)]">
-        <div className="border-b border-[#E3EBF6] px-6 py-4">
-          <h2 className="text-xl font-bold text-[#0F2649]">Add Custom Process</h2>
-          <p className="mt-1 text-xs text-[#637F9F]">
-            {step === 1 ? 'Select location in the hierarchy' : 'Enter process details'}
-          </p>
-        </div>
-
-        <div className="max-h-96 overflow-y-auto px-6 py-4">
-          {error && (
-            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3">
-              <p className="text-xs font-semibold text-red-700">{error}</p>
-            </div>
-          )}
-
-          {success && (
-            <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
-              <p className="text-xs font-semibold text-emerald-700">{success}</p>
-            </div>
-          )}
-
-          {step === 1 ? (
-            <div className="space-y-4">
-              {/* Department */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-[0.12em] text-[#607A9B]">
-                  Department
-                </label>
-                <select
-                  value={department}
-                  onChange={(e) => setDepartment(e.target.value)}
-                  className="mt-2 w-full rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-sm text-[#1C334E] focus:border-[#2367AE] focus:outline-none"
-                >
-                  <option value="HR">HR</option>
-                  <option value="Finance & Accounting">Finance & Accounts</option>
-                </select>
-              </div>
-
-              {/* Tower */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-[0.12em] text-[#607A9B]">
-                  Tower
-                </label>
-                {isLoading ? (
-                  <div className="mt-2 flex items-center gap-2">
-                    <SkeletonBlock className="h-2 w-2" />
-                    <SkeletonBlock className="h-2 w-16" />
-                  </div>
-                ) : showNewTower ? (
-                  <div className="mt-2 space-y-2">
-                    <input
-                      type="text"
-                      placeholder="New Tower Name"
-                      value={newTowerName}
-                      onChange={(e) => setNewTowerName(e.target.value)}
-                      className="w-full rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-sm text-[#1C334E] focus:border-[#2367AE] focus:outline-none"
-                    />
-                    <div className="flex gap-2">
-                      <button
-                        onClick={handleCreateTower}
-                        className="flex-1 rounded-lg bg-[#2367AE] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1a4f8a]"
-                      >
-                        Create
-                      </button>
-                      <button
-                        onClick={() => {
-                          setShowNewTower(false);
-                          setNewTowerName('');
-                        }}
-                        className="flex-1 rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-xs font-semibold text-[#5E7594] hover:bg-[#F5F8FD]"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <select
-                    value={tower}
-                    onChange={(e) => setTower(e.target.value)}
-                    className="mt-2 w-full rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-sm text-[#1C334E] focus:border-[#2367AE] focus:outline-none"
-                  >
-                    <option value="">Select Tower...</option>
-                    {towers.map((t) => (
-                      <option key={t.name} value={t.name}>
-                        {t.name} ({t.processCount} processes)
-                      </option>
-                    ))}
-                    <option value="__new__">+ Create New Tower</option>
-                  </select>
-                )}
-                {tower === '__new__' && !showNewTower && (
-                  <button
-                    onClick={() => setShowNewTower(true)}
-                    className="mt-2 text-xs font-semibold text-[#2367AE]"
-                  >
-                    + Create New Tower
-                  </button>
-                )}
-              </div>
-
-              {/* Process */}
-              {tower && !showNewTower && (
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-[0.12em] text-[#607A9B]">
-                    Process
-                  </label>
-                  {isLoading ? (
-                    <div className="mt-2 flex items-center gap-2">
-                      <SkeletonBlock className="h-2 w-2" />
-                      <SkeletonBlock className="h-2 w-16" />
-                    </div>
-                  ) : showNewProcess ? (
-                    <div className="mt-2 space-y-2">
-                      <input
-                        type="text"
-                        placeholder="New Process Name"
-                        value={newProcessName}
-                        onChange={(e) => setNewProcessName(e.target.value)}
-                        className="w-full rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-sm text-[#1C334E] focus:border-[#2367AE] focus:outline-none"
-                      />
-                      <div className="flex gap-2">
-                        <button
-                          onClick={handleCreateProcess}
-                          className="flex-1 rounded-lg bg-[#2367AE] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1a4f8a]"
-                        >
-                          Create
-                        </button>
-                        <button
-                          onClick={() => {
-                            setShowNewProcess(false);
-                            setNewProcessName('');
-                          }}
-                          className="flex-1 rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-xs font-semibold text-[#5E7594] hover:bg-[#F5F8FD]"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <select
-                      value={process}
-                      onChange={(e) => setProcess(e.target.value)}
-                      className="mt-2 w-full rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-sm text-[#1C334E] focus:border-[#2367AE] focus:outline-none"
-                    >
-                      <option value="">Select Process...</option>
-                      {processes.map((p) => (
-                        <option key={p.name} value={p.name}>
-                          {p.name} ({p.activityCount} activities)
-                        </option>
-                      ))}
-                      <option value="__new__">+ Create New Process</option>
-                    </select>
-                  )}
-                  {process === '__new__' && !showNewProcess && (
-                    <button
-                      onClick={() => setShowNewProcess(true)}
-                      className="mt-2 text-xs font-semibold text-[#2367AE]"
-                    >
-                      + Create New Process
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {/* Activity Name */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-[0.12em] text-[#607A9B]">
-                  Activity Name *
-                </label>
-                <input
-                  type="text"
-                  placeholder="Enter sub-process name"
-                  value={activityName}
-                  onChange={(e) => setActivityName(e.target.value)}
-                  className="mt-2 w-full rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-sm text-[#1C334E] focus:border-[#2367AE] focus:outline-none"
-                />
-              </div>
-
-              {/* Description */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-[0.12em] text-[#607A9B]">
-                  Description
-                </label>
-                <textarea
-                  placeholder="Brief description (optional)"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  rows={3}
-                  className="mt-2 w-full rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-sm text-[#1C334E] focus:border-[#2367AE] focus:outline-none"
-                />
-              </div>
-
-              {/* Automation Potential */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-[0.12em] text-[#607A9B]">
-                  Automation Potential
-                </label>
-                <select
-                  value={automation}
-                  onChange={(e) => setAutomation(e.target.value)}
-                  className="mt-2 w-full rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-sm text-[#1C334E] focus:border-[#2367AE] focus:outline-none"
-                >
-                  <option value="Not Assessed">Not Assessed</option>
-                  <option value="High">High</option>
-                  <option value="Medium">Medium</option>
-                  <option value="Low">Low</option>
-                </select>
-              </div>
-
-              {/* Notes */}
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-[0.12em] text-[#607A9B]">
-                  Notes
-                </label>
-                <input
-                  type="text"
-                  placeholder="Additional information"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  className="mt-2 w-full rounded-lg border border-[#D9E4F2] bg-white px-3 py-2 text-sm text-[#1C334E] focus:border-[#2367AE] focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="border-t border-[#E3EBF6] px-6 py-4 flex gap-2 justify-end">
-          <button
-            onClick={onClose}
-            className="rounded-lg border border-[#D9E4F2] bg-white px-4 py-2 text-sm font-semibold text-[#5E7594] hover:bg-[#F5F8FD]"
-          >
-            Cancel
-          </button>
-          {step === 1 ? (
-            <button
-              onClick={() => setStep(2)}
-              disabled={!tower || !process}
-              className="rounded-lg bg-[#2367AE] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1a4f8a] disabled:opacity-50"
-            >
-              Next
-            </button>
-          ) : (
-            <button
-              onClick={handleSave}
-              disabled={isSaving || !activityName.trim()}
-              className="flex items-center gap-2 rounded-lg bg-[#2367AE] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1a4f8a] disabled:opacity-50"
-            >
-              Save Process
-            </button>
-          )}
-        </div>
-      </div>
     </div>
   );
 }
