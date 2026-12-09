@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useReducedMotion } from 'motion/react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers, Loader2, Plus, Send, ShieldCheck, Trash2
@@ -30,6 +31,14 @@ export default function ProcessReview() {
   const [selectionLoaded, setSelectionLoaded] = useState(false);
   const [busyAction, setBusyAction] = useState<'changes' | 'approve' | 'custom' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const reduceMotion = useReducedMotion() ?? false;
+
+  useEffect(() => {
+    if (error) {
+      errorRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+    }
+  }, [error, reduceMotion]);
   const [notice, setNotice] = useState<string | null>(null);
   const [note, setNote] = useState('');
 
@@ -342,7 +351,7 @@ export default function ProcessReview() {
         </div>
       )}
       {error && (
-        <div className="mt-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div ref={errorRef} className="mt-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           <AlertCircle size={16} className="mt-0.5 shrink-0" /> {error}
         </div>
       )}
