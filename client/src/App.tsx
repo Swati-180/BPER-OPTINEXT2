@@ -39,6 +39,7 @@ const ManagerSixBySixAnalysis = lazy(() => import('./pages/manager/SixBySixAnaly
 const DeepAnalysis = lazy(() => import('./pages/manager/DeepAnalysis'));
 const ProcessOperationsHub = lazy(() => import('./pages/manager/ProcessOperationsHub'));
 const ProcessSelectionEditPage = lazy(() => import('./pages/admin/ProcessSelectionEditPage'));
+const SuperManagerInvitesPage = lazy(() => import('./pages/admin/SuperManagerInvitesPage'));
 const PersonalProfile = lazy(() => import('./pages/manager/PersonalProfile'));
 const APIDebug = lazy(() => import('./pages/manager/APIDebug'));
 const EmployeeInvites = lazy(() => import('./pages/manager/EmployeeInvites'));
@@ -677,6 +678,11 @@ export default function App() {
                         user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && loadTenantContext()?.role !== 'admin' && loadTenantContext()?.role !== 'project_admin')
                           ? <Navigate to="/admin/dashboard" replace />
                           : <ManagerInvites />
+                      } />
+                      <Route path="super-manager-invites" element={
+                        user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && loadTenantContext()?.role !== 'admin' && loadTenantContext()?.role !== 'project_admin')
+                          ? <Navigate to="/admin/dashboard" replace />
+                          : <SuperManagerInvitesPage />
                       } />
                       <Route path="fitment-scorer" element={<DeepAnalysis />} />
                       <Route path="process-analytics" element={<ProcessOperationsHub />} />
