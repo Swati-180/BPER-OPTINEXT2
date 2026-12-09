@@ -285,6 +285,7 @@ export default function Dashboard() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingWord, setIsExportingWord] = useState(false);
+  const [activeJumpSection, setActiveJumpSection] = useState<string | null>(null);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const [isDownloadingRawWdt, setIsDownloadingRawWdt] = useState(false);
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
@@ -861,9 +862,9 @@ export default function Dashboard() {
             {/* Sticky Quick Navigation Bar */}
             <nav
               aria-label="Dashboard quick navigation"
-              className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-[#D4E2F4] bg-white/95 px-3 py-2 shadow-sm backdrop-blur-sm"
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-[#D4E2F4] bg-white px-3.5 py-2.5 shadow-sm"
             >
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#6B85A5] mr-1">Jump to:</span>
+              <span className="mr-1 text-xs font-bold uppercase tracking-wider text-[#6B85A5]">Jump to:</span>
               {[
                 { id: 'fte-distribution', label: 'FTE Distribution by Tower' },
                 { id: 'submission-status', label: 'Employee Submission Status' },
@@ -871,19 +872,27 @@ export default function Dashboard() {
                 { id: 'team-utilization', label: 'Team Utilization Overview' },
                 { id: 'consolidation-potential', label: 'Consolidation Potential' },
                 { id: 'pending-reviews', label: 'Pending Reviews' },
-              ].map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    const el = document.getElementById(item.id);
-                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }}
-                  className="rounded-lg border border-[#DCE6F5] bg-[#F6FAFF] px-2.5 py-1 text-xs font-semibold text-[#1E4B85] transition-colors hover:border-[#2F6DB5] hover:bg-[#EAF3FF]"
-                >
-                  {item.label}
-                </button>
-              ))}
+              ].map((item) => {
+                const isActive = activeJumpSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveJumpSection(item.id);
+                      const el = document.getElementById(item.id);
+                      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    className={`rounded-lg border px-3 py-1.5 text-[13px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#165BAA]/40 ${
+                      isActive
+                        ? 'border-[#165BAA] bg-[#165BAA] text-white shadow-xs'
+                        : 'border-[#DCE6F5] bg-[#F6FAFF] text-[#1E4B85] hover:border-[#2F6DB5] hover:bg-[#EAF3FF]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
             </nav>
 
             {/* Universal Standard Layout on Populated Project */}
@@ -914,7 +923,12 @@ export default function Dashboard() {
       </section>
 
       <section ref={chartsRowRef} className="grid grid-cols-1 gap-3.5 xl:grid-cols-[2fr_1fr]">
-        <article ref={towerChartRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
+        <article
+          ref={towerChartRef}
+          className={`rounded-2xl border bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col transition-all duration-200 ${
+            activeJumpSection === 'fte-distribution' ? 'border-[#165BAA] ring-2 ring-[#165BAA]/25' : 'border-[#D9E4F2]'
+          }`}
+        >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h3 id="fte-distribution" className="scroll-mt-20 text-xl font-bold text-[#102846]">FTE Distribution by Tower</h3>
@@ -1018,7 +1032,12 @@ export default function Dashboard() {
           </div>
         </article>
 
-        <article ref={statusDonutRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
+        <article
+          ref={statusDonutRef}
+          className={`rounded-2xl border bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col transition-all duration-200 ${
+            activeJumpSection === 'submission-status' ? 'border-[#165BAA] ring-2 ring-[#165BAA]/25' : 'border-[#D9E4F2]'
+          }`}
+        >
           <div className="flex items-center justify-between">
             <h3 id="submission-status" className="scroll-mt-20 text-xl font-bold text-[#102846]">Employee Submission Status</h3>
             <UniversalDownloadButton
@@ -1074,7 +1093,12 @@ export default function Dashboard() {
       </section>
 
       <section ref={activitiesUtilizationRef} className="grid grid-cols-1 gap-3.5 xl:grid-cols-[2fr_1.2fr]">
-        <article ref={activitiesTableRef} className="rounded-2xl border border-[#D9E4F2] bg-white shadow-[0_5px_14px_rgba(16,42,80,0.06)] overflow-hidden flex flex-col h-[320px]">
+        <article
+          ref={activitiesTableRef}
+          className={`rounded-2xl border bg-white shadow-[0_5px_14px_rgba(16,42,80,0.06)] overflow-hidden flex flex-col h-[320px] transition-all duration-200 ${
+            activeJumpSection === 'activities-by-fte' ? 'border-[#165BAA] ring-2 ring-[#165BAA]/25' : 'border-[#D9E4F2]'
+          }`}
+        >
           <div className="flex items-center justify-between border-b border-[#E4ECF7] px-4 py-3 shrink-0">
             <div>
               <h3 id="activities-by-fte" className="scroll-mt-20 text-xl font-bold text-[#102846]">Activities by FTE</h3>
@@ -1182,7 +1206,12 @@ export default function Dashboard() {
           </div>
         </article>
 
-        <article ref={teamUtilizationRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] flex flex-col h-[320px]">
+        <article
+          ref={teamUtilizationRef}
+          className={`rounded-2xl border bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] flex flex-col h-[320px] transition-all duration-200 ${
+            activeJumpSection === 'team-utilization' ? 'border-[#165BAA] ring-2 ring-[#165BAA]/25' : 'border-[#D9E4F2]'
+          }`}
+        >
           <div className="flex items-center justify-between">
             <h3 id="team-utilization" className="scroll-mt-20 text-xl font-bold text-[#102846]">Team Utilization Overview</h3>
             <div className="flex items-center gap-2">

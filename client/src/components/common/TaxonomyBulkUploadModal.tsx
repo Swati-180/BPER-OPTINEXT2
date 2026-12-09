@@ -301,22 +301,23 @@ export function TaxonomyBulkUploadModal({ isOpen, onClose, onSuccess }: Props) {
         if (e.target === e.currentTarget) handleClose();
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
-        <div className="flex shrink-0 items-center justify-between border-b border-[#E2E8F0] px-6 py-4">
+      <div className="flex max-h-[90vh] w-[92vw] max-w-[1400px] flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-[#E2E8F0] px-8 py-6">
           <div>
-            <h2 className="text-lg font-bold text-slate-900">Upload Process Taxonomy (Excel)</h2>
-            <p className="text-xs text-slate-500">Bulk import Major Processes, Processes, and Sub-Processes.</p>
+            <h2 className="text-[26px] sm:text-[28px] font-bold leading-tight text-slate-900">Upload Process Taxonomy (Excel)</h2>
+            <p className="mt-1 text-[17px] leading-relaxed text-slate-600">Bulk import Major Processes, Processes, and Sub-Processes.</p>
           </div>
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            aria-label="Close modal"
+            className="rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
           >
-            <X className="h-5 w-5" />
+            <X className="h-6 w-6" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-5 overflow-y-auto p-6">
+        <div className="flex-1 space-y-6 overflow-y-auto p-8 text-[17px] leading-relaxed">
           {importStats ? (
             <div className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-5">
               <div className="flex items-center gap-2.5">
@@ -347,36 +348,36 @@ export function TaxonomyBulkUploadModal({ isOpen, onClose, onSuccess }: Props) {
             </div>
           ) : (
             <>
-          <div className="space-y-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs font-bold text-slate-900">Step 1 · Prepare Excel Sheet</p>
+          <div className="space-y-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <p className="text-lg font-bold text-slate-900">Step 1 · Prepare Excel Sheet</p>
               <button
                 type="button"
                 onClick={handleDownloadTemplate}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-2 rounded-xl border-2 border-[#CBD5E1] bg-white px-5 py-3 text-base font-semibold text-slate-800 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
               >
-                <FileSpreadsheet className="h-3.5 w-3.5 text-[#107C41]" />
+                <FileSpreadsheet className="h-5 w-5 text-[#107C41]" />
                 Download Sample Template (.xlsx)
               </button>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800">
+            <div className="flex flex-wrap gap-3">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-4 py-1.5 text-base font-semibold text-blue-800">
                 Major Process <span className="text-blue-600">(Required)</span>
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-4 py-1.5 text-base font-semibold text-blue-800">
                 Process <span className="text-blue-600">(Required)</span>
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-800">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-4 py-1.5 text-base font-semibold text-blue-800">
                 Sub Process <span className="text-blue-600">(Required)</span>
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700">
-                Department / Tower <span className="text-slate-400">(Optional)</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-1.5 text-base font-medium text-slate-700">
+                Department / Tower <span className="text-slate-500">(Optional)</span>
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700">
-                Systems / Tags <span className="text-slate-400">(Optional)</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-1.5 text-base font-medium text-slate-700">
+                Systems / Tags <span className="text-slate-500">(Optional)</span>
               </span>
             </div>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-base leading-relaxed text-slate-600">
               Duplicate (Major Process, Process) pairs are merged automatically. Updates Process Management, Taxonomy, WDT dropdowns, and Audit Trail.
             </p>
           </div>
@@ -396,16 +397,16 @@ export function TaxonomyBulkUploadModal({ isOpen, onClose, onSuccess }: Props) {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#CBD5E1] bg-slate-50/60 px-6 py-6 text-center transition-colors hover:border-[#185FA5] hover:bg-blue-50/20"
+              className="flex min-h-[180px] w-full cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#CBD5E1] bg-slate-50/60 px-8 py-10 text-center transition-colors hover:border-[#185FA5] hover:bg-blue-50/20 focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
             >
-              <Upload className="h-7 w-7 text-[#185FA5]" />
-              <p className="mt-2 text-sm font-semibold text-slate-700">Step 2 · Upload .xlsx, .xls, or .csv</p>
-              <p className="mt-0.5 text-xs text-slate-500">Supports .xlsx, .xls, and .csv</p>
+              <Upload className="h-10 w-10 text-[#185FA5]" />
+              <p className="mt-3 text-lg font-semibold text-slate-800">Step 2 · Upload .xlsx, .xls, or .csv</p>
+              <p className="mt-1 text-base text-slate-500">Click to browse or select a spreadsheet (.xlsx, .xls, .csv)</p>
             </button>
           ) : (
-            <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-slate-50 px-4 py-3">
-              <div className="flex items-center gap-2.5 text-xs">
-                <FileSpreadsheet className="h-4 w-4 text-[#107C41]" />
+            <div className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-slate-50 px-5 py-4">
+              <div className="flex items-center gap-3 text-base">
+                <FileSpreadsheet className="h-5 w-5 text-[#107C41]" />
                 <span className="font-semibold text-slate-800">{selectedFileName}</span>
                 {missingHeaders.length === 0 && (
                   <span className="text-slate-500">· {stats.total} rows parsed</span>
@@ -414,7 +415,7 @@ export function TaxonomyBulkUploadModal({ isOpen, onClose, onSuccess }: Props) {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                className="rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-base font-semibold text-slate-700 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#165BAA]"
               >
                 Change File
               </button>
@@ -483,12 +484,12 @@ export function TaxonomyBulkUploadModal({ isOpen, onClose, onSuccess }: Props) {
                 </div>
               </div>
 
-              <div className="max-h-60 overflow-y-auto rounded-lg border border-[#E2E8F0]">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="sticky top-0 border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-bold uppercase text-slate-500">
+              <div className="max-h-[42vh] overflow-y-auto rounded-xl border border-[#E2E8F0]">
+                <table className="w-full border-collapse text-left text-base">
+                  <thead className="sticky top-0 border-b border-[#E2E8F0] bg-[#F8FAFC] text-sm font-bold uppercase text-slate-600">
                     <tr>
-                      <th className="px-3 py-2">Row</th>
-                      <th className="px-3 py-2">Major Process</th>
+                      <th className="px-4 py-3">Row</th>
+                      <th className="px-4 py-3">Major Process</th>
                       <th className="px-3 py-2">Process</th>
                       <th className="px-3 py-2">Sub-Process</th>
                       <th className="px-3 py-2">Tower</th>
