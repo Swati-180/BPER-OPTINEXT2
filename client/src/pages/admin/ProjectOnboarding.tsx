@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle, ArrowLeft, ArrowRight, Check, CheckCircle2, Clock, FolderKanban, Layers,
-  Loader2, Mail, RefreshCw, ShieldCheck, UserPlus, Users, XCircle
+  Loader2, Mail, RefreshCw, ShieldCheck, Sliders, UserPlus, Users, XCircle
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
@@ -11,16 +11,19 @@ import type { ProjectOnboardingData } from '../../components/AdminOnboardingGate
 import ProcessSelectionStep from './ProcessSelectionStep';
 import TeamInvitesStep from './TeamInvitesStep';
 import SuperManagerInviteStep from './SuperManagerInviteStep';
+import OrganizationAssumptionsPage from '../manager/OrganizationAssumptions';
 
 const STEP_META = [
   { key: 'superManagerInvite', label: 'Invite a Super Manager', hint: 'Required', icon: UserPlus },
   { key: 'processSelection', label: 'Select processes', hint: 'Required', icon: Layers },
+  { key: 'assumptions', label: 'Organization Assumptions', hint: 'Optional', icon: Sliders },
   { key: 'teamInvites', label: 'Invite your team', hint: 'Optional', icon: Users }
 ] as const;
 
 const TERMINAL_STATUSES: Record<string, string[]> = {
   superManagerInvite: ['accepted'],
   processSelection: ['approved'],
+  assumptions: ['completed', 'skipped'],
   teamInvites: ['completed', 'skipped']
 };
 
@@ -69,10 +72,21 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
     }
     return isStepDone(data, 'processSelection') || isStepDone(data, 'teamInvites');
   };
+  const selectedMajorProcesses = [...new Set(data.processSelection.items.map(item => item.majorProcess))];
+
+  const markAssumptionsComplete = () => {
+    if (!tenant?.projectId || isStepDone(data, 'assumptions')) return;
+    void apiFetch(`/projects/${tenant.projectId}/onboarding/assumptions/complete`, {
+      method: 'POST',
+      body: JSON.stringify({})
+    }).then(() => onChanged()).catch(() => {});
+  };
+
   const canAdvance = active < STEP_META.length - 1
-    && (activeDone || (active === 0 && (smInviteStatus === 'invited' || smInviteStatus === 'skipped')));
+    && (activeDone || active === 2 || (active === 0 && (smInviteStatus === 'invited' || smInviteStatus === 'skipped')));
 
   const goToStep = (index: number) => {
+    if (active === 2 && index > 2) markAssumptionsComplete();
     setDirection(index >= active ? 1 : -1);
     setActive(index);
   };
@@ -145,7 +159,7 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
           </div>
         </div>
 
-        <div className="mt-8 grid gap-3 sm:grid-cols-3">
+        <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {STEP_META.map((step, index) => {
             const done = isStepDone(data, step.key);
             const reachable = canReachStep(index) || done;
@@ -195,7 +209,14 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
                   onAdvanced={() => goToStep(2)}
                 />
               )}
-              {active === 2 && <TeamInvitesStep />}
+              {active === 2 && (
+                <OrganizationAssumptionsPage
+                  embedded
+                  selectedMajorProcesses={selectedMajorProcesses}
+                  onSaved={markAssumptionsComplete}
+                />
+              )}
+              {active === 3 && <TeamInvitesStep />}
             </motion.div>
           </AnimatePresence>
         </div>

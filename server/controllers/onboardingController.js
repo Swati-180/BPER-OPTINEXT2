@@ -199,6 +199,36 @@ async function skipTeamInvites(req, res) {
 }
 
 /**
+ * POST /api/projects/:id/onboarding/assumptions/complete
+ * Marks the optional assumptions step completed (organization assumptions
+ * were saved, or the step was reviewed and left forward).
+ */
+async function completeAssumptionsStep(req, res) {
+  try {
+    const scope = scopeFrom(req);
+    const current = await onboardingService.getOrCreateOnboarding(scope);
+    if (current.status === 'completed') {
+      return res.status(409).json({
+        message: 'Onboarding for this project is already completed.',
+        onboarding: onboardingService.serializeOnboarding(current)
+      });
+    }
+    const updated = await onboardingService.markStep({
+      ...scope,
+      step: 'assumptions',
+      status: 'completed'
+    });
+    return res.status(200).json({
+      message: 'Organization assumptions step completed.',
+      onboarding: onboardingService.serializeOnboarding(updated)
+    });
+  } catch (err) {
+    console.error('completeAssumptionsStep error:', err);
+    return res.status(500).json({ message: 'Unable to complete the assumptions step.', error: err.message });
+  }
+}
+
+/**
  * POST /api/projects/:id/onboarding/super-manager/release
  * Revokes the current Super Manager's invitation and project access so a
  * replacement can be invited (only one Super Manager per project at a time).
@@ -267,5 +297,6 @@ module.exports = {
   completeProjectOnboarding,
   skipSuperManagerInvite,
   skipTeamInvites,
+  completeAssumptionsStep,
   releaseSuperManager
 };

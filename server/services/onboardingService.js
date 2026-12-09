@@ -18,6 +18,10 @@ const STEP_DEFS = {
     statuses: ['not_started', 'draft', 'in_review', 'changes_requested', 'changes_made', 'sm_approved', 'approved'],
     terminal: ['approved']
   },
+  assumptions: {
+    statuses: ['not_started', 'completed', 'skipped'],
+    terminal: ['completed', 'skipped']
+  },
   teamInvites: {
     statuses: ['not_started', 'completed', 'skipped'],
     terminal: ['completed', 'skipped']
@@ -51,6 +55,8 @@ function getOrCreateOnboarding({ companyId, projectId }) {
         'superManagerInvite.completedAt': null,
         'processSelection.status': 'not_started',
         'processSelection.completedAt': null,
+        'assumptions.status': 'not_started',
+        'assumptions.completedAt': null,
         'teamInvites.status': 'not_started',
         'teamInvites.completedAt': null,
         completedBy: null,
@@ -154,9 +160,8 @@ async function resetStep({ companyId, projectId, step }) {
 
 /**
  * Completes onboarding when the required steps are terminal. Finishing with
- * nobody invited implicitly skips the optional team-invite step (recorded as
- * skipped, never overwriting a completed step). There is deliberately no
- * client endpoint to mark individual steps — those come from real actions.
+ * nobody invited implicitly skips the optional team-invite and assumptions
+ * steps (recorded as skipped, never overwriting a completed step).
  */
 async function completeIfReady({ companyId, projectId, actorId }) {
   const onboarding = await getOrCreateOnboarding({ companyId, projectId });
@@ -167,8 +172,10 @@ async function completeIfReady({ companyId, projectId, actorId }) {
     return { onboarding, completed: false, reason: 'not_ready' };
   }
 
-  if (!isTerminal('teamInvites', onboarding.teamInvites?.status)) {
-    await markStep({ companyId, projectId, step: 'teamInvites', status: 'skipped' });
+  for (const optionalStep of ['assumptions', 'teamInvites']) {
+    if (!isTerminal(optionalStep, onboarding[optionalStep]?.status)) {
+      await markStep({ companyId, projectId, step: optionalStep, status: 'skipped' });
+    }
   }
 
   const updated = await ProjectOnboarding.findOneAndUpdate(
@@ -194,6 +201,7 @@ function serializeOnboarding(doc) {
     steps: {
       superManagerInvite: { ...plain.superManagerInvite },
       processSelection: { ...plain.processSelection },
+      assumptions: { ...plain.assumptions },
       teamInvites: { ...plain.teamInvites }
     }
   };
