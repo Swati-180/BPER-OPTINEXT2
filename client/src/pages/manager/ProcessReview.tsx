@@ -569,17 +569,19 @@ export default function ProcessReview() {
               className="inline-flex items-center gap-2 rounded-lg bg-[#165BAA] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#124a8a] disabled:opacity-50"
             >
               {busyAction === 'changes' ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-              Request changes
+              {hasEdits ? 'Changes Made' : 'Request changes'}
             </button>
-            <button
-              type="button"
-              disabled={busyAction !== null || loading || loadingCatalog}
-              onClick={() => applyReviewAction('approve')}
-              className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-            >
-              {busyAction === 'approve' ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
-              Approve list
-            </button>
+            {!hasEdits && (
+              <button
+                type="button"
+                disabled={busyAction !== null || loading || loadingCatalog}
+                onClick={() => applyReviewAction('approve')}
+                className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+              >
+                {busyAction === 'approve' ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
+                Approve list
+              </button>
+            )}
           </div>
         </div>
       )}
