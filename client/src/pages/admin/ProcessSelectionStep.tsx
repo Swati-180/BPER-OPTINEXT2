@@ -210,6 +210,12 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
         const payload = await res.json().catch(() => ({}));
         throw new Error(payload?.message || `Request failed (${res.status})`);
       }
+      // In the standalone edit page, approving returns straight to Process
+      // Operations; in onboarding it refreshes to the approved banner.
+      if (isEditMode) {
+        onAdvanced();
+        return;
+      }
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
