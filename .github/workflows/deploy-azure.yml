@@ -862,23 +862,30 @@ jobs:
           # Note: In Azure Container Apps, ingress traffic rules (properties.configuration.ingress.traffic[].label)
           # are the authoritative source for revision-routing labels. As a defense-in-depth measure, we also inspect
           # revision records returned by `az containerapp revision list` if properties.label or trafficWeight.label are present.
-          TRAFFIC_JSON=$(az containerapp show \
+          TRAFFIC_FILE=$(mktemp)
+          REVISIONS_FILE=$(mktemp)
+          trap 'rm -f "$TRAFFIC_FILE" "$REVISIONS_FILE"' EXIT
+
+          az containerapp show \
             -n "$CONTAINER_APP_NAME" \
             -g "$CONTAINER_APP_RESOURCE_GROUP" \
             --query "properties.configuration.ingress.traffic" \
-            -o json)
+            -o json > "$TRAFFIC_FILE"
 
-          REVISIONS_JSON=$(az containerapp revision list \
+          if ! az containerapp revision list \
             -n "$CONTAINER_APP_NAME" \
             -g "$CONTAINER_APP_RESOURCE_GROUP" \
-            -o json || echo "[]")
+            -o json > "$REVISIONS_FILE"; then
+            echo "[]" > "$REVISIONS_FILE"
+          fi
 
           # Node inventory validator asserts valid json arrays from Azure and extracts all assigned labels
           LABEL_INVENTORY=$(node -e '
+            const fs = require("fs");
             let traffic, revisions;
             try {
-              traffic = JSON.parse(process.argv[1]);
-              revisions = JSON.parse(process.argv[2]);
+              traffic = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+              revisions = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
             } catch (e) {
               console.error("JSON_PARSE_ERROR: " + e.message);
               process.exit(1);
@@ -909,10 +916,12 @@ jobs:
             }
 
             console.log(Array.from(labels).join(" "));
-          ' "$TRAFFIC_JSON" "$REVISIONS_JSON") || {
+          ' "$TRAFFIC_FILE" "$REVISIONS_FILE") || {
+            rm -f "$TRAFFIC_FILE" "$REVISIONS_FILE"
             echo "::error::Azure Container App was unable to provide a reliable label inventory. Aborting before assigning a temporary label."
             exit 1
           }
+          rm -f "$TRAFFIC_FILE" "$REVISIONS_FILE"
 
           echo "Active label inventory from Azure: [${LABEL_INVENTORY}]"
 
