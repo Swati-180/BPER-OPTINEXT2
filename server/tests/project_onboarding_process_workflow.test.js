@@ -366,9 +366,17 @@ async function run() {
     assert.strictEqual(smNoLeaf.statusCode, 400);
     assert.match(smNoLeaf.body.message, /sub-process/);
 
-    const smSendBackOk = mockRes();
+    const smSendBackNoNote = mockRes();
     await sendBackForChanges(
       { ...makeReq(smUser, otherProject, { items: [ITEMS[0]] }), project: undefined },
+      smSendBackNoNote
+    );
+    assert.strictEqual(smSendBackNoNote.statusCode, 400);
+    assert.match(smSendBackNoNote.body.message, /note/);
+
+    const smSendBackOk = mockRes();
+    await sendBackForChanges(
+      { ...makeReq(smUser, otherProject, { items: [ITEMS[0]], note: 'Please review the leaves.' }), project: undefined },
       smSendBackOk
     );
     assert.strictEqual(smSendBackOk.statusCode, 200);
@@ -387,6 +395,25 @@ async function run() {
     await approveSelection(makeReq(adminUser, otherProject, {}), approveNoLeaf);
     assert.strictEqual(approveNoLeaf.statusCode, 400);
     assert.match(approveNoLeaf.body.message, /sub-process/);
+
+    // SM approving with edits but no explanatory note is rejected.
+    const validDraft = mockRes();
+    await saveDraft(makeReq(adminUser, otherProject, { items: ITEMS }), validDraft);
+    assert.strictEqual(validDraft.statusCode, 200);
+    const resubmit2 = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, {}), resubmit2);
+    assert.strictEqual(resubmit2.statusCode, 200);
+    const smApproveNoNote = mockRes();
+    await approveSelectionReview(
+      { ...makeReq(smUser, otherProject, { items: [ITEMS[1]] }), project: undefined },
+      smApproveNoNote
+    );
+    assert.strictEqual(smApproveNoNote.statusCode, 400);
+    assert.match(smApproveNoNote.body.message, /note/);
+    const smApproveWithNote = mockRes();
+    await approveSelectionReview(smApproveReq, smApproveWithNote);
+    assert.strictEqual(smApproveWithNote.statusCode, 200);
+    assert.strictEqual(smApproveWithNote.body.processSelection.status, 'sm_approved');
 
     console.log('================================================================');
     console.log('PROJECT ONBOARDING PROCESS WORKFLOW TESTS PASSED');

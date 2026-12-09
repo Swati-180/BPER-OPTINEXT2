@@ -277,6 +277,9 @@ async function sendBackForChanges(req, res) {
     }
 
     const note = String(req.body?.note || '').slice(0, 1000);
+    if (!note.trim()) {
+      return res.status(400).json({ message: 'Please add a note explaining your requested changes for the admin.' });
+    }
     const actor = actorIdFrom(req);
     const prev = { status: selection.status, items: selection.items };
     selection.items = items;
@@ -385,6 +388,9 @@ async function approveSelectionReview(req, res) {
     const validationError = validateCompleteItems(items);
     if (validationError) {
       return res.status(400).json({ message: validationError });
+    }
+    if (!itemsEqual(items, selection.items) && !String(req.body?.note || '').trim()) {
+      return res.status(400).json({ message: 'Please add a note explaining your changes for the admin.' });
     }
 
     const actor = actorIdFrom(req);

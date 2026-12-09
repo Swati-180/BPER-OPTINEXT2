@@ -164,6 +164,24 @@ export default function ProcessReview() {
     (sum, key) => sum + (leaves[key]?.size || 0), 0
   );
 
+  const hasEdits = (() => {
+    const canonical = (list: ProcessSelectionItem[]) => {
+      const map = new Map<string, string>();
+      for (const item of list) {
+        const leafSet = [...new Set([...(item.subProcesses || []), ...(item.activities || [])])].sort();
+        map.set(keyOf(item.majorProcess, item.process), leafSet.join('\u0001'));
+      }
+      return map;
+    };
+    const current = canonical(buildItems());
+    const baseline = canonical(items);
+    if (current.size !== baseline.size) return true;
+    for (const [key, value] of current) {
+      if (baseline.get(key) !== value) return true;
+    }
+    return false;
+  })();
+
   const toggleProcess = (key: string) => {
     if (!editable) return;
     setSelectedProcesses(previous => {
@@ -203,6 +221,16 @@ export default function ProcessReview() {
 
   const applyReviewAction = async (kind: 'changes' | 'approve') => {
     if (!projectId) return;
+    if (kind === 'changes' && !note.trim()) {
+      setError('Please add a note explaining your requested changes for the admin.');
+      setNotice(null);
+      return;
+    }
+    if (kind === 'approve' && hasEdits && !note.trim()) {
+      setError('Please add a note explaining your changes for the admin.');
+      setNotice(null);
+      return;
+    }
     const payloadItems = buildItems();
     setBusyAction(kind);
     setError(null);
@@ -510,7 +538,12 @@ export default function ProcessReview() {
       {status === 'in_review' && (
         <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <label className="block">
-            <span className="mb-1 block text-xs font-semibold text-slate-700">Note for the admin</span>
+            <span className="mb-1 block text-xs font-semibold text-slate-700">
+              Note for the admin{hasEdits ? ' *' : ''}
+            </span>
+            {hasEdits && (
+              <span className="mb-1 block text-[11px] text-slate-400">Required because you changed the list.</span>
+            )}
             <textarea
               value={note}
               onChange={e => setNote(e.target.value)}
