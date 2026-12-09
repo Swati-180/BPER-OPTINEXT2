@@ -39,6 +39,36 @@ function normalizeItems(raw) {
   });
 }
 
+function canonicalItemMap(items) {
+  const map = new Map();
+  for (const item of items || []) {
+    const leaves = [...new Set([...(item.subProcesses || []), ...(item.activities || [])])].sort();
+    map.set(`${item.majorProcess}::${item.process}`, leaves.join(''));
+  }
+  return map;
+}
+
+function itemsEqual(a, b) {
+  const mapA = canonicalItemMap(a);
+  const mapB = canonicalItemMap(b);
+  if (mapA.size !== mapB.size) return false;
+  for (const [key, value] of mapA) {
+    if (mapB.get(key) !== value) return false;
+  }
+  return true;
+}
+
+// Approve/submit persist the caller's current items silently (no draft_saved
+// history entry) — unlike the explicit Save Draft endpoint.
+function resolveIncomingItems(req, selection) {
+  if (req.body?.items === undefined) return { items: selection.items };
+  try {
+    return { items: normalizeItems(req.body.items) };
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
 async function projectNameFor(scope, req) {
   if (req.project?.name) return req.project.name;
   const project = await Project.findById(scope.projectId).select('name').lean();
@@ -158,10 +188,15 @@ async function submitForReview(req, res) {
   try {
     const scope = scopeFrom(req);
     const selection = await onboardingService.getSelection(scope);
-    if (!['draft', 'changes_requested'].includes(selection.status)) {
-      return res.status(409).json({ message: 'The process list is already under review or approved.' });
+    if (!['draft', 'changes_requested', 'sm_approved', 'approved'].includes(selection.status)) {
+      return res.status(409).json({ message: 'The process list is already under review.' });
     }
-    if (selection.items.length === 0) {
+    const resolved = resolveIncomingItems(req, selection);
+    if (resolved.error) {
+      return res.status(400).json({ message: resolved.error });
+    }
+    const items = resolved.items;
+    if (!items || items.length === 0) {
       return res.status(400).json({ message: 'Select at least one process before sending it for review.' });
     }
 
@@ -174,8 +209,9 @@ async function submitForReview(req, res) {
       });
     }
 
-    const prev = { status: selection.status, submittedBy: selection.submittedBy };
+    const prev = { status: selection.status, items: selection.items, submittedBy: selection.submittedBy };
     const actor = actorIdFrom(req);
+    selection.items = items;
     selection.status = 'in_review';
     selection.submittedBy = actor;
     selection.submittedAt = new Date();
@@ -193,7 +229,7 @@ async function submitForReview(req, res) {
     await onboardingService.markStep({ ...scope, step: 'processSelection', status: 'in_review' });
     await logWorkflow(req, selection, 'PROCESS_SELECTION_SUBMITTED',
       'Submitted the process list to the Super Manager for review.', prev,
-      { status: 'in_review', submittedBy: actor });
+      { status: 'in_review', items, submittedBy: actor });
     await notifyReviewers({ scope, req, action: 'review_requested', submittedBy: actor, note: req.body?.note });
 
     return respond(res, 'Process list sent to the Super Manager for review.', selection);
@@ -256,17 +292,28 @@ async function approveSelection(req, res) {
   try {
     const scope = scopeFrom(req);
     const selection = await onboardingService.getSelection(scope);
-    if (!['draft', 'changes_requested', 'sm_approved'].includes(selection.status)) {
+    if (!['draft', 'changes_requested', 'sm_approved', 'approved'].includes(selection.status)) {
       return res.status(409).json({
         message: 'The process list must be a draft, have requested changes, or be Super Manager-approved before it can be approved.'
       });
     }
-    if (selection.items.length === 0) {
+    const resolved = resolveIncomingItems(req, selection);
+    if (resolved.error) {
+      return res.status(400).json({ message: resolved.error });
+    }
+    const items = resolved.items;
+    if (!items || items.length === 0) {
       return res.status(400).json({ message: 'Select at least one process before approving the list.' });
     }
 
-    const prev = { status: selection.status };
+    // Re-approving an already-approved list with unchanged items is a no-op.
+    if (selection.status === 'approved' && itemsEqual(items, selection.items)) {
+      return respond(res, 'Process list already approved.', selection);
+    }
+
+    const prev = { status: selection.status, items: selection.items };
     const actor = actorIdFrom(req);
+    selection.items = items;
     selection.status = 'approved';
     selection.approvedAt = new Date();
     selection.reviewedBy = selection.reviewedBy || actor;
@@ -281,7 +328,7 @@ async function approveSelection(req, res) {
 
     await onboardingService.markStep({ ...scope, step: 'processSelection', status: 'approved' });
     await logWorkflow(req, selection, 'PROCESS_SELECTION_APPROVED',
-      'Approved the process list for this project.', prev, { status: 'approved' });
+      'Approved the process list for this project.', prev, { status: 'approved', items });
     await notifyReviewers({
       scope, req, action: 'approved', submittedBy: selection.submittedBy, note: req.body?.note
     });

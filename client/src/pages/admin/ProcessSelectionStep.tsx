@@ -159,46 +159,18 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
   const base = `/projects/${projectId}/process-selection`;
   const items = buildItems();
 
-  // Submit/approve only persist a draft first when selections actually
-  // changed since the last save — otherwise every approval left a redundant
-  // "Draft saved" entry in the review trail.
-  const hasUnsavedChanges = (() => {
-    const canonical = (list: ProcessSelectionItem[]) => {
-      const map = new Map<string, string>();
-      for (const item of list) {
-        const leaves = [...new Set([...(item.subProcesses || []), ...(item.activities || [])])].sort();
-        map.set(`${item.majorProcess}::${item.process}`, leaves.join('\u0001'));
-      }
-      return map;
-    };
-    const current = canonical(items);
-    const stored = canonical(selection.items || []);
-    if (current.size !== stored.size) return true;
-    for (const [key, value] of current) {
-      if (stored.get(key) !== value) return true;
-    }
-    return false;
-  })();
-
   const saveDraft = () => run('draft', base, { items }, 'PUT', 'Process list saved as a draft.');
-  // Submit persists current selections first, so edits made after an earlier
-  // draft save cannot send a stale stored list to the Super Manager.
+  // Submit sends the current selections with the request; the backend
+  // persists them as part of the transition (no separate draft-save entry).
   const submit = async () => {
     if (!projectId || items.length === 0 || !smAccepted) return;
     setBusy('submit');
     setError(null);
     setNotice(null);
     try {
-      if (hasUnsavedChanges) {
-        const draftRes = await apiFetch(base, { method: 'PUT', body: JSON.stringify({ items }) });
-        if (!draftRes.ok) {
-          const payload = await draftRes.json().catch(() => ({}));
-          throw new Error(payload?.message || `Request failed (${draftRes.status})`);
-        }
-      }
       const res = await apiFetch(`${base}/submit`, {
         method: 'POST',
-        body: JSON.stringify({ note: '' })
+        body: JSON.stringify({ items, note: '' })
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
@@ -212,24 +184,17 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
     }
   };
 
-  // Approve persists the currently visible selections first, so edits made
-  // after an earlier draft save cannot approve a stale stored list.
+  // Approve sends the current selections with the request; the backend
+  // persists them as part of the approval (no separate draft-save entry).
   const approve = async () => {
     if (!projectId || items.length === 0) return;
     setBusy('approve');
     setError(null);
     setNotice(null);
     try {
-      if (hasUnsavedChanges) {
-        const draftRes = await apiFetch(base, { method: 'PUT', body: JSON.stringify({ items }) });
-        if (!draftRes.ok) {
-          const payload = await draftRes.json().catch(() => ({}));
-          throw new Error(payload?.message || `Request failed (${draftRes.status})`);
-        }
-      }
       const res = await apiFetch(`${base}/approve`, {
         method: 'POST',
-        body: JSON.stringify({ note: '' })
+        body: JSON.stringify({ items, note: '' })
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));

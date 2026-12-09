@@ -189,10 +189,11 @@ async function run() {
     assert.ok(onboarding.processSelection.completedAt, 'Approving completes the mandatory onboarding step');
     assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_APPROVED' }));
 
-    // 9. Approval is one-way; a second approval is rejected.
+    // 9. Re-approving an unchanged approved list is an idempotent no-op.
     const again = mockRes();
     await approveSelection(makeReq(adminUser, project, {}), again);
-    assert.strictEqual(again.statusCode, 409);
+    assert.strictEqual(again.statusCode, 200);
+    assert.strictEqual(again.body.processSelection.status, 'approved');
 
     // 10. Super Manager can read the selection via tenant scope only (review route),
     //     and history entries carry readable actor names for the UI timeline.
@@ -322,6 +323,36 @@ async function run() {
     otherDoc = await onboardingService.getOrCreateOnboarding(otherScope);
     assert.strictEqual(otherDoc.status, 'completed');
     assert.strictEqual(otherDoc.processSelection.status, 'approved');
+
+    // 14. Approve/submit persist items silently: no draft_saved entries, and
+    //     re-approving an unchanged approved list is an idempotent no-op.
+    const draftSavedCount = async () =>
+      (await onboardingService.getSelection(otherScope)).history.filter(h => h.action === 'draft_saved').length;
+    const draftsBefore = await draftSavedCount();
+    const historyBefore = (await onboardingService.getSelection(otherScope)).history.length;
+
+    const reapproveSame = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, { items: [ITEMS[1]] }), reapproveSame);
+    assert.strictEqual(reapproveSame.statusCode, 200, `Idempotent re-approve failed: ${JSON.stringify(reapproveSame.body)}`);
+    assert.strictEqual(reapproveSame.body.processSelection.status, 'approved');
+    assert.strictEqual((await onboardingService.getSelection(otherScope)).history.length, historyBefore);
+    assert.strictEqual(await draftSavedCount(), draftsBefore);
+
+    const reapproveChanged = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, { items: ITEMS }), reapproveChanged);
+    assert.strictEqual(reapproveChanged.statusCode, 200, `Changed re-approve failed: ${JSON.stringify(reapproveChanged.body)}`);
+    assert.strictEqual(reapproveChanged.body.processSelection.items.length, 2);
+    assert.strictEqual(reapproveChanged.body.processSelection.history.at(-1).action, 'approved');
+    assert.strictEqual(await draftSavedCount(), draftsBefore);
+
+    const submitEdited = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, { items: [ITEMS[0]] }), submitEdited);
+    assert.strictEqual(submitEdited.statusCode, 200, `Submit-with-items failed: ${JSON.stringify(submitEdited.body)}`);
+    assert.strictEqual(submitEdited.body.processSelection.status, 'in_review');
+    assert.strictEqual(submitEdited.body.processSelection.items.length, 1);
+    assert.strictEqual(submitEdited.body.processSelection.items[0].process, 'Recruitment');
+    assert.strictEqual(submitEdited.body.processSelection.history.at(-1).action, 'submitted_for_review');
+    assert.strictEqual(await draftSavedCount(), draftsBefore);
 
     console.log('================================================================');
     console.log('PROJECT ONBOARDING PROCESS WORKFLOW TESTS PASSED');

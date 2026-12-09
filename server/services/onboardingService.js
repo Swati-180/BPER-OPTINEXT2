@@ -109,7 +109,7 @@ async function markStep({ companyId, projectId, step, status, metadata = {} }) {
     // Manager step explicitly reopened by sending a new invitation, and an
     // approved process list reopened for editing after onboarding completed.
     const reopenByNewInvite = step === 'superManagerInvite' && currentStatus === 'skipped' && status === 'invited';
-    const reopenApprovedSelection = docCompleted && step === 'processSelection' && currentStatus === 'approved' && status === 'draft';
+    const reopenApprovedSelection = docCompleted && step === 'processSelection' && currentStatus === 'approved' && ['draft', 'in_review'].includes(status);
     if (!reopenByNewInvite && !reopenApprovedSelection) return current;
   }
   if (currentTerminal && nextTerminal) {
