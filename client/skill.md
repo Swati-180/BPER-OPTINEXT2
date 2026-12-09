@@ -122,7 +122,7 @@ A global role literally `project_admin` without `isProjectAdmin` falls through t
 | `/register/invite/:token`, `/register/:token` | public `InviteRegistration` |
 | `/choose-portal` | `ManagerChoosePortalRoute` (role dispatch) |
 | `/super-admin/*` | `ProtectedRoute allowedRoles={["super_admin"]}` → `SuperAdminDashboard` |
-| `/admin/projects` | `ProtectedRoute ["admin","project_admin"]` → `ProjectSelectionHub` (super admin deliberately excluded) |
+| `/admin/projects` | `ProtectedRoute ["admin","project_admin","manager"]` → `ProjectSelectionHub` (super admin deliberately excluded; `manager` included because Super Managers hold global role `manager` and multi-project managers are routed here by `PortalSelectionPage`) |
 | `/employee-portal` | super_admin → `/super-admin`, else → `/employee/dashboard` (any non-super role) |
 | `/manager-portal` | manager → `ManagerHomeRedirect`, admin → `/admin/projects`, super_admin → `/super-admin`, else employee portal |
 | `/admin-portal` | admin/isProjectAdmin → `/admin/projects`; super_admin check comes **after** this; manager → manager portal, others → employee portal |

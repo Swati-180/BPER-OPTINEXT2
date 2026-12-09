@@ -546,11 +546,11 @@ export default function App() {
           }
         />
 
-        {/* Company Admin / Project Admin Project Selection Hub (Super Admin has no operational/employee access) */}
+        {/* Project Selection Hub — Company Admin / Project Admin / Manager (incl. Super Manager, whose global role is manager). Super Admin has no operational/employee access. */}
         <Route
           path="/admin/projects"
           element={
-            <ProtectedRoute user={user} allowedRoles={["admin", "project_admin"]}>
+            <ProtectedRoute user={user} allowedRoles={["admin", "project_admin", "manager"]}>
               <Suspense fallback={<TablePageSkeleton rows={7} />}>
                 <ProjectSelectionHub user={user} onLogout={handleLogout} />
               </Suspense>
