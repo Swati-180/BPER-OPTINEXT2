@@ -1073,7 +1073,9 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
 
   const effectiveCompanyIdForProject = isGlobalModalAction ? modalTargetCompanyId : (selectedCompany?._id || modalTargetCompanyId);
   const finalProjectCode = newProject.code.trim().toUpperCase();
-  const isProjectCodeDuplicate = !!finalProjectCode && getProjectCodesForCompany(effectiveCompanyIdForProject).has(finalProjectCode);
+  const isProjectCodeDuplicate = !!finalProjectCode
+    && !(editingProject && finalProjectCode === String(editingProject.code || '').toUpperCase())
+    && getProjectCodesForCompany(effectiveCompanyIdForProject).has(finalProjectCode);
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();

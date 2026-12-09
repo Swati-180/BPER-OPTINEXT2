@@ -155,7 +155,7 @@ async function saveDraft(req, res) {
   try {
     const scope = scopeFrom(req);
     const selection = await onboardingService.getSelection(scope);
-    if (!['draft', 'changes_requested', 'sm_approved', 'approved'].includes(selection.status)) {
+    if (!['draft', 'changes_requested', 'changes_made', 'sm_approved', 'approved'].includes(selection.status)) {
       return res.status(409).json({
         message: 'The process list is currently under review and cannot be edited.'
       });
@@ -201,7 +201,7 @@ async function submitForReview(req, res) {
   try {
     const scope = scopeFrom(req);
     const selection = await onboardingService.getSelection(scope);
-    if (!['draft', 'changes_requested', 'sm_approved', 'approved'].includes(selection.status)) {
+    if (!['draft', 'changes_requested', 'changes_made', 'sm_approved', 'approved'].includes(selection.status)) {
       return res.status(409).json({ message: 'The process list is already under review.' });
     }
     const resolved = resolveIncomingItems(req, selection);
@@ -276,29 +276,40 @@ async function sendBackForChanges(req, res) {
       return res.status(400).json({ message: validationError });
     }
 
+    const edited = !itemsEqual(items, selection.items);
     const note = String(req.body?.note || '').slice(0, 1000);
     if (!note.trim()) {
-      return res.status(400).json({ message: 'Please add a note explaining your requested changes for the admin.' });
+      return res.status(400).json({
+        message: edited
+          ? 'Please add a note explaining your changes for the admin.'
+          : 'Please add a note explaining your requested changes for the admin.'
+      });
     }
     const actor = actorIdFrom(req);
     const prev = { status: selection.status, items: selection.items };
+    const mode = edited ? 'changes_made' : 'changes_requested';
     selection.items = items;
-    selection.status = 'changes_requested';
+    selection.status = mode;
     selection.reviewedBy = actor;
     selection.reviewedAt = new Date();
     selection.approvedAt = null;
-    selection.history.push({ action: 'changes_requested', actorId: actor, note, at: new Date() });
+    selection.history.push({ action: mode, actorId: actor, note, at: new Date() });
     await selection.save();
 
-    await onboardingService.markStep({ ...scope, step: 'processSelection', status: 'changes_requested' });
-    await logWorkflow(req, selection, 'PROCESS_SELECTION_CHANGES_REQUESTED',
-      'Super Manager requested changes to the process list.', prev,
-      { status: 'changes_requested', items, note });
+    await onboardingService.markStep({ ...scope, step: 'processSelection', status: mode });
+    await logWorkflow(req, selection,
+      edited ? 'PROCESS_SELECTION_CHANGES_MADE' : 'PROCESS_SELECTION_CHANGES_REQUESTED',
+      edited
+        ? 'Super Manager made changes to the process list.'
+        : 'Super Manager requested changes to the process list.', prev,
+      { status: mode, items, note });
     await notifyReviewers({
-      scope, req, action: 'changes_requested', submittedBy: selection.submittedBy, note
+      scope, req, action: mode, submittedBy: selection.submittedBy, note
     });
 
-    return respond(res, 'Process list sent back with requested changes.', selection);
+    return respond(res, edited
+      ? 'Changes made sent back to the admin.'
+      : 'Changes requested sent back to the admin.', selection);
   } catch (err) {
     console.error('sendBackForChanges error:', err);
     return res.status(500).json({ message: 'Unable to send the process list back.', error: err.message });
@@ -313,9 +324,11 @@ async function approveSelection(req, res) {
   try {
     const scope = scopeFrom(req);
     const selection = await onboardingService.getSelection(scope);
-    if (!['draft', 'changes_requested', 'sm_approved', 'approved'].includes(selection.status)) {
+    // The admin is the final approver — Super Manager approval is never a
+    // prerequisite, and an in-flight review can be overridden.
+    if (!['draft', 'in_review', 'changes_requested', 'changes_made', 'sm_approved', 'approved'].includes(selection.status)) {
       return res.status(409).json({
-        message: 'The process list must be a draft, have requested changes, or be Super Manager-approved before it can be approved.'
+        message: 'The process list cannot be approved in its current state.'
       });
     }
     const resolved = resolveIncomingItems(req, selection);

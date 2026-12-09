@@ -1,6 +1,6 @@
 /**
  * Step 3 of project onboarding: process-list state machine
- * draft -> in_review -> changes_requested -> approved, with admin/SM role gates,
+ * draft -> in_review -> changes_made/changes_requested -> approved, with admin/SM role gates,
  * audit entries, and the shared onboarding step kept in sync.
  */
 const assert = require('assert');
@@ -131,10 +131,7 @@ async function run() {
     assert.strictEqual(await stepStatus(scope), 'in_review');
     assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_SUBMITTED' }));
 
-    // 5. Admin cannot approve while the SM is reviewing.
-    const prematureApprove = mockRes();
-    await approveSelection(makeReq(adminUser, project, {}), prematureApprove);
-    assert.strictEqual(prematureApprove.statusCode, 409);
+    // 5. (Admin final-approve override during review is covered in scenario 14.)
 
     // 6. SM edits the list and sends it back with changes.
     const edited = [
@@ -146,12 +143,13 @@ async function run() {
     const smRouteReq = { ...makeReq(smUser, project, { items: edited, note: 'Replace the second process.' }), project: undefined };
     await sendBackForChanges(smRouteReq, sentBack);
     assert.strictEqual(sentBack.statusCode, 200, `Send-back failed: ${JSON.stringify(sentBack.body)}`);
-    assert.strictEqual(sentBack.body.processSelection.status, 'changes_requested');
+    assert.strictEqual(sentBack.body.processSelection.status, 'changes_made');
+    assert.strictEqual(sentBack.body.processSelection.history.at(-1).action, 'changes_made');
     assert.strictEqual(sentBack.body.processSelection.items[1].process, 'Accounts Payable');
     assert.strictEqual(sentBack.body.processSelection.history.at(-1).note, 'Replace the second process.');
     assert.strictEqual(String(sentBack.body.processSelection.reviewedBy), String(superManager._id));
-    assert.strictEqual(await stepStatus(scope), 'changes_requested');
-    assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_CHANGES_REQUESTED' }));
+    assert.strictEqual(await stepStatus(scope), 'changes_made');
+    assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_CHANGES_MADE' }));
 
     // 7. Only a project-scoped Super Manager can send a list back.
     const managerGateRes = mockRes();
@@ -354,6 +352,21 @@ async function run() {
     assert.strictEqual(submitEdited.body.processSelection.history.at(-1).action, 'submitted_for_review');
     assert.strictEqual(await draftSavedCount(), draftsBefore);
 
+    // Admin override: final approval does not require the SM to approve first.
+    const adminOverride = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, { items: [ITEMS[0]] }), adminOverride);
+    assert.strictEqual(adminOverride.statusCode, 200, `Admin override approve failed: ${JSON.stringify(adminOverride.body)}`);
+    assert.strictEqual(adminOverride.body.processSelection.status, 'approved');
+    const smAfterOverride = mockRes();
+    await approveSelectionReview(smApproveReq, smAfterOverride);
+    assert.strictEqual(smAfterOverride.statusCode, 409);
+
+    // Resubmit from approved so the completeness scenarios below start in_review.
+    const resubmitAfterOverride = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, { items: [ITEMS[0]] }), resubmitAfterOverride);
+    assert.strictEqual(resubmitAfterOverride.statusCode, 200);
+    assert.strictEqual(resubmitAfterOverride.body.processSelection.status, 'in_review');
+
     // 15. Completeness validation: every selected process needs a sub-process.
     //     Draft saves stay exempt (work in progress); transitions reject.
     const noLeafItem = { ...ITEMS[0], subProcesses: [], activities: [] };
@@ -366,13 +379,21 @@ async function run() {
     assert.strictEqual(smNoLeaf.statusCode, 400);
     assert.match(smNoLeaf.body.message, /sub-process/);
 
+    const smEditedNoNote = mockRes();
+    await sendBackForChanges(
+      { ...makeReq(smUser, otherProject, { items: [ITEMS[1]] }), project: undefined },
+      smEditedNoNote
+    );
+    assert.strictEqual(smEditedNoNote.statusCode, 400);
+    assert.match(smEditedNoNote.body.message, /explaining your changes/);
+
     const smSendBackNoNote = mockRes();
     await sendBackForChanges(
       { ...makeReq(smUser, otherProject, { items: [ITEMS[0]] }), project: undefined },
       smSendBackNoNote
     );
     assert.strictEqual(smSendBackNoNote.statusCode, 400);
-    assert.match(smSendBackNoNote.body.message, /note/);
+    assert.match(smSendBackNoNote.body.message, /requested changes/);
 
     const smSendBackOk = mockRes();
     await sendBackForChanges(
