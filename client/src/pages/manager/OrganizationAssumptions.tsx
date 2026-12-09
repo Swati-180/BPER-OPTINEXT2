@@ -28,6 +28,7 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import UniversalDownloadButton from '../../components/common/UniversalDownloadButton';
+import PostOnboardingTip from '../admin/PostOnboardingTip';
 
 export default function OrganizationAssumptionsPage({ embedded = false, selectedMajorProcesses, onSaved }: {
   embedded?: boolean;
@@ -280,6 +281,9 @@ export default function OrganizationAssumptionsPage({ embedded = false, selected
           Efficiency factor and annual cost assumptions are used strictly for scenario modelling and hypothetical consolidation projections. They do not represent audited historical savings or realized headcount reductions. Official operational effort and actual submission hours remain separate.
         </AlertDescription>
       </Alert>
+
+      {/* Onboarding only, directly below the notice: where to change this data after onboarding. */}
+      {embedded && <PostOnboardingTip step="assumptions" />}
 
       {/* Status Messages */}
       {successMessage && (

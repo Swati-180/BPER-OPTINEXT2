@@ -7,6 +7,7 @@ import { apiFetch, createCustomActivity, createCustomProcess, getTaxonomyProcess
 import { loadTenantContext } from '../../lib/authStorage';
 import ProcessSelectionTimeline from '../../components/ProcessSelectionTimeline';
 import type { ProcessSelectionItem, ProjectOnboardingData } from '../../components/AdminOnboardingGate';
+import PostOnboardingTip from './PostOnboardingTip';
 
 interface TaxonomyRow {
   _id?: string;
@@ -364,6 +365,8 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
           to your Super Manager for review — or approve it directly.
         </p>
       </div>
+
+      {!isEditMode && <PostOnboardingTip step="processSelection" />}
 
       {status === 'sm_approved' && (
         <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">

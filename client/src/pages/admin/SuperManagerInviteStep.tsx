@@ -6,6 +6,7 @@ import {
 import { apiFetch } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
 import type { ProjectOnboardingData } from '../../components/AdminOnboardingGate';
+import PostOnboardingTip from './PostOnboardingTip';
 
 type Invite = ProjectOnboardingData['superManagerInvites'][number];
 
@@ -105,11 +106,17 @@ export default function SuperManagerInviteStep({ data, onChanged, showSkip = tru
           <h2 className="text-lg font-semibold text-slate-900">Invite a Super Manager</h2>
         </div>
         <p className="mt-1 text-sm text-slate-600">
-          Inviting a Super Manager is optional — you can skip this step and finish onboarding without one.
-          If they accept, they can review and refine the process list you select in the next step.
+          Inviting a Super Manager is optional. You can skip this step and finish onboarding without one.
           Only one Super Manager is allowed per project at a time.
         </p>
+        <p className="mt-2 text-sm text-slate-600">
+          The Super Manager reviews the process list from the next step and approves it for
+          your final approval, and uses the manager portal to review employee submissions, manage users,
+          and invite employees.
+        </p>
       </div>
+
+      <PostOnboardingTip step="superManagerInvite" />
 
       <AnimatePresence initial={false}>
         {error && (
