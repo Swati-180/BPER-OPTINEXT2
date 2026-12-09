@@ -1,6 +1,7 @@
 const ProcessAnalysis = require('../models/ProcessAnalysis');
 const WDTSubmission = require('../models/WDTSubmission');
 const Taxonomy = require('../models/Taxonomy');
+const { getApprovedProjectProcessScope, mergePendingScopeAssessments } = require('../services/projectScopeService');
 const {
   getEffectiveStandardMonthlyHours,
   getEffectiveCategoryMap,
@@ -78,9 +79,10 @@ function normalizeCacheKey(dept, tenantScope = {}) {
 }
 
 async function computeSixBySixData(department, tenantScope = {}) {
-  const [standardMonthlyHours, categoryMap] = await Promise.all([
+  const [standardMonthlyHours, categoryMap, scope] = await Promise.all([
     getEffectiveStandardMonthlyHours(),
-    getEffectiveCategoryMap()
+    getEffectiveCategoryMap(),
+    getApprovedProjectProcessScope({ tenantScope })
   ]);
   // 1. Sync new processes from WDT submissions
   const { SYSTEM_TEST_ACCOUNT_IDS } = require('../utils/gradeStandardizer');
@@ -259,8 +261,16 @@ async function computeSixBySixData(department, tenantScope = {}) {
     };
   });
 
-  console.log(`[6x6 Report] Successfully enriched and computed ${enrichedData.length} records.`);
-  return enrichedData;
+  const scopedData = scope
+    ? enrichedData.filter((item) =>
+        scope.matchesRow({ majorProcess: item.tower, process: item.subProcessGroup })
+      )
+    : enrichedData;
+
+  const finalData = mergePendingScopeAssessments(scopedData, scope, department);
+
+  console.log(`[6x6 Report] Successfully enriched and computed ${finalData.length} records.`);
+  return finalData;
 }
 
 const getSixBySixData = async (req, res) => {

@@ -519,8 +519,10 @@ export default function Dashboard() {
     if (anyExporting) return;
     setExportError(null);
     setIsDownloadingRawWdt(true);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 60_000);
     try {
-      const response = await apiFetch('/export/wdt-submissions');
+      const response = await apiFetch('/export/wdt-submissions', { signal: controller.signal });
       if (!response.ok) {
         const errBody = await response.json().catch(() => null);
         throw new Error(errBody?.message || `Failed to download raw WDT data (HTTP ${response.status})`);
@@ -536,8 +538,12 @@ export default function Dashboard() {
       window.URL.revokeObjectURL(url);
     } catch (err: any) {
       console.error('Failed to download raw WDT data:', err);
-      setExportError(err?.message || 'Failed to download raw WDT data.');
+      const msg = err?.name === 'AbortError'
+        ? 'Export timed out after 60 seconds. Please try again.'
+        : (err?.message || 'Failed to download raw WDT data.');
+      setExportError(msg);
     } finally {
+      window.clearTimeout(timeoutId);
       setIsDownloadingRawWdt(false);
     }
   }
@@ -609,8 +615,9 @@ export default function Dashboard() {
         consolidation: consolidationRef.current,
         recentReviews: recentReviewsRef.current,
       });
-    } catch (err) {
+    } catch (err: any) {
       console.error('PDF export failed:', err);
+      setExportError(err?.message || 'Failed to export PDF.');
     } finally {
       setIsExporting(false);
     }
@@ -648,6 +655,8 @@ export default function Dashboard() {
   }, [dashboard?.charts?.towerFte, fteSummary?.charts?.byTower]);
 
   const maxTowerFte = towerDistribution.length > 0 ? Math.max(...towerDistribution.map((t) => safeNumber(t.fte, 0))) : 1;
+  const approvedTowerCount = new Set(selectedProcesses.map((p) => p.majorProcess).filter(Boolean)).size;
+  const displayTowerCount = towerDistribution.length > 0 ? towerDistribution.length : approvedTowerCount;
 
   const topActivities = useMemo(() => {
     return Array.isArray(dashboard?.charts?.topActivities) ? dashboard!.charts!.topActivities! : [];
@@ -900,36 +909,13 @@ export default function Dashboard() {
         )}
       </section>
 
-      {selectedProcesses.length > 0 && (
-        <section className="mt-3.5 rounded-2xl border border-[#D9E4F2] bg-white p-4 shadow-[0_5px_14px_rgba(16,42,80,0.06)]">
-          <div className="flex items-center gap-2">
-            <Layers size={16} className="text-[#165BAA]" />
-            <h3 className="text-sm font-bold text-[#102846]">Selected processes for this project</h3>
-            <span className="rounded-md border border-[#BFD5F2] bg-[#EEF5FF] px-2 py-0.5 text-[11px] font-bold text-[#1E5EAB]">
-              {selectedProcesses.length} approved
-            </span>
-          </div>
-          <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
-            {selectedProcesses.map((item, index) => (
-              <div key={`${item.majorProcess}-${item.process}-${index}`} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#165BAA]">{item.majorProcess}</p>
-                <p className="mt-0.5 text-sm font-semibold text-[#1E293B]">{item.process}</p>
-                {(item.subProcesses || []).length > 0 && (
-                  <p className="mt-1 text-[11px] text-[#64748B]">{item.subProcesses.join(' · ')}</p>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
       <section ref={chartsRowRef} className="grid grid-cols-1 gap-3.5 xl:grid-cols-[2fr_1fr]">
         <article ref={towerChartRef} className="rounded-2xl border border-[#D9E4F2] bg-white p-3.5 shadow-[0_5px_14px_rgba(16,42,80,0.06)] xl:h-[435px] flex flex-col">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h3 id="fte-distribution" className="scroll-mt-20 text-xl font-bold text-[#102846]">FTE Distribution by Tower</h3>
               <span className="rounded-md border border-[#BFD5F2] bg-[#EEF5FF] px-2 py-0.5 text-[11px] font-bold text-[#1E5EAB]">
-                {towerDistribution.length > 0 ? `${towerDistribution.length} Towers` : '18 Towers'}
+                {displayTowerCount > 0 ? `${displayTowerCount} ${displayTowerCount === 1 ? 'Tower' : 'Towers'}` : '0 Towers'}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -956,7 +942,9 @@ export default function Dashboard() {
             </div>
           </div>
           <p className="mt-1 text-xs text-[#617C9E]">
-            Live FTE and workload hours across all {towerDistribution.length || 18} functional towers
+            {displayTowerCount > 0
+              ? `Live FTE and workload hours across ${displayTowerCount} ${displayTowerCount === 1 ? 'functional tower' : 'functional towers'}`
+              : 'No functional towers with workload data yet'}
           </p>
 
           <div className="mt-3 space-y-1.5 overflow-y-auto flex-1 pr-1.5 custom-scrollbar">
@@ -1006,7 +994,14 @@ export default function Dashboard() {
 
           <div className="mt-2.5 pt-2 border-t border-[#E8EFF8] flex items-center justify-between text-xs text-[#617C9E]">
             <span className="text-[11px]">
-              All <strong className="text-[#102846]">{towerDistribution.length || 18}</strong> functional towers active
+              {displayTowerCount > 0 ? (
+                <>
+                  <strong className="text-[#102846]">{displayTowerCount}</strong>{' '}
+                  {displayTowerCount === 1 ? 'functional tower' : 'functional towers'} in scope
+                </>
+              ) : (
+                'No active functional towers yet'
+              )}
             </span>
             <button
               type="button"

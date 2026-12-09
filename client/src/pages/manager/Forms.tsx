@@ -24,23 +24,6 @@ type PendingUserApproval = {
 
 const initialPendingUserApprovals: PendingUserApproval[] = [];
 
-const EFFECTIVE_ROLE_LABELS: Record<string, string> = {
-	company_admin: 'Company Admin',
-	project_admin: 'Project Admin',
-	super_manager: 'Super Manager',
-	manager: 'Manager',
-	employee: 'Employee',
-};
-
-// Privileges derive from memberships; the preserved global role must not make
-// a promoted Company/Project Admin look like a pending plain employee.
-function effectiveRoleOf(u: any): string {
-	const raw = String(u?.effectiveRole || '').toLowerCase();
-	if (raw) return raw;
-	const global = String(u?.role || 'employee').toLowerCase();
-	return global === 'admin' ? 'company_admin' : global;
-}
-
 function reviewBadgeClass(status: BperSubmissionRecord['status']) {
 	if (status === 'Approved') return 'border-emerald-200 bg-emerald-100 text-emerald-800';
 	if (status === 'Changes Requested') return 'border-amber-300 bg-amber-100 text-amber-800';
@@ -100,8 +83,10 @@ export default function FormsPage() {
 		if (isExportingRawWdt) return;
 		setRawWdtExportError(null);
 		setIsExportingRawWdt(true);
+		const controller = new AbortController();
+		const timeoutId = window.setTimeout(() => controller.abort(), 60_000);
 		try {
-			const response = await apiFetch('/export/wdt-submissions');
+			const response = await apiFetch('/export/wdt-submissions', { signal: controller.signal });
 			if (!response.ok) {
 				const errBody = await response.json().catch(() => null);
 				throw new Error(errBody?.message || `Failed to export Raw WDT Excel (HTTP ${response.status})`);
@@ -117,8 +102,12 @@ export default function FormsPage() {
 			window.URL.revokeObjectURL(url);
 		} catch (err: any) {
 			console.error('Failed to export Raw WDT Excel:', err);
-			setRawWdtExportError(err?.message || 'Failed to export Raw WDT Excel.');
+			const msg = err?.name === 'AbortError'
+				? 'Export timed out after 60 seconds. Please try again.'
+				: (err?.message || 'Failed to export Raw WDT Excel.');
+			setRawWdtExportError(msg);
 		} finally {
+			window.clearTimeout(timeoutId);
 			setIsExportingRawWdt(false);
 		}
 	}
@@ -188,13 +177,13 @@ export default function FormsPage() {
 							const users = await usersRes.json().catch(() => []);
 							const rawList = Array.isArray(users) ? users : (users.users || users.data || []);
 							const pending = rawList.filter((u: any) =>
-								effectiveRoleOf(u) === 'employee' && u.formAccessGranted === false
+								u.role === 'employee' && u.formAccessGranted === false
 							);
 							setPendingUserApprovals(pending.map((u: any) => ({
 								id: u._id,
 								name: u.name,
 								email: u.email,
-								role: EFFECTIVE_ROLE_LABELS[effectiveRoleOf(u)] || u.role,
+								role: u.role,
 								requestedRole: 'Employee'
 							})));
 						}
@@ -703,27 +692,27 @@ export default function FormsPage() {
 									{adminFiltered
 										.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 										.map((record) => (
-										<tr key={record.referenceId} className="hover:bg-slate-50/70">
-											<td className="px-5 py-3.5 font-semibold text-slate-900">{record.employee.name}</td>
-											<td className="px-5 py-3.5 font-mono text-xs text-slate-600">{record.employee.employeeId || '—'}</td>
-											<td className="px-5 py-3.5 text-slate-600">{record.employee.department || '—'}</td>
-											<td className="px-5 py-3.5">
-												<span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${reviewBadgeClass(record.status)}`}>
-													{record.status}
-												</span>
-											</td>
-											<td className="px-5 py-3.5 tabular-nums text-slate-700">{Number(record.totalHours || 0).toFixed(1)}h</td>
-											<td className="px-5 py-3.5 text-right">
-												<button
-													type="button"
-													onClick={() => { setSelectedReferenceId(record.referenceId); setIsDetailOpen(true); }}
-													className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#185FA5] hover:bg-blue-50"
-												>
-													View Details
-												</button>
-											</td>
-										</tr>
-									))}
+											<tr key={record.referenceId} className="hover:bg-slate-50/70">
+												<td className="px-5 py-3.5 font-semibold text-slate-900">{record.employee.name}</td>
+												<td className="px-5 py-3.5 font-mono text-xs text-slate-600">{record.employee.employeeId || '—'}</td>
+												<td className="px-5 py-3.5 text-slate-600">{record.employee.department || '—'}</td>
+												<td className="px-5 py-3.5">
+													<span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${reviewBadgeClass(record.status)}`}>
+														{record.status}
+													</span>
+												</td>
+												<td className="px-5 py-3.5 tabular-nums text-slate-700">{Number(record.totalHours || 0).toFixed(1)}h</td>
+												<td className="px-5 py-3.5 text-right">
+													<button
+														type="button"
+														onClick={() => { setSelectedReferenceId(record.referenceId); setIsDetailOpen(true); }}
+														className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#185FA5] hover:bg-blue-50"
+													>
+														View Details
+													</button>
+												</td>
+											</tr>
+										))}
 								</tbody>
 							</table>
 						</div>
@@ -959,30 +948,30 @@ export default function FormsPage() {
 								{activeQueue
 									.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 									.map((record) => (
-									<tr key={record.referenceId} className="hover:bg-slate-50/70">
-										<td className="px-5 py-3 font-semibold text-slate-900">{record.employee.name}</td>
-										<td className="px-5 py-3 font-mono text-xs text-slate-600">{record.employee.employeeId || '—'}</td>
-										<td className="px-5 py-3 text-slate-600">{record.employee.department || '—'}</td>
-										<td className="px-5 py-3">
-											<span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${reviewBadgeClass(record.status)}`}>
-												{record.status}
-											</span>
-										</td>
-										<td className="px-5 py-3 tabular-nums text-slate-700">{Number(record.totalHours || 0).toFixed(1)}h</td>
-										<td className="px-5 py-3 text-right">
-											<button
-												type="button"
-												onClick={() => {
-													setSelectedReferenceId(record.referenceId);
-													setIsDetailOpen(true);
-												}}
-												className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#185FA5] hover:bg-blue-50"
-											>
-												View Details
-											</button>
-										</td>
-									</tr>
-								))}
+										<tr key={record.referenceId} className="hover:bg-slate-50/70">
+											<td className="px-5 py-3 font-semibold text-slate-900">{record.employee.name}</td>
+											<td className="px-5 py-3 font-mono text-xs text-slate-600">{record.employee.employeeId || '—'}</td>
+											<td className="px-5 py-3 text-slate-600">{record.employee.department || '—'}</td>
+											<td className="px-5 py-3">
+												<span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${reviewBadgeClass(record.status)}`}>
+													{record.status}
+												</span>
+											</td>
+											<td className="px-5 py-3 tabular-nums text-slate-700">{Number(record.totalHours || 0).toFixed(1)}h</td>
+											<td className="px-5 py-3 text-right">
+												<button
+													type="button"
+													onClick={() => {
+														setSelectedReferenceId(record.referenceId);
+														setIsDetailOpen(true);
+													}}
+													className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#185FA5] hover:bg-blue-50"
+												>
+													View Details
+												</button>
+											</td>
+										</tr>
+									))}
 							</tbody>
 						</table>
 					</div>

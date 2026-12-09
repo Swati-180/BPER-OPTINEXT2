@@ -24,7 +24,13 @@ declare global {
 }
 
 async function capture(el: HTMLElement, pixelRatio = 1.5): Promise<string> {
-  return toJpeg(el, { quality: 0.88, pixelRatio, cacheBust: true, backgroundColor: '#ffffff' });
+  return toJpeg(el, {
+    quality: 0.88,
+    pixelRatio,
+    cacheBust: false,
+    skipFonts: true,
+    backgroundColor: '#ffffff',
+  });
 }
 
 interface PdfCursor {
