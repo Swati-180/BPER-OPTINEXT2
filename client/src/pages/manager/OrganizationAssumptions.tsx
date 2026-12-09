@@ -15,6 +15,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import {
+  apiFetch,
   getOrganizationAssumptions,
   updateOrganizationAssumptions,
   OrganizationAssumptions as IAssumptions,
@@ -58,10 +59,12 @@ export default function OrganizationAssumptionsPage({ embedded = false, selected
   const [processMappings, setProcessMappings] = useState<Array<{ majorProcess: string; category: 'core' | 'support' }>>([]);
   const [unmappedProcesses, setUnmappedProcesses] = useState<string[]>([]);
   const [processSearchQuery, setProcessSearchQuery] = useState('');
+  const [fetchedSelectedMajors, setFetchedSelectedMajors] = useState<string[] | null>(null);
+  const effectiveSelectedMajors = selectedMajorProcesses ?? fetchedSelectedMajors;
 
   const selectedMajorSet = useMemo(
-    () => (selectedMajorProcesses ? new Set(selectedMajorProcesses.map(major => major.toLowerCase())) : null),
-    [selectedMajorProcesses]
+    () => (effectiveSelectedMajors ? new Set(effectiveSelectedMajors.map(major => major.toLowerCase())) : null),
+    [effectiveSelectedMajors]
   );
   const visibleProcessMappings = useMemo(
     () => (selectedMajorSet
@@ -78,6 +81,27 @@ export default function OrganizationAssumptionsPage({ embedded = false, selected
     try {
       setLoading(true);
       setError(null);
+      // Standalone page: scope classification to this project's approved
+      // selection majors when one exists (embedded onboarding passes them in).
+      let majorsToShow = selectedMajorProcesses;
+      if (!embedded && !majorsToShow) {
+        const tenantProjectId = loadTenantContext()?.projectId;
+        if (tenantProjectId) {
+          try {
+            const selRes = await apiFetch(`/projects/${tenantProjectId}/process-selection`);
+            if (selRes.ok) {
+              const payload = await selRes.json().catch(() => null);
+              const selection = payload?.processSelection;
+              if (selection?.status === 'approved' && Array.isArray(selection.items)) {
+                majorsToShow = [...new Set(selection.items.map((item: any) => item.majorProcess).filter(Boolean))] as string[];
+                setFetchedSelectedMajors(majorsToShow);
+              }
+            }
+          } catch {
+            // Fail open: show the full mapping list.
+          }
+        }
+      }
       const data = await getOrganizationAssumptions();
       setOriginalConfig(data);
       setEfficiencyFactor(data.scenarioAssumptions?.efficiencyFactor ?? 0.35);
@@ -87,9 +111,9 @@ export default function OrganizationAssumptionsPage({ embedded = false, selected
       setScreeningThresholdHours(data.screeningSettings?.screeningThresholdHours ?? 26);
       setKeywords(data.screeningSettings?.screeningKeywords ?? ['automation', 'rpa', 'repeat']);
       const baseMappings = Array.isArray(data.processCategoryMappings) ? data.processCategoryMappings : [];
-      if (selectedMajorProcesses && selectedMajorProcesses.length > 0) {
+      if (majorsToShow && majorsToShow.length > 0) {
         const existing = new Set(baseMappings.map((m: any) => String(m.majorProcess || '').toLowerCase()));
-        const missing = selectedMajorProcesses
+        const missing = majorsToShow
           .filter(major => !existing.has(major.toLowerCase()))
           .map(major => ({ majorProcess: major, category: 'core' as const }));
         setProcessMappings([...baseMappings, ...missing]);
