@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  AlertCircle, CheckCircle2, Clock, Loader2, Mail, RefreshCw, ShieldCheck, UserPlus, XCircle
+  AlertCircle, CheckCircle2, Clock, Loader2, Mail, RefreshCw, UserPlus, XCircle
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
@@ -84,12 +84,6 @@ export default function SuperManagerInviteStep({ data, onChanged, showSkip = tru
   const resend = (invite: Invite) => run('resend', `/invite/${invite._id}/resend`, { deliveryMethod: 'email' }, 'Invitation resent.');
 
   const revoke = (invite: Invite) => run('revoke', `/invite/${invite._id}/revoke`, {}, 'Invitation revoked. You can now invite a replacement.');
-
-  const release = (invite: Invite) => {
-    setEmail(invite.email || '');
-    setName(invite.name || '');
-    run('release', `/projects/${projectId}/onboarding/super-manager/release`, {}, 'Super Manager released. Invite a replacement below.');
-  };
 
   return (
     <div className="space-y-5">
@@ -189,19 +183,7 @@ export default function SuperManagerInviteStep({ data, onChanged, showSkip = tru
                 </button>
               </>
             )}
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => release(current)}
-              className="inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-            >
-              {busy === 'release' ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
-              Replace Super Manager
-            </button>
           </div>
-          <p className="mt-3 text-xs text-slate-500">
-            Replacing revokes this invitation and the project's Super Manager access, then lets you invite someone new.
-          </p>
         </div>
       ) : (
         <div className="space-y-4">
