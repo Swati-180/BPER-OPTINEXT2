@@ -445,7 +445,7 @@ export default function ProcessReview() {
                           const checked = selectedProcesses.has(key);
                           const selectedLeaves = leaves[key] || new Set<string>();
                           return (
-                            <div key={row._id || key} className="rounded-lg bg-white px-3 py-2 shadow-sm">
+                            <div key={row._id || key} className={`rounded-lg px-3 py-2 shadow-sm ${checked ? 'border border-primary/40 bg-primary/5' : 'border border-transparent bg-white'}`}>
                               <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
                                 <input type="checkbox" checked={checked} disabled={!editable} onChange={() => toggleProcess(key)} />
                                 {row.process}

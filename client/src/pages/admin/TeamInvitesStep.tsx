@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Users } from 'lucide-react';
 import EmployeeInvites from '../manager/EmployeeInvites';
 import ManagerInvites from '../manager/ManagerInvites';
+import PostOnboardingTip from './PostOnboardingTip';
 
 export default function TeamInvitesStep() {
   const [tab, setTab] = useState<'employee' | 'manager'>('employee');
@@ -17,6 +18,8 @@ export default function TeamInvitesStep() {
           Optional. Invite managers and employees now — you can always invite people later.
         </p>
       </div>
+
+      <PostOnboardingTip step="teamInvites" />
 
       <div className="flex gap-2 border-b border-slate-200">
         {(['employee', 'manager'] as const).map(key => (

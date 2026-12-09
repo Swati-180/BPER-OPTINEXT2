@@ -10,9 +10,11 @@ const User = require('../models/User');
 const STEP_DEFS = {
   superManagerInvite: {
     statuses: ['not_started', 'invited', 'accepted', 'skipped'],
-    // Acceptance is mandatory to complete onboarding; 'skipped' is only a
-    // deferral (admin can draft processes first) and stays non-terminal.
-    terminal: ['accepted']
+    // The Super Manager invite is optional: explicitly skipping the step
+    // satisfies onboarding just like acceptance does. A step that was never
+    // acted on ('not_started') or an unaccepted invite ('invited') still
+    // blocks Finish until accepted, or revoked + skipped.
+    terminal: ['accepted', 'skipped']
   },
   processSelection: {
     statuses: ['not_started', 'draft', 'in_review', 'changes_requested', 'changes_made', 'sm_approved', 'approved'],
@@ -36,8 +38,10 @@ function isTerminal(step, status) {
 function isReady(doc) {
   if (!doc || doc.status === 'completed') return false;
   // Team invites are optional: finishing with nobody invited implicitly
-  // skips that step. Super Manager, process, and assumptions gate Finish —
-  // assumptions must be genuinely completed, not merely skipped.
+  // skips that step. The Super Manager step is optional too, but only via an
+  // explicit skip (accepted or skipped are both terminal). Process and
+  // assumptions gate Finish — assumptions must be genuinely completed, not
+  // merely skipped.
   return isTerminal('superManagerInvite', doc.superManagerInvite?.status)
     && isTerminal('processSelection', doc.processSelection?.status)
     && doc.assumptions?.status === 'completed';

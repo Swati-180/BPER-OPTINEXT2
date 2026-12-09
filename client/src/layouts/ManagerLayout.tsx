@@ -9,7 +9,6 @@ import {
   MessagesSquare,
   UserCircle,
   Mail,
-  ShieldCheck,
   BarChart,
   Activity,
   Layers,
@@ -273,9 +272,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
         { name: 'Forms', path: `${basePath}/forms`, icon: FileText },
         ...(!isSuperAdmin ? [
           { name: 'Users', path: `${basePath}/users`, icon: Users },
-          { name: 'Employee Invites', path: `${basePath}/employee-invites`, icon: Mail },
-          { name: 'Manager Invites', path: `${basePath}/manager-invites`, icon: UserCircle },
-          { name: 'Super Manager Invites', path: `${basePath}/super-manager-invites`, icon: ShieldCheck },
+          { name: 'Invite', path: `${basePath}/invites`, icon: Mail },
         ] : []),
         { name: 'WDT Analytics', path: `${basePath}/wdt-analytics`, icon: BarChart },
         { name: 'Workforce Capacity', path: `${basePath}/workforce-capacity`, icon: GitCompare },

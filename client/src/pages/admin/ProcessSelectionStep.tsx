@@ -7,6 +7,7 @@ import { apiFetch, createCustomActivity, createCustomProcess, getTaxonomyProcess
 import { loadTenantContext } from '../../lib/authStorage';
 import ProcessSelectionTimeline from '../../components/ProcessSelectionTimeline';
 import type { ProcessSelectionItem, ProjectOnboardingData } from '../../components/AdminOnboardingGate';
+import PostOnboardingTip from './PostOnboardingTip';
 
 interface TaxonomyRow {
   _id?: string;
@@ -61,6 +62,9 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
     }
     setSelectedProcesses(processKeys);
     setLeaves(leafMap);
+    // Open the majors that contain selections by default (others stay
+    // collapsed), so saved/sent-back selections are visible without searching.
+    setExpanded(Object.fromEntries([...new Set((selection.items || []).map(item => item.majorProcess))].map(major => [major, true])));
   }, [selection.items]);
 
   const loadCatalog = useCallback(async (forceRefresh = false) => {
@@ -365,6 +369,8 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
         </p>
       </div>
 
+      {!isEditMode && <PostOnboardingTip step="processSelection" />}
+
       {status === 'sm_approved' && (
         <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
@@ -479,7 +485,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
                       const checked = selectedProcesses.has(key);
                       const selectedLeaves = leaves[key] || new Set<string>();
                       return (
-                        <div key={row._id || key} className="rounded-lg bg-white px-3 py-2 shadow-sm">
+                        <div key={row._id || key} className={`rounded-lg px-3 py-2 shadow-sm ${checked ? 'border border-primary/40 bg-primary/5' : 'border border-transparent bg-white'}`}>
                           <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
                             <input type="checkbox" checked={checked} disabled={locked} onChange={() => toggleProcess(key)} />
                             {row.process}
@@ -537,6 +543,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
           </div>
           <p className="text-[11px] leading-relaxed text-slate-500">
             Sending for review is only available once a Super Manager has accepted the invitation.
+            Without one, approve the process list directly below.
           </p>
           {(status !== 'approved' || isEditMode) && (
             <button

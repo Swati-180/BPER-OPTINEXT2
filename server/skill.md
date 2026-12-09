@@ -740,9 +740,9 @@ Custom-activity writes do **not** call `invalidateCandidateCache()`, so the NLP 
 
 ### 8.1 Onboarding state machine (`services/onboardingService.js`)
 
-`STEP_DEFS` terminal states: `superManagerInvite: ['accepted']` (skipped is a non-terminal deferral), `processSelection: ['approved']`, `assumptions: ['completed','skipped']`, `teamInvites: ['completed','skipped']`.
+`STEP_DEFS` terminal states: `superManagerInvite: ['accepted','skipped']` (the SM invite is optional — an explicit skip satisfies the step; `not_started`/`invited` still block), `processSelection: ['approved']`, `assumptions: ['completed','skipped']`, `teamInvites: ['completed','skipped']`.
 
-`isReady(doc)` requires: not completed, SM invite **accepted**, process selection **approved**, and `assumptions.status === 'completed'` — assumptions `skipped` does **not** satisfy the gate. Team invites are optional (auto-skipped on completion).
+`isReady(doc)` requires: not completed, SM invite **accepted or skipped**, process selection **approved**, and `assumptions.status === 'completed'` — assumptions `skipped` does **not** satisfy the gate. Team invites are optional (auto-skipped on completion); the SM step has no auto-skip — it must be explicitly accepted or skipped. Process-selection submit-for-review still requires an accepted SM membership; without one the admin approves directly (`approveSelection` needs no SM).
 
 - `getOrCreateOnboarding`: atomic `findOneAndUpdate` upsert per `{companyId,projectId}` with `$setOnInsert` of all steps.
 - `markStep`: idempotent, status-based (not `completedAt`-based); protects terminal states; only two reopen exceptions (`skipped → invited` for SM, `approved → draft/in_review` for post-completion process edits); only terminal steps carry `completedAt`.

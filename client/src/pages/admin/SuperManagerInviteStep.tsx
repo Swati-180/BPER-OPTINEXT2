@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  AlertCircle, CheckCircle2, Clock, Loader2, Mail, RefreshCw, UserPlus, XCircle
+  AlertCircle, CheckCircle2, Clock, Loader2, Mail, RefreshCw, UserPlus, UserX, XCircle
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
 import type { ProjectOnboardingData } from '../../components/AdminOnboardingGate';
+import PostOnboardingTip from './PostOnboardingTip';
 
 type Invite = ProjectOnboardingData['superManagerInvites'][number];
 
@@ -42,6 +43,7 @@ export default function SuperManagerInviteStep({ data, onChanged, showSkip = tru
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmingRelease, setConfirmingRelease] = useState(false);
 
   const run = async (key: string, endpoint: string, body: object, successMessage: string) => {
     if (!projectId) return;
@@ -85,6 +87,17 @@ export default function SuperManagerInviteStep({ data, onChanged, showSkip = tru
 
   const revoke = (invite: Invite) => run('revoke', `/invite/${invite._id}/revoke`, {}, 'Invitation revoked. You can now invite a replacement.');
 
+  // Accepted invites cannot be revoked via /invite/:id/revoke (400); the
+  // onboarding release endpoint revokes them and deactivates the SM
+  // membership so a replacement can be invited.
+  const releaseSuperManager = async () => {
+    try {
+      await run('release', `/projects/${projectId}/onboarding/super-manager/release`, {}, 'Super Manager released. You can now invite a replacement.');
+    } finally {
+      setConfirmingRelease(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div>
@@ -93,11 +106,17 @@ export default function SuperManagerInviteStep({ data, onChanged, showSkip = tru
           <h2 className="text-lg font-semibold text-slate-900">Invite a Super Manager</h2>
         </div>
         <p className="mt-1 text-sm text-slate-600">
-          A Super Manager must accept the invitation before onboarding can be completed.
-          They can review and refine the process list you select in the next step.
+          Inviting a Super Manager is optional. You can skip this step and finish onboarding without one.
           Only one Super Manager is allowed per project at a time.
         </p>
+        <p className="mt-2 text-sm text-slate-600">
+          The Super Manager reviews the process list from the next step and approves it for
+          your final approval, and uses the manager portal to review employee submissions, manage users,
+          and invite employees.
+        </p>
       </div>
+
+      <PostOnboardingTip step="superManagerInvite" />
 
       <AnimatePresence initial={false}>
         {error && (
@@ -161,7 +180,7 @@ export default function SuperManagerInviteStep({ data, onChanged, showSkip = tru
             Step status: <span className="font-semibold text-slate-700">{step.status.replace(/_/g, ' ')}</span>
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
-            {current.registrationStatus !== 'registered' && (
+            {current.registrationStatus !== 'registered' ? (
               <>
                 <button
                   type="button"
@@ -182,6 +201,42 @@ export default function SuperManagerInviteStep({ data, onChanged, showSkip = tru
                   Revoke invitation
                 </button>
               </>
+            ) : confirmingRelease ? (
+              <div className="w-full rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                <p className="text-sm text-red-700">
+                  Release {current.name || current.email}? Their Super Manager project access is removed
+                  immediately. You can invite a replacement afterwards.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void releaseSuperManager()}
+                    className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {busy === 'release' ? <Loader2 size={14} className="animate-spin" /> : <UserX size={14} />}
+                    Release Super Manager
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => setConfirmingRelease(false)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => setConfirmingRelease(true)}
+                className="inline-flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
+              >
+                <UserX size={14} />
+                Replace Super Manager
+              </button>
             )}
           </div>
         </div>
