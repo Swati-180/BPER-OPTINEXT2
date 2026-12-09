@@ -16,7 +16,6 @@ import { exportDashboardPdf } from '../../lib/pdfExport';
 import { exportDashboardWord } from '../../lib/wordExport';
 import { exportDashboardExcel } from '../../lib/dashboardExcelExport';
 import { FileText, FileSpreadsheet, Layers, Loader2 } from 'lucide-react';
-import { apiFetch } from '../../lib/api';
 import {
   apiFetch,
   getDashboardReport,
