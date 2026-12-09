@@ -3,6 +3,7 @@ const WDTSubmission = require('../models/WDTSubmission');
 const Fitment = require('../models/Fitment');
 const ProcessAnalysis = require('../models/ProcessAnalysis');
 const Taxonomy = require('../models/Taxonomy');
+const { getApprovedProjectProcessScope } = require('../services/projectScopeService');
 
 const { standardizeGrade, SYSTEM_TEST_ACCOUNT_IDS } = require('../utils/gradeStandardizer');
 const {
@@ -287,12 +288,14 @@ async function getScopedSubmissions(req) {
     .select('referenceId batchId reportingPeriod importedAt submittedAt month year status totalHours pendingFrom employee.employeeId employee.name employee.email employee.department employee.designation employee.tower employee.grade employee.originalGradeAtSubmission employee.standardizedGradeAtSubmission employee.employeeType employee.occupancyStatus employee.isVacant payload.rows activities')
     .sort({ submittedAt: -1 })
     .lean()
-    .then((docs) => {
+    .then(async (docs) => {
+      const scope = await getApprovedProjectProcessScope(req);
+      const scopedDocs = scope ? scope.filterSubmissions(docs) : docs;
       scopedSubmissionsCache.set(cacheKey, {
-        data: docs,
+        data: scopedDocs,
         expiresAt: Date.now() + CACHE_TTL_MS,
       });
-      return docs;
+      return scopedDocs;
     })
     .catch((err) => {
       scopedSubmissionsCache.delete(cacheKey);
@@ -662,11 +665,22 @@ async function getUtilizationReport(req, res) {
       const major = r.majorProcess || r.tower;
       if (major && major !== 'Unassigned') uniqueMajorProcesses.add(major);
     });
+    const approvedScope = await getApprovedProjectProcessScope(req);
+    const approvedSubProcesses = new Set();
+    if (approvedScope && Array.isArray(approvedScope.items)) {
+      for (const item of approvedScope.items) {
+        if (Array.isArray(item?.subProcesses)) {
+          for (const sp of item.subProcesses) {
+            if (sp) approvedSubProcesses.add(String(sp).trim().toLowerCase());
+          }
+        }
+      }
+    }
     const scopeFunnel = {
       lineItemsCount: rows.length,
-      subProcessesCount: uniqueSubProcesses.size,
-      processesCount: uniqueProcesses.size,
-      majorProcessesCount: uniqueMajorProcesses.size
+      subProcessesCount: uniqueSubProcesses.size > 0 ? uniqueSubProcesses.size : approvedSubProcesses.size,
+      processesCount: uniqueProcesses.size > 0 ? uniqueProcesses.size : (approvedScope ? approvedScope.processPairs.size : 0),
+      majorProcessesCount: uniqueMajorProcesses.size > 0 ? uniqueMajorProcesses.size : (approvedScope ? approvedScope.majorProcesses.size : 0),
     };
 
     // Slide 2: Global Collection Status Calculation (Point 8b Specification)

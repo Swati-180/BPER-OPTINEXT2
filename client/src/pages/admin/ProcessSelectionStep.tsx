@@ -146,6 +146,53 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
     });
   };
 
+  const selectAll = () => {
+    if (locked) return;
+    const nextProcesses = new Set<string>();
+    const nextLeaves: Record<string, Set<string>> = {};
+    for (const row of catalog) {
+      const key = keyOf(row.majorProcess, row.process);
+      nextProcesses.add(key);
+      if (Array.isArray(row.subProcesses) && row.subProcesses.length > 0) {
+        nextLeaves[key] = new Set(row.subProcesses);
+      }
+    }
+    setSelectedProcesses(nextProcesses);
+    setLeaves(nextLeaves);
+  };
+
+  const deselectAll = () => {
+    if (locked) return;
+    setSelectedProcesses(new Set());
+    setLeaves({});
+  };
+
+  const toggleMajor = (rows: TaxonomyRow[]) => {
+    if (locked || rows.length === 0) return;
+    const allSelected = rows.every(row => selectedProcesses.has(keyOf(row.majorProcess, row.process)));
+    setSelectedProcesses(previous => {
+      const next = new Set(previous);
+      for (const row of rows) {
+        const key = keyOf(row.majorProcess, row.process);
+        if (allSelected) next.delete(key);
+        else next.add(key);
+      }
+      return next;
+    });
+    setLeaves(previous => {
+      const next = { ...previous };
+      for (const row of rows) {
+        const key = keyOf(row.majorProcess, row.process);
+        if (allSelected) {
+          delete next[key];
+        } else if (Array.isArray(row.subProcesses) && row.subProcesses.length > 0) {
+          next[key] = new Set(row.subProcesses);
+        }
+      }
+      return next;
+    });
+  };
+
   const run = async (kind: string, endpoint: string, body: object, method: string, successMessage: string) => {
     if (!projectId) return;
     setBusy(kind);
@@ -379,20 +426,52 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
           {!loadingCatalog && !catalogError && grouped.length === 0 && (
             <p className="text-sm text-slate-500">No processes are available in the catalog for this department.</p>
           )}
+          {!loadingCatalog && !catalogError && grouped.length > 0 && (
+            <div className="mb-2 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={selectAll}
+                disabled={locked}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Select All
+              </button>
+              <button
+                type="button"
+                onClick={deselectAll}
+                disabled={locked || selectedProcesses.size === 0}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Deselect All
+              </button>
+            </div>
+          )}
           {grouped.map(([major, rows]) => {
             const open = expanded[major] === true;
             const selectedInGroup = rows.filter(row => selectedProcesses.has(keyOf(row.majorProcess, row.process))).length;
+            const allInGroup = rows.length > 0 && selectedInGroup === rows.length;
+            const someInGroup = selectedInGroup > 0 && selectedInGroup < rows.length;
             return (
               <div key={major} className="border-b border-slate-200 py-2 last:border-0">
-                <button
-                  type="button"
-                  onClick={() => setExpanded(previous => ({ ...previous, [major]: !open }))}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white"
-                >
-                  {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                  <span className="text-sm font-semibold text-slate-800">{major}</span>
-                  <span className="ml-auto text-[11px] text-slate-500">{selectedInGroup}/{rows.length} selected</span>
-                </button>
+                <div className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white">
+                  <input
+                    type="checkbox"
+                    checked={allInGroup}
+                    ref={(el) => { if (el) el.indeterminate = someInGroup; }}
+                    disabled={locked}
+                    onChange={() => toggleMajor(rows)}
+                    aria-label={`Select all processes in ${major}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setExpanded(previous => ({ ...previous, [major]: !open }))}
+                    className="flex flex-1 items-center gap-2 text-left"
+                  >
+                    {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                    <span className="text-sm font-semibold text-slate-800">{major}</span>
+                    <span className="ml-auto text-[11px] text-slate-500">{selectedInGroup}/{rows.length} selected</span>
+                  </button>
+                </div>
                 {open && (
                   <div className="mt-1 space-y-2 pl-6">
                     {rows.map(row => {

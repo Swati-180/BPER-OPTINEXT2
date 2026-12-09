@@ -86,8 +86,13 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
 }
 
 export async function apiGetJson<T>(endpoint: string, cacheOptions?: QueryCacheOptions): Promise<T> {
+  const tenant = loadTenantContext();
+  const authUser = loadAuthUser();
+  const companyId = tenant?.companyId || (authUser as any)?.companyId || 'default';
+  const projectId = tenant?.projectId || (authUser as any)?.projectId || 'default';
+  const scopedCacheKey = `${companyId}::${projectId}::${endpoint}`;
   return queryCache.fetchWithCache<T>(
-    endpoint,
+    scopedCacheKey,
     async () => {
       const response = await apiFetch(endpoint);
       const contentType = response.headers.get('content-type') || '';

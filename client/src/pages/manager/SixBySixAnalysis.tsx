@@ -1157,6 +1157,9 @@ export default function SixBySixAnalysisPage() {
 									<th onClick={() => toggleSort('subProcess')} className="px-3 py-2.5 bg-[#F5F8FD] border-r border-[#E3EAF4] w-[200px] min-w-[180px] cursor-pointer select-none hover:text-[#1E304B]">
 										Sub Process {sortConfig?.key === 'subProcess' ? (sortConfig.dir === 'asc' ? '▲' : '▼') : ''}
 									</th>
+									<th className="px-3 py-2.5 bg-[#F5F8FD] border-r border-[#E3EAF4] text-center whitespace-nowrap">
+										Type
+									</th>
 									{Object.entries(PERFORMANCE_LABELS).map(([label, fullName], idx) => (
 										<th key={`p-${label}`} onClick={() => toggleSort(`crit-${idx}`)} title={`${label}: ${fullName} (Click to sort)`} className="px-2 py-2.5 text-center text-[#2860D3] cursor-pointer select-none border-x border-[#F0F4F9] min-w-[2.25rem]">
 											{label}{sortConfig?.key === `crit-${idx}` ? (sortConfig.dir === 'asc' ? '▲' : '▼') : ''}
@@ -1203,6 +1206,11 @@ export default function SixBySixAnalysisPage() {
 											</td>
 											<td className="px-3.5 py-3 bg-white border-r border-[#E8EEF7] w-[200px] min-w-[180px] whitespace-normal">
 												<p className="text-xs font-medium text-[#4A6482] leading-snug">{item.subProcessGroup || '-'}</p>
+											</td>
+											<td className="px-3 py-3 bg-white border-r border-[#E8EEF7] text-center whitespace-nowrap">
+												<span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ${String(item.type || '').toLowerCase() === 'support' ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-blue-50 text-blue-700 border border-blue-200'}`}>
+													{item.type || 'core'}
+												</span>
 											</td>
 
 											{item.criteria.map((value, index) => (

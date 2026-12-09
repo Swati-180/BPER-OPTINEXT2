@@ -1403,7 +1403,7 @@ export default function DeepAnalysis() {
                     ))}
                     </div>
                     <button
-                      onClick={() => navigate('/admin/fitment-scorer?tab=scoring')}
+                      onClick={() => setFitmentTab('profiles')}
                       className="inline-flex items-center gap-2 px-4 py-2 bg-[#165BAA] hover:bg-[#114888] text-white text-sm font-semibold rounded-lg shadow-sm transition-all"
                     >
                       <UserCheck className="w-4 h-4" />

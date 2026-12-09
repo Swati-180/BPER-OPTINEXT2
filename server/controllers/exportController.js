@@ -9,6 +9,7 @@ const {
   resolveActivityCategory,
   buildCategoryMappingMap
 } = require('../services/assumptionsService');
+const { getApprovedProjectProcessScope } = require('../services/projectScopeService');
 
 const DEFAULT_STANDARD_MONTHLY_HOURS = 160;
 
@@ -92,10 +93,30 @@ async function getScopedSubmissions(req) {
   if (department && department !== 'All Departments') {
     match['employee.department'] = department;
   }
-  return WDTSubmission.find(match)
-    .select('referenceId employee.name employee.employeeId employee.department month year totalHours status submittedAt payload.rows activities')
-    .sort({ submittedAt: -1 })
-    .lean();
+  const [docs, scope] = await Promise.all([
+    WDTSubmission.find(match)
+      .select('referenceId employee.name employee.employeeId employee.department employee.isVacant employee.occupancyStatus month year totalHours status submittedAt payload.rows activities')
+      .sort({ submittedAt: -1 })
+      .lean(),
+    getApprovedProjectProcessScope(req),
+  ]);
+  return scope ? scope.filterSubmissions(docs) : docs;
+}
+
+function isVacantSubmission(sub) {
+  return sub?.employee?.isVacant === true || String(sub?.employee?.name || '').trim().toLowerCase() === 'vacant';
+}
+
+function resolveSubmissionHours(sub) {
+  const rows = Array.isArray(sub?.payload?.rows) ? sub.payload.rows : [];
+  if (rows.length > 0) {
+    return rows.reduce((s, r) => s + safeNumber(r.timeTakenHoursPerMonth), 0);
+  }
+  const acts = Array.isArray(sub?.activities) ? sub.activities : [];
+  if (acts.length > 0) {
+    return acts.reduce((s, a) => s + safeNumber(a.hours), 0);
+  }
+  return safeNumber(sub?.totalHours);
 }
 
 /**
@@ -151,14 +172,19 @@ async function exportWDTSubmissionsExcel(req, res) {
       { header: 'Year', key: 'year' },
       { header: 'Total Hours', key: 'totalHours' },
       { header: 'FTE', key: 'fte' },
+      { header: 'Occupancy', key: 'occupancy' },
       { header: 'Status', key: 'status' },
       { header: 'Submitted At', key: 'submittedAt' },
     ];
+    summarySheet.views = [{ state: 'frozen', ySplit: 1 }];
+    summarySheet.autoFilter = { from: 'A1', to: 'K1' };
     summarySheet.getRow(1).eachCell(cell => Object.assign(cell, headerStyle()));
     summarySheet.getRow(1).height = 30;
 
     submissions.forEach(sub => {
-      const hours = safeNumber(sub.totalHours);
+      const isVac = isVacantSubmission(sub);
+      const hours = resolveSubmissionHours(sub);
+      const displayStatus = isVac ? 'Vacant Position' : (sub.status || 'Submitted');
       const row = summarySheet.addRow({
         referenceId: sub.referenceId,
         name: sub.employee?.name || '',
@@ -167,16 +193,22 @@ async function exportWDTSubmissionsExcel(req, res) {
         month: sub.month,
         year: sub.year,
         totalHours: hours,
-        fte: Number((hours / standardMonthlyHours).toFixed(2)),
-        status: sub.status,
+        fte: hours / standardMonthlyHours,
+        occupancy: isVac ? 'Vacant' : 'Occupied',
+        status: displayStatus,
         submittedAt: formatDate(sub.submittedAt),
       });
+      row.getCell('totalHours').numFmt = '0.00';
+      row.getCell('fte').numFmt = '0.00';
       // Color status cell
       const statusCell = row.getCell('status');
-      if (sub.status === 'Approved') {
+      if (isVac) {
+        statusCell.font = { color: { argb: 'FF475569' }, bold: true };
+        statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+      } else if (displayStatus === 'Approved') {
         statusCell.font = { color: { argb: 'FF166534' }, bold: true };
         statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
-      } else if (sub.status === 'Changes Requested') {
+      } else if (displayStatus === 'Changes Requested') {
         statusCell.font = { color: { argb: 'FF92400E' }, bold: true };
         statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
       } else {
@@ -204,6 +236,8 @@ async function exportWDTSubmissionsExcel(req, res) {
       { header: 'Applications', key: 'apps' },
       { header: 'Comments', key: 'comments' },
     ];
+    detailSheet.views = [{ state: 'frozen', ySplit: 1 }];
+    detailSheet.autoFilter = { from: 'A1', to: 'N1' };
     detailSheet.getRow(1).eachCell(cell => Object.assign(cell, headerStyle(true, 'FF0F2649')));
     detailSheet.getRow(1).height = 30;
 
@@ -297,6 +331,8 @@ async function exportWDTSubmissionsExcel(req, res) {
       { header: 'Total Profiles', key: 'totalProfiles' },
       { header: 'Staffed Utilization %', key: 'util' },
     ];
+    fteSheet.views = [{ state: 'frozen', ySplit: 1 }];
+    fteSheet.autoFilter = { from: 'A1', to: 'K1' };
     fteSheet.getRow(1).eachCell(cell => Object.assign(cell, headerStyle(true, 'FF1E5EA9')));
     fteSheet.getRow(1).height = 30;
 
@@ -347,8 +383,11 @@ async function exportWDTSubmissionsExcel(req, res) {
           util: Number(Math.min(100, staffedUtil).toFixed(1)),
         });
       });
+    autoWidth(fteSheet);
     // ─── Sheet 4: 6x6 Process Assessment ──────────────────────────────────────
     const pamSheet = workbook.addWorksheet('6x6 Process Assessment');
+    pamSheet.views = [{ state: 'frozen', ySplit: 1 }];
+    pamSheet.autoFilter = { from: 'A1', to: 'T1' };
     pamSheet.columns = [
       { header: 'Department', key: 'department' },
       { header: 'Major Process / Tower', key: 'tower' },
@@ -563,4 +602,9 @@ async function exportFTEReportExcel(req, res) {
   }
 }
 
-module.exports = { exportWDTSubmissionsExcel, exportFTEReportExcel };
+module.exports = {
+  exportWDTSubmissionsExcel,
+  exportFTEReportExcel,
+  isVacantSubmission,
+  resolveSubmissionHours,
+};

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, BarChart3, BriefcaseBusiness, Clock3, Download, Filter, Layers3, TrendingUp, UserRound } from 'lucide-react';
-import { downloadExcel, getUtilizationReport } from '../../lib/api';
+import { AlertCircle, BarChart3, BriefcaseBusiness, Clock3, Filter, Layers3, TrendingUp, UserRound } from 'lucide-react';
+import { getUtilizationReport } from '../../lib/api';
+import { loadAuthUser, loadTenantContext } from '../../lib/authStorage';
 import { calculateFte } from '../../utils/workloadCalculations';
 import { formatDateISO } from '../employee/bperSubmissionStorage';
 import { DashboardSkeleton } from '../../components/PortalSkeletons';
@@ -76,10 +77,14 @@ export default function WDTAnalyticsPage() {
   const [report, setReport] = useState<UtilizationReport | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [isDownloading, setIsDownloading] = useState(false);
+
+  const activeProjectId = loadTenantContext()?.projectId || (loadAuthUser() as any)?.projectId || null;
 
   async function loadReport(department: DepartmentFilter, blocking = false) {
+    if (!activeProjectId) {
+      setIsLoading(false);
+      return;
+    }
     if (blocking || !report) {
       setIsLoading(true);
     }
@@ -100,7 +105,7 @@ export default function WDTAnalyticsPage() {
 
   useEffect(() => {
     loadReport(departmentFilter, true);
-  }, [departmentFilter]);
+  }, [departmentFilter, activeProjectId]);
 
   useEffect(() => {
     const refreshOnDataUpdate = () => {
@@ -113,11 +118,13 @@ export default function WDTAnalyticsPage() {
 
     window.addEventListener('bper:data-updated', refreshOnDataUpdate as EventListener);
     window.addEventListener('bper:assumptions-updated', refreshOnDataUpdate as EventListener);
+    window.addEventListener('bper:tenant-context-updated', refreshOnDataUpdate as EventListener);
 
     return () => {
       window.clearInterval(refreshInterval);
       window.removeEventListener('bper:data-updated', refreshOnDataUpdate as EventListener);
       window.removeEventListener('bper:assumptions-updated', refreshOnDataUpdate as EventListener);
+      window.removeEventListener('bper:tenant-context-updated', refreshOnDataUpdate as EventListener);
     };
   }, [departmentFilter]);
 
@@ -179,21 +186,6 @@ export default function WDTAnalyticsPage() {
     ? report!.charts!.employeeFteData!
     : byEmployee.map(item => ({ label: item.label, fte: calculateFte(safeNumber(item.hours)) }));
 
-  async function handleExcelDownload() {
-    setIsDownloading(true);
-    setDownloadError(null);
-    try {
-      const params = departmentFilter !== 'All Departments' ? { department: departmentFilter } : undefined;
-      await downloadExcel('/export/wdt-submissions', 'bper-wdt', params);
-    } catch (err: any) {
-      const msg = err?.message || 'Failed to download Excel report. Please ensure you have manager access.';
-      console.error('Excel download failed:', msg);
-      setDownloadError(msg);
-    } finally {
-      setIsDownloading(false);
-    }
-  }
-
   if (isLoading) {
     return <DashboardSkeleton />;
   }
@@ -221,21 +213,6 @@ export default function WDTAnalyticsPage() {
 
   return (
     <div className="space-y-4 animate-in fade-in duration-500">
-      {downloadError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs font-semibold text-red-700 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-            <span>{downloadError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setDownloadError(null)}
-            className="text-red-500 hover:text-red-800 text-xs px-2 py-0.5 rounded"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       <section className="rounded-2xl border border-[#D9E4F2] bg-white p-5 shadow-[0_6px_18px_rgba(16,42,80,0.08)]">
         <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
@@ -261,15 +238,6 @@ export default function WDTAnalyticsPage() {
                 ))}
               </select>
             </label>
-            <button
-              type="button"
-              onClick={handleExcelDownload}
-              disabled={isDownloading}
-              className="inline-flex items-center gap-2 h-11 rounded-xl border border-[#D6E2F0] bg-white px-4 text-sm font-semibold text-[#243A59] hover:bg-[#F4F8FF] disabled:opacity-60 transition-colors"
-            >
-              <Download className="h-4 w-4" />
-              {isDownloading ? 'Downloading...' : 'Excel'}
-            </button>
           </div>
         </div>
 
