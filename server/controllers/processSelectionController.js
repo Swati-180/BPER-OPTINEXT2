@@ -324,9 +324,11 @@ async function approveSelection(req, res) {
   try {
     const scope = scopeFrom(req);
     const selection = await onboardingService.getSelection(scope);
-    if (!['draft', 'changes_requested', 'changes_made', 'sm_approved', 'approved'].includes(selection.status)) {
+    // The admin is the final approver — Super Manager approval is never a
+    // prerequisite, and an in-flight review can be overridden.
+    if (!['draft', 'in_review', 'changes_requested', 'changes_made', 'sm_approved', 'approved'].includes(selection.status)) {
       return res.status(409).json({
-        message: 'The process list must be a draft, have requested changes, or be Super Manager-approved before it can be approved.'
+        message: 'The process list cannot be approved in its current state.'
       });
     }
     const resolved = resolveIncomingItems(req, selection);

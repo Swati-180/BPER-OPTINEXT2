@@ -131,10 +131,7 @@ async function run() {
     assert.strictEqual(await stepStatus(scope), 'in_review');
     assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_SUBMITTED' }));
 
-    // 5. Admin cannot approve while the SM is reviewing.
-    const prematureApprove = mockRes();
-    await approveSelection(makeReq(adminUser, project, {}), prematureApprove);
-    assert.strictEqual(prematureApprove.statusCode, 409);
+    // 5. (Admin final-approve override during review is covered in scenario 14.)
 
     // 6. SM edits the list and sends it back with changes.
     const edited = [
@@ -354,6 +351,21 @@ async function run() {
     assert.strictEqual(submitEdited.body.processSelection.items[0].process, 'Recruitment');
     assert.strictEqual(submitEdited.body.processSelection.history.at(-1).action, 'submitted_for_review');
     assert.strictEqual(await draftSavedCount(), draftsBefore);
+
+    // Admin override: final approval does not require the SM to approve first.
+    const adminOverride = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, { items: [ITEMS[0]] }), adminOverride);
+    assert.strictEqual(adminOverride.statusCode, 200, `Admin override approve failed: ${JSON.stringify(adminOverride.body)}`);
+    assert.strictEqual(adminOverride.body.processSelection.status, 'approved');
+    const smAfterOverride = mockRes();
+    await approveSelectionReview(smApproveReq, smAfterOverride);
+    assert.strictEqual(smAfterOverride.statusCode, 409);
+
+    // Resubmit from approved so the completeness scenarios below start in_review.
+    const resubmitAfterOverride = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, { items: [ITEMS[0]] }), resubmitAfterOverride);
+    assert.strictEqual(resubmitAfterOverride.statusCode, 200);
+    assert.strictEqual(resubmitAfterOverride.body.processSelection.status, 'in_review');
 
     // 15. Completeness validation: every selected process needs a sub-process.
     //     Draft saves stay exempt (work in progress); transitions reject.

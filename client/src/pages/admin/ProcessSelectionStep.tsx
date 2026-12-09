@@ -459,7 +459,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
           <p className="text-[11px] leading-relaxed text-slate-500">
             Sending for review is only available once a Super Manager has accepted the invitation.
           </p>
-          {!locked && (
+          {(status !== 'approved' || isEditMode) && (
             <button
               type="button"
               disabled={busy !== null || items.length === 0}
