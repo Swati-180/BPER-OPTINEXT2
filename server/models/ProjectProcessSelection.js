@@ -15,7 +15,7 @@ const selectedItemSchema = new mongoose.Schema({
 const selectionHistorySchema = new mongoose.Schema({
   action: {
     type: String,
-    enum: ['draft_saved', 'submitted_for_review', 'changes_requested', 'sm_approved', 'approved'],
+    enum: ['draft_saved', 'submitted_for_review', 'changes_requested', 'changes_made', 'sm_approved', 'approved'],
     required: true
   },
   actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
@@ -39,7 +39,7 @@ const projectProcessSelectionSchema = new mongoose.Schema({
   items: { type: [selectedItemSchema], default: [] },
   status: {
     type: String,
-    enum: ['draft', 'in_review', 'changes_requested', 'sm_approved', 'approved'],
+    enum: ['draft', 'in_review', 'changes_requested', 'changes_made', 'sm_approved', 'approved'],
     default: 'draft',
     index: true
   },

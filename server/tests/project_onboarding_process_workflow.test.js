@@ -1,6 +1,6 @@
 /**
  * Step 3 of project onboarding: process-list state machine
- * draft -> in_review -> changes_requested -> approved, with admin/SM role gates,
+ * draft -> in_review -> changes_made/changes_requested -> approved, with admin/SM role gates,
  * audit entries, and the shared onboarding step kept in sync.
  */
 const assert = require('assert');
@@ -146,12 +146,13 @@ async function run() {
     const smRouteReq = { ...makeReq(smUser, project, { items: edited, note: 'Replace the second process.' }), project: undefined };
     await sendBackForChanges(smRouteReq, sentBack);
     assert.strictEqual(sentBack.statusCode, 200, `Send-back failed: ${JSON.stringify(sentBack.body)}`);
-    assert.strictEqual(sentBack.body.processSelection.status, 'changes_requested');
+    assert.strictEqual(sentBack.body.processSelection.status, 'changes_made');
+    assert.strictEqual(sentBack.body.processSelection.history.at(-1).action, 'changes_made');
     assert.strictEqual(sentBack.body.processSelection.items[1].process, 'Accounts Payable');
     assert.strictEqual(sentBack.body.processSelection.history.at(-1).note, 'Replace the second process.');
     assert.strictEqual(String(sentBack.body.processSelection.reviewedBy), String(superManager._id));
-    assert.strictEqual(await stepStatus(scope), 'changes_requested');
-    assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_CHANGES_REQUESTED' }));
+    assert.strictEqual(await stepStatus(scope), 'changes_made');
+    assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_CHANGES_MADE' }));
 
     // 7. Only a project-scoped Super Manager can send a list back.
     const managerGateRes = mockRes();

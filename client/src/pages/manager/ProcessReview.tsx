@@ -262,7 +262,9 @@ export default function ProcessReview() {
       }
       setNotice(kind === 'approve'
         ? 'Process list approved — sent to the admin for final approval.'
-        : 'Process list sent back to the admin with your changes.');
+        : (hasEdits
+          ? 'Changes made sent back to the admin.'
+          : 'Change requests sent back to the admin.'));
     } catch (err) {
       setError(err instanceof Error
         ? err.message

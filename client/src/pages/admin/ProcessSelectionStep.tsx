@@ -347,6 +347,12 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
           {latestNote && <p className="mt-1 text-xs">{latestNote}</p>}
         </div>
       )}
+      {status === 'changes_made' && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <p className="flex items-center gap-2 font-semibold"><AlertCircle size={16} /> Changes made by the Super Manager</p>
+          {latestNote && <p className="mt-1 text-xs">{latestNote}</p>}
+        </div>
+      )}
 
       {error && (
         <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
