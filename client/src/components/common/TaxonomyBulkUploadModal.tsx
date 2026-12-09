@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { CheckCircle2, FileSpreadsheet, Loader2, Trash2, Upload, X, AlertCircle } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { queryCache } from '../../lib/queryCache';
 
 interface ParsedRow {
   rowNum: number;
@@ -280,6 +281,11 @@ export function TaxonomyBulkUploadModal({ isOpen, onClose, onSuccess }: Props) {
         addedSubProcesses: Number(s.addedSubProcesses ?? 0),
         skippedDuplicates: Number(s.skippedDuplicates ?? 0),
       });
+      try {
+        queryCache.invalidateMatching(/.*(\/taxonomy\/|\/activities\/).*/);
+      } catch {
+        // Cache invalidation is best-effort.
+      }
       onSuccess();
     } catch (err: any) {
       setSubmitError(err?.message || 'Failed to import taxonomy rows.');

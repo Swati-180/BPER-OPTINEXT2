@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers,
-  Loader2, RefreshCw, Send, ShieldCheck
+  Loader2, Plus, Send, ShieldCheck
 } from 'lucide-react';
-import { apiFetch, getTaxonomyProcesses } from '../../lib/api';
+import { apiFetch, createCustomActivity, createCustomProcess, getTaxonomyProcesses } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
 import ProcessSelectionTimeline from '../../components/ProcessSelectionTimeline';
 import type { ProcessSelectionItem, ProjectOnboardingData } from '../../components/AdminOnboardingGate';
@@ -20,10 +20,11 @@ function keyOf(majorProcess: string, process: string) {
   return `${majorProcess}::${process}`;
 }
 
-export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
+export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEditMode = false }: {
   data: ProjectOnboardingData;
   onChanged: () => void;
   onAdvanced: () => void;
+  isEditMode?: boolean;
 }) {
   const tenant = loadTenantContext();
   const projectId = tenant?.projectId;
@@ -38,6 +39,11 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
   const [selectedProcesses, setSelectedProcesses] = useState<Set<string>>(() => new Set());
   const [leaves, setLeaves] = useState<Record<string, Set<string>>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [customMajor, setCustomMajor] = useState('');
+  const [showNewMajor, setShowNewMajor] = useState(false);
+  const [newMajorName, setNewMajorName] = useState('');
+  const [customProcessName, setCustomProcessName] = useState('');
+  const [customLeavesText, setCustomLeavesText] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -57,23 +63,28 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
     setLeaves(leafMap);
   }, [selection.items]);
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadCatalog = useCallback(async (forceRefresh = false) => {
     setLoadingCatalog(true);
     setCatalogError(null);
-    getTaxonomyProcesses(tenant?.department || 'All')
-      .then(rows => {
-        if (cancelled) return;
-        setCatalog(Array.isArray(rows) ? rows : []);
-        setLoadingCatalog(false);
-      })
-      .catch(err => {
-        if (cancelled) return;
-        setCatalogError(err instanceof Error ? err.message : 'Unable to load the process catalog.');
-        setLoadingCatalog(false);
-      });
-    return () => { cancelled = true; };
+    try {
+      const rows = await getTaxonomyProcesses(
+        tenant?.department || 'All',
+        forceRefresh ? { forceRefresh: true } : undefined
+      );
+      const safeRows = Array.isArray(rows) ? rows : [];
+      setCatalog(safeRows);
+      return safeRows;
+    } catch (err) {
+      setCatalogError(err instanceof Error ? err.message : 'Unable to load the process catalog.');
+      return [] as TaxonomyRow[];
+    } finally {
+      setLoadingCatalog(false);
+    }
   }, [tenant?.department]);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, TaxonomyRow[]>();
@@ -113,7 +124,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
   const totalActivities = Array.from(selectedProcesses).reduce(
     (sum, key) => sum + (leaves[key]?.size || 0), 0
   );
-  const locked = status === 'in_review' || status === 'approved';
+  const locked = status === 'in_review' || (status === 'approved' && !isEditMode);
 
   const toggleProcess = (key: string) => {
     if (locked) return;
@@ -158,29 +169,38 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
   const base = `/projects/${projectId}/process-selection`;
   const items = buildItems();
 
+  // Every selected process needs at least one selected sub-process before it
+  // can be submitted or approved (manual draft saves stay exempt as WIP).
+  const completeValidationError = (() => {
+    if (items.length === 0) return 'Select at least one process.';
+    const incomplete = items.find(item =>
+      new Set([...(item.subProcesses || []), ...(item.activities || [])]).size === 0
+    );
+    return incomplete ? `Select at least one sub-process for "${incomplete.process}".` : null;
+  })();
+
   const saveDraft = () => run('draft', base, { items }, 'PUT', 'Process list saved as a draft.');
-  // Submit persists current selections first, so edits made after an earlier
-  // draft save cannot send a stale stored list to the Super Manager.
+  // Submit sends the current selections with the request; the backend
+  // persists them as part of the transition (no separate draft-save entry).
   const submit = async () => {
     if (!projectId || items.length === 0 || !smAccepted) return;
+    if (completeValidationError) {
+      setError(completeValidationError);
+      setNotice(null);
+      return;
+    }
     setBusy('submit');
     setError(null);
     setNotice(null);
     try {
-      const draftRes = await apiFetch(base, { method: 'PUT', body: JSON.stringify({ items }) });
-      if (!draftRes.ok) {
-        const payload = await draftRes.json().catch(() => ({}));
-        throw new Error(payload?.message || `Request failed (${draftRes.status})`);
-      }
       const res = await apiFetch(`${base}/submit`, {
         method: 'POST',
-        body: JSON.stringify({ note: '' })
+        body: JSON.stringify({ items, note: '' })
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
         throw new Error(payload?.message || `Request failed (${res.status})`);
       }
-      setNotice('Process list sent to the Super Manager for review.');
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
@@ -189,26 +209,32 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
     }
   };
 
-  // Approve persists the currently visible selections first, so edits made
-  // after an earlier draft save cannot approve a stale stored list.
+  // Approve sends the current selections with the request; the backend
+  // persists them as part of the approval (no separate draft-save entry).
   const approve = async () => {
     if (!projectId || items.length === 0) return;
+    if (completeValidationError) {
+      setError(completeValidationError);
+      setNotice(null);
+      return;
+    }
     setBusy('approve');
     setError(null);
     setNotice(null);
     try {
-      const draftRes = await apiFetch(base, { method: 'PUT', body: JSON.stringify({ items }) });
-      if (!draftRes.ok) {
-        const payload = await draftRes.json().catch(() => ({}));
-        throw new Error(payload?.message || `Request failed (${draftRes.status})`);
-      }
       const res = await apiFetch(`${base}/approve`, {
         method: 'POST',
-        body: JSON.stringify({ note: 'Approved directly by the admin; Super Manager review was skipped.' })
+        body: JSON.stringify({ items, note: '' })
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
         throw new Error(payload?.message || `Request failed (${res.status})`);
+      }
+      // In the standalone edit page, approving returns straight to Process
+      // Operations; in onboarding it refreshes to the approved banner.
+      if (isEditMode) {
+        onAdvanced();
+        return;
       }
       onChanged();
     } catch (err) {
@@ -218,7 +244,66 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
     }
   };
 
-  const latestNote = [...(selection.history || [])].reverse().find(entry => entry.note)?.note;
+  const handleAddCustom = async () => {
+    if (locked || busy !== null) return;
+    const major = (showNewMajor ? newMajorName : customMajor).trim();
+    const processName = customProcessName.trim();
+    if (!major) {
+      setError('Select or enter a major process for the custom process.');
+      return;
+    }
+    if (!processName) {
+      setError('Enter a name for the custom process.');
+      return;
+    }
+    const leafNames: string[] = Array.from<string>(new Set(customLeavesText.split(',').map(value => value.trim()).filter(value => value.length > 0)));
+    const departmentId = tenant?.department || 'All';
+    setBusy('custom');
+    setError(null);
+    setNotice(null);
+    try {
+      const existingRow = catalog.find(row => row.majorProcess === major && row.process === processName);
+      if (!existingRow) {
+        await createCustomProcess({ towerId: major, departmentId, name: processName });
+      }
+      for (const leaf of leafNames) {
+        if (!(existingRow?.subProcesses || []).includes(leaf)) {
+          await createCustomActivity({ departmentId, towerId: major, processId: processName, name: leaf });
+        }
+      }
+      const freshRows = await loadCatalog(true);
+      const key = keyOf(major, processName);
+      if (!freshRows.some(row => keyOf(row.majorProcess, row.process) === key)) {
+        // Catalog endpoint didn't return the new row yet (e.g. department
+        // filtering) — render it locally so it shows up checked immediately.
+        setCatalog(previous => [...previous, {
+          _id: `custom-${key}`,
+          majorProcess: major,
+          process: processName,
+          subProcesses: leafNames,
+          department: departmentId
+        }]);
+      }
+      setSelectedProcesses(previous => new Set(previous).add(key));
+      setLeaves(previous => ({
+        ...previous,
+        [key]: new Set([...(previous[key] || []), ...leafNames])
+      }));
+      setExpanded(previous => ({ ...previous, [major]: true }));
+      setCustomMajor(major);
+      setShowNewMajor(false);
+      setNewMajorName('');
+      setCustomProcessName('');
+      setCustomLeavesText('');
+      setNotice('Custom process added to the list.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add custom process.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const latestNote = (selection.history || []).at(-1)?.note || undefined;
 
   return (
     <div className="space-y-5">
@@ -233,32 +318,6 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
         </p>
       </div>
 
-      {status !== 'approved' && status !== 'sm_approved' && (
-        <div className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-sm ${
-          smAccepted
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-            : smStatus === 'invited'
-              ? 'border-amber-200 bg-amber-50 text-amber-800'
-              : 'border-slate-200 bg-slate-50 text-slate-600'
-        }`}>
-          {smAccepted ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <Clock size={16} className="mt-0.5 shrink-0" />}
-          <span>
-            {smAccepted
-              ? 'A Super Manager has accepted — you can send this list for review.'
-              : smStatus === 'invited'
-                ? 'Super Manager invitation is still awaiting acceptance. You can approve directly for now.'
-                : 'No Super Manager is active for this project. You can approve the list directly.'}
-          </span>
-          <button
-            type="button"
-            onClick={onChanged}
-            className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-          >
-            <RefreshCw size={13} /> Refresh status
-          </button>
-        </div>
-      )}
-
       {status === 'sm_approved' && (
         <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
@@ -269,7 +328,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
           </span>
         </div>
       )}
-      {status === 'approved' && (
+      {status === 'approved' && !isEditMode && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
           <span className="flex items-center gap-2"><CheckCircle2 size={16} /> Process list approved for this project.</span>
           <button type="button" onClick={onAdvanced} className="rounded-lg bg-[#165BAA] px-3 py-2 text-xs font-semibold text-white hover:bg-[#124a8a]">
@@ -407,6 +466,76 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced }: {
           )}
         </div>
       </div>
+
+      {!locked && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="text-sm font-semibold text-slate-800">Add custom process</h3>
+          <p className="mt-1 text-xs text-slate-500">
+            Creates a new catalog process (and any sub-processes you list), checks it, and adds it to this selection.
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="custom-major">Major process</label>
+              <select
+                id="custom-major"
+                value={showNewMajor ? '__new__' : customMajor}
+                onChange={event => {
+                  if (event.target.value === '__new__') {
+                    setShowNewMajor(true);
+                  } else {
+                    setShowNewMajor(false);
+                    setCustomMajor(event.target.value);
+                  }
+                }}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+              >
+                <option value="">Select major process…</option>
+                {grouped.map(([major]) => (
+                  <option key={major} value={major}>{major}</option>
+                ))}
+                <option value="__new__">+ New major process</option>
+              </select>
+              {showNewMajor && (
+                <input
+                  value={newMajorName}
+                  onChange={event => setNewMajorName(event.target.value)}
+                  placeholder="New major process name"
+                  className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+                />
+              )}
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="custom-process">Process name</label>
+              <input
+                id="custom-process"
+                value={customProcessName}
+                onChange={event => setCustomProcessName(event.target.value)}
+                placeholder="New process name"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="custom-leaves">Sub-processes / activities</label>
+              <input
+                id="custom-leaves"
+                value={customLeavesText}
+                onChange={event => setCustomLeavesText(event.target.value)}
+                placeholder="Comma separated (optional)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={busy !== null || !customProcessName.trim() || !(showNewMajor ? newMajorName.trim() : customMajor)}
+            onClick={handleAddCustom}
+            className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[#165BAA] px-3 py-2 text-xs font-semibold text-[#165BAA] hover:bg-blue-50 disabled:opacity-50"
+          >
+            {busy === 'custom' ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+            Add custom process
+          </button>
+        </div>
+      )}
 
       <ProcessSelectionTimeline history={selection.history} />
     </div>

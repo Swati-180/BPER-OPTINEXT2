@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useReducedMotion } from 'motion/react';
 import { Link } from 'react-router-dom';
 import {
-  AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers, Loader2, Send, ShieldCheck, Trash2
+  AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers, Loader2, Plus, Send, ShieldCheck, Trash2
 } from 'lucide-react';
-import { apiFetch, getTaxonomyProcesses } from '../../lib/api';
+import { apiFetch, createCustomActivity, createCustomProcess, getTaxonomyProcesses } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
 import type { ProcessSelectionItem } from '../../components/AdminOnboardingGate';
 import ProcessSelectionTimeline, { type ProcessSelectionHistoryEntry } from '../../components/ProcessSelectionTimeline';
@@ -28,8 +29,16 @@ export default function ProcessReview() {
   const [status, setStatus] = useState<string>('draft');
   const [loading, setLoading] = useState(true);
   const [selectionLoaded, setSelectionLoaded] = useState(false);
-  const [busyAction, setBusyAction] = useState<'changes' | 'approve' | null>(null);
+  const [busyAction, setBusyAction] = useState<'changes' | 'approve' | 'custom' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const reduceMotion = useReducedMotion() ?? false;
+
+  useEffect(() => {
+    if (error) {
+      errorRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+    }
+  }, [error, reduceMotion]);
   const [notice, setNotice] = useState<string | null>(null);
   const [note, setNote] = useState('');
 
@@ -39,6 +48,11 @@ export default function ProcessReview() {
   const [selectedProcesses, setSelectedProcesses] = useState<Set<string>>(() => new Set());
   const [leaves, setLeaves] = useState<Record<string, Set<string>>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [customMajor, setCustomMajor] = useState('');
+  const [showNewMajor, setShowNewMajor] = useState(false);
+  const [newMajorName, setNewMajorName] = useState('');
+  const [customProcessName, setCustomProcessName] = useState('');
+  const [customLeavesText, setCustomLeavesText] = useState('');
   const initialised = useRef(false);
 
   const editable = status === 'in_review';
@@ -89,24 +103,29 @@ export default function ProcessReview() {
     setExpanded(Object.fromEntries([...new Set(items.map(item => item.majorProcess))].map(major => [major, true])));
   }, [selectionLoaded, items]);
 
-  useEffect(() => {
-    if (!tenant?.isSuperManager) return;
-    let cancelled = false;
+  const loadCatalog = useCallback(async (forceRefresh = false) => {
+    if (!tenant?.isSuperManager) return [] as TaxonomyRow[];
     setLoadingCatalog(true);
     setCatalogError(null);
-    getTaxonomyProcesses(tenant?.department || 'All')
-      .then(rows => {
-        if (cancelled) return;
-        setCatalog(Array.isArray(rows) ? rows : []);
-        setLoadingCatalog(false);
-      })
-      .catch(err => {
-        if (cancelled) return;
-        setCatalogError(err instanceof Error ? err.message : 'Unable to load the process catalog.');
-        setLoadingCatalog(false);
-      });
-    return () => { cancelled = true; };
+    try {
+      const rows = await getTaxonomyProcesses(
+        tenant?.department || 'All',
+        forceRefresh ? { forceRefresh: true } : undefined
+      );
+      const safeRows = Array.isArray(rows) ? rows : [];
+      setCatalog(safeRows);
+      return safeRows;
+    } catch (err) {
+      setCatalogError(err instanceof Error ? err.message : 'Unable to load the process catalog.');
+      return [] as TaxonomyRow[];
+    } finally {
+      setLoadingCatalog(false);
+    }
   }, [tenant?.department, tenant?.isSuperManager]);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, TaxonomyRow[]>();
@@ -154,6 +173,24 @@ export default function ProcessReview() {
     (sum, key) => sum + (leaves[key]?.size || 0), 0
   );
 
+  const hasEdits = (() => {
+    const canonical = (list: ProcessSelectionItem[]) => {
+      const map = new Map<string, string>();
+      for (const item of list) {
+        const leafSet = [...new Set([...(item.subProcesses || []), ...(item.activities || [])])].sort();
+        map.set(keyOf(item.majorProcess, item.process), leafSet.join('\u0001'));
+      }
+      return map;
+    };
+    const current = canonical(buildItems());
+    const baseline = canonical(items);
+    if (current.size !== baseline.size) return true;
+    for (const [key, value] of current) {
+      if (baseline.get(key) !== value) return true;
+    }
+    return false;
+  })();
+
   const toggleProcess = (key: string) => {
     if (!editable) return;
     setSelectedProcesses(previous => {
@@ -193,6 +230,16 @@ export default function ProcessReview() {
 
   const applyReviewAction = async (kind: 'changes' | 'approve') => {
     if (!projectId) return;
+    if (kind === 'changes' && !note.trim()) {
+      setError('Please add a note explaining your requested changes for the admin.');
+      setNotice(null);
+      return;
+    }
+    if (kind === 'approve' && hasEdits && !note.trim()) {
+      setError('Please add a note explaining your changes for the admin.');
+      setNotice(null);
+      return;
+    }
     const payloadItems = buildItems();
     setBusyAction(kind);
     setError(null);
@@ -225,6 +272,65 @@ export default function ProcessReview() {
     }
   };
 
+  const handleAddCustom = async () => {
+    if (!editable || busyAction !== null) return;
+    const major = (showNewMajor ? newMajorName : customMajor).trim();
+    const processName = customProcessName.trim();
+    if (!major) {
+      setError('Select or enter a major process for the custom process.');
+      return;
+    }
+    if (!processName) {
+      setError('Enter a name for the custom process.');
+      return;
+    }
+    const leafNames: string[] = Array.from<string>(
+      new Set(customLeavesText.split(',').map(value => value.trim()).filter(value => value.length > 0))
+    );
+    const departmentId = tenant?.department || 'All';
+    setBusyAction('custom');
+    setError(null);
+    setNotice(null);
+    try {
+      const existingRow = catalog.find(row => row.majorProcess === major && row.process === processName);
+      if (!existingRow) {
+        await createCustomProcess({ towerId: major, departmentId, name: processName });
+      }
+      for (const leaf of leafNames) {
+        if (!(existingRow?.subProcesses || []).includes(leaf)) {
+          await createCustomActivity({ departmentId, towerId: major, processId: processName, name: leaf });
+        }
+      }
+      const freshRows = await loadCatalog(true);
+      const key = keyOf(major, processName);
+      if (!freshRows.some(row => keyOf(row.majorProcess, row.process) === key)) {
+        setCatalog(previous => [...previous, {
+          _id: `custom-${key}`,
+          majorProcess: major,
+          process: processName,
+          subProcesses: leafNames,
+          department: departmentId
+        }]);
+      }
+      setSelectedProcesses(previous => new Set(previous).add(key));
+      setLeaves(previous => ({
+        ...previous,
+        [key]: new Set([...(previous[key] || []), ...leafNames])
+      }));
+      setExpanded(previous => ({ ...previous, [major]: true }));
+      setCustomMajor(major);
+      setShowNewMajor(false);
+      setNewMajorName('');
+      setCustomProcessName('');
+      setCustomLeavesText('');
+      setNotice('Custom process added to the list.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add custom process.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-5xl px-6 py-8">
       <div className="flex items-start gap-3">
@@ -245,7 +351,7 @@ export default function ProcessReview() {
         </div>
       )}
       {error && (
-        <div className="mt-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div ref={errorRef} className="mt-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           <AlertCircle size={16} className="mt-0.5 shrink-0" /> {error}
         </div>
       )}
@@ -370,8 +476,83 @@ export default function ProcessReview() {
 
       {status === 'in_review' && (
         <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h2 className="text-sm font-semibold text-slate-800">Add custom process</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Creates a new catalog process (and any sub-processes you list), checks it, and adds it to this review.
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="sm-custom-major">Major process</label>
+              <select
+                id="sm-custom-major"
+                value={showNewMajor ? '__new__' : customMajor}
+                onChange={event => {
+                  if (event.target.value === '__new__') {
+                    setShowNewMajor(true);
+                  } else {
+                    setShowNewMajor(false);
+                    setCustomMajor(event.target.value);
+                  }
+                }}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+              >
+                <option value="">Select major process…</option>
+                {grouped.map(([major]) => (
+                  <option key={major} value={major}>{major}</option>
+                ))}
+                <option value="__new__">+ New major process</option>
+              </select>
+              {showNewMajor && (
+                <input
+                  value={newMajorName}
+                  onChange={event => setNewMajorName(event.target.value)}
+                  placeholder="New major process name"
+                  className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+                />
+              )}
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="sm-custom-process">Process name</label>
+              <input
+                id="sm-custom-process"
+                value={customProcessName}
+                onChange={event => setCustomProcessName(event.target.value)}
+                placeholder="New process name"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700" htmlFor="sm-custom-leaves">Sub-processes / activities</label>
+              <input
+                id="sm-custom-leaves"
+                value={customLeavesText}
+                onChange={event => setCustomLeavesText(event.target.value)}
+                placeholder="Comma separated (optional)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#165BAA] focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={busyAction !== null || !customProcessName.trim() || !(showNewMajor ? newMajorName.trim() : customMajor)}
+            onClick={handleAddCustom}
+            className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[#165BAA] px-3 py-2 text-xs font-semibold text-[#165BAA] hover:bg-blue-50 disabled:opacity-50"
+          >
+            {busyAction === 'custom' ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+            Add custom process
+          </button>
+        </div>
+      )}
+
+      {status === 'in_review' && (
+        <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <label className="block">
-            <span className="mb-1 block text-xs font-semibold text-slate-700">Note for the admin</span>
+            <span className="mb-1 block text-xs font-semibold text-slate-700">
+              Note for the admin{hasEdits ? ' *' : ''}
+            </span>
+            {hasEdits && (
+              <span className="mb-1 block text-[11px] text-slate-400">Required because you changed the list.</span>
+            )}
             <textarea
               value={note}
               onChange={e => setNote(e.target.value)}

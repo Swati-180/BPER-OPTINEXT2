@@ -92,7 +92,10 @@ async function markStep({ companyId, projectId, step, status, metadata = {} }) {
   }
 
   const current = await getOrCreateOnboarding({ companyId, projectId });
-  if (current.status === 'completed') return current;
+  const docCompleted = current.status === 'completed';
+  // After onboarding completes, only the process step may still move (the
+  // post-completion edit flow) — the doc itself stays completed.
+  if (docCompleted && step !== 'processSelection') return current;
 
   // Transitions are decided by the current STATUS, never by completedAt
   // presence: a stale completedAt on a non-terminal step must not block the
@@ -103,9 +106,11 @@ async function markStep({ companyId, projectId, step, status, metadata = {} }) {
   const nextTerminal = isTerminal(step, status);
   if (currentTerminal && !nextTerminal) {
     // Never reopen a finished step via markStep — except a skipped Super
-    // Manager step explicitly reopened by sending a new invitation.
+    // Manager step explicitly reopened by sending a new invitation, and an
+    // approved process list reopened for editing after onboarding completed.
     const reopenByNewInvite = step === 'superManagerInvite' && currentStatus === 'skipped' && status === 'invited';
-    if (!reopenByNewInvite) return current;
+    const reopenApprovedSelection = docCompleted && step === 'processSelection' && currentStatus === 'approved' && ['draft', 'in_review'].includes(status);
+    if (!reopenByNewInvite && !reopenApprovedSelection) return current;
   }
   if (currentTerminal && nextTerminal) {
     // First terminal wins — except Super Manager: skipped -> accepted is a
@@ -120,11 +125,10 @@ async function markStep({ companyId, projectId, step, status, metadata = {} }) {
     update.$set['superManagerInvite.inviteId'] = metadata.inviteId;
   }
 
-  return ProjectOnboarding.findOneAndUpdate(
-    { companyId, projectId, status: 'in_progress' },
-    update,
-    { new: true }
-  ) || current;
+  const filter = docCompleted && step === 'processSelection'
+    ? { companyId, projectId }
+    : { companyId, projectId, status: 'in_progress' };
+  return ProjectOnboarding.findOneAndUpdate(filter, update, { new: true }) || current;
 }
 
 /**
@@ -214,9 +218,18 @@ function serializeSelection(doc) {
  * Like serializeSelection, but resolves history actor names/emails so the
  * review timeline is readable in the UI. No schema change — lookup only.
  */
+const LEGACY_APPROVED_NOTE = 'Approved directly by the admin; Super Manager review was skipped.';
+
 async function serializeSelectionDetailed(doc) {
   const base = serializeSelection(doc);
   if (!base) return null;
+
+  // Hide the legacy hardcoded approval note in existing history entries.
+  for (const entry of base.history || []) {
+    if (entry?.action === 'approved' && entry.note === LEGACY_APPROVED_NOTE) {
+      entry.note = '';
+    }
+  }
 
   const actorIds = [...new Set(
     (base.history || [])

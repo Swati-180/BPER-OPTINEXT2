@@ -38,6 +38,8 @@ const ManagerWDTAnalytics = lazy(() => import('./pages/manager/WDTAnalytics'));
 const ManagerSixBySixAnalysis = lazy(() => import('./pages/manager/SixBySixAnalysis'));
 const DeepAnalysis = lazy(() => import('./pages/manager/DeepAnalysis'));
 const ProcessOperationsHub = lazy(() => import('./pages/manager/ProcessOperationsHub'));
+const ProcessSelectionEditPage = lazy(() => import('./pages/admin/ProcessSelectionEditPage'));
+const SuperManagerInvitesPage = lazy(() => import('./pages/admin/SuperManagerInvitesPage'));
 const PersonalProfile = lazy(() => import('./pages/manager/PersonalProfile'));
 const APIDebug = lazy(() => import('./pages/manager/APIDebug'));
 const EmployeeInvites = lazy(() => import('./pages/manager/EmployeeInvites'));
@@ -53,7 +55,7 @@ const ProjectSelectionHub = lazy(() => import('./pages/admin/ProjectSelectionHub
 
 import Unauthorized from './pages/Unauthorized';
 import { clearActiveUnderReviewReferenceId } from './pages/employee/bperSubmissionStorage';
-import { clearAuthUser, loadAuthUser, saveAuthUser, type AppAuthUser, type PortalRole } from './lib/authStorage';
+import { clearAuthUser, loadAuthUser, loadTenantContext, saveAuthUser, type AppAuthUser, type PortalRole } from './lib/authStorage';
 import { API_ENDPOINTS } from './lib/config';
 
 const LOGIN_SESSION_KEY = 'bper.session.loginAt';
@@ -465,6 +467,13 @@ function ManagerChoosePortalRoute({ user }: { user: AppAuthUser | null }) {
   return <PortalSelectionPage />;
 }
 
+function ManagerHomeRedirect() {
+  const target = loadTenantContext()?.isSuperManager
+    ? '/manager/process-review'
+    : '/manager/forms';
+  return <Navigate to={target} replace />;
+}
+
 export default function App() {
   const [user, setUser] = useState<AppAuthUser | null>(() => loadAuthUser());
 
@@ -566,7 +575,7 @@ export default function App() {
           element={
             user ? (
               user.role === 'manager'
-                ? <Navigate to="/manager/forms" replace />
+                ? <ManagerHomeRedirect />
                 : user.role === 'admin'
                   ? <Navigate to="/admin/projects" replace />
                   : user.role === 'super_admin'
@@ -630,8 +639,8 @@ export default function App() {
                     <Route path="employee-invites" element={<EmployeeInvites />} />
                     <Route path="assumptions" element={<OrganizationAssumptions />} />
                     <Route path="process-review" element={<ProcessReview />} />
-                    <Route path="dashboard" element={<Navigate to="/manager/forms" replace />} />
-                    <Route path="*" element={<Navigate to="/manager/forms" replace />} />
+                    <Route path="dashboard" element={<ManagerHomeRedirect />} />
+                    <Route path="*" element={<ManagerHomeRedirect />} />
                   </Routes>
                 </Suspense>
               </ManagerLayout>
@@ -657,6 +666,7 @@ export default function App() {
                       <Route path="6x6-analysis" element={<ManagerSixBySixAnalysis />} />
                       <Route path="deep-analysis" element={<DeepAnalysis />} />
                       <Route path="process-operations" element={<ProcessOperationsHub />} />
+                      <Route path="process-operations/edit" element={<ProcessSelectionEditPage />} />
                       <Route path="activity-requests" element={<Navigate to="/admin/process-operations?tab=requests" replace />} />
                       <Route path="process-management" element={<Navigate to="/admin/process-operations?tab=process" replace />} />
                       <Route path="taxonomy" element={<Navigate to="/admin/process-operations?tab=taxonomy" replace />} />
@@ -668,6 +678,11 @@ export default function App() {
                         user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && loadTenantContext()?.role !== 'admin' && loadTenantContext()?.role !== 'project_admin')
                           ? <Navigate to="/admin/dashboard" replace />
                           : <ManagerInvites />
+                      } />
+                      <Route path="super-manager-invites" element={
+                        user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && loadTenantContext()?.role !== 'admin' && loadTenantContext()?.role !== 'project_admin')
+                          ? <Navigate to="/admin/dashboard" replace />
+                          : <SuperManagerInvitesPage />
                       } />
                       <Route path="fitment-scorer" element={<DeepAnalysis />} />
                       <Route path="process-analytics" element={<ProcessOperationsHub />} />

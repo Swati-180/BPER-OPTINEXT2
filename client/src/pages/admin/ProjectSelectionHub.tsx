@@ -181,7 +181,7 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
       isSuperAdmin || effectiveRole === 'admin' || effectiveRole === 'project_admin'
         ? '/admin/dashboard'
         : effectiveRole === 'manager'
-          ? '/manager/forms'
+          ? (project.isSuperManager ? '/manager/process-review' : '/manager/forms')
           : '/employee/dashboard'
     );
   };

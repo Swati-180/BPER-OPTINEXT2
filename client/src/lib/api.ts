@@ -291,9 +291,17 @@ export async function searchActivities(searchTerm: string, deptId?: string): Pro
   return apiGetJson<SearchActivity[]>(`/activities/search${query}`);
 }
 
-export async function getTaxonomyProcesses(deptId?: string): Promise<any[]> {
+export async function getTaxonomyProcesses(deptId?: string, cacheOptions?: QueryCacheOptions): Promise<any[]> {
   const query = deptId && deptId !== 'All' ? `?department=${encodeURIComponent(deptId)}` : '';
-  return apiGetJson<any[]>(`/taxonomy/processes${query}`);
+  return apiGetJson<any[]>(`/taxonomy/processes${query}`, cacheOptions);
+}
+
+function invalidateTaxonomyCache() {
+  try {
+    queryCache.invalidateMatching(/.*(\/taxonomy\/|\/activities\/).*/);
+  } catch {
+    // Cache invalidation is best-effort.
+  }
 }
 
 export async function createCustomActivity(payload: {
@@ -319,6 +327,7 @@ export async function createCustomActivity(payload: {
     throw new Error(data?.message || 'Failed to create custom activity');
   }
 
+  invalidateTaxonomyCache();
   return data;
 }
 
@@ -340,6 +349,7 @@ export async function createCustomTower(payload: {
     throw new Error(data?.message || 'Failed to create tower');
   }
 
+  invalidateTaxonomyCache();
   return data;
 }
 
@@ -362,6 +372,7 @@ export async function createCustomProcess(payload: {
     throw new Error(data?.message || 'Failed to create process');
   }
 
+  invalidateTaxonomyCache();
   return data;
 }
 

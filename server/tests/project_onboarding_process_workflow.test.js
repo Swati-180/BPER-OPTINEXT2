@@ -189,10 +189,11 @@ async function run() {
     assert.ok(onboarding.processSelection.completedAt, 'Approving completes the mandatory onboarding step');
     assert.ok(await AuditLog.exists({ action: 'PROCESS_SELECTION_APPROVED' }));
 
-    // 9. Approval is one-way; a second approval is rejected.
+    // 9. Re-approving an unchanged approved list is an idempotent no-op.
     const again = mockRes();
     await approveSelection(makeReq(adminUser, project, {}), again);
-    assert.strictEqual(again.statusCode, 409);
+    assert.strictEqual(again.statusCode, 200);
+    assert.strictEqual(again.body.processSelection.status, 'approved');
 
     // 10. Super Manager can read the selection via tenant scope only (review route),
     //     and history entries carry readable actor names for the UI timeline.
@@ -274,13 +275,145 @@ async function run() {
     assert.strictEqual(smApproved2.body.processSelection.status, 'sm_approved');
 
     const finalApprove = mockRes();
-    await approveSelection(makeReq(adminUser, otherProject, {}), finalApprove);
+    await approveSelection(
+      makeReq(adminUser, otherProject, { note: 'Approved directly by the admin; Super Manager review was skipped.' }),
+      finalApprove
+    );
     assert.strictEqual(finalApprove.statusCode, 200, `Final admin approval failed: ${JSON.stringify(finalApprove.body)}`);
     assert.strictEqual(finalApprove.body.processSelection.status, 'approved');
     assert.ok(finalApprove.body.processSelection.approvedAt);
     assert.strictEqual(finalApprove.body.processSelection.history.at(-1).action, 'approved');
     assert.strictEqual(finalApprove.body.processSelection.history.at(-1).actorName, 'PA');
+    assert.strictEqual(finalApprove.body.processSelection.history.at(-1).note, '',
+      'legacy hardcoded approval note must be stripped from serialized history');
     assert.strictEqual(await stepStatus(otherScope), 'approved');
+
+    // 13. Post-completion edit: saving from approved reopens the selection to
+    //     draft while the onboarding doc itself stays completed.
+    await onboardingService.markStep({ ...otherScope, step: 'superManagerInvite', status: 'accepted' });
+    const completedDoc = await onboardingService.completeIfReady({ ...otherScope, actorId: admin._id });
+    assert.strictEqual(completedDoc.completed, true);
+    let otherDoc = await onboardingService.getOrCreateOnboarding(otherScope);
+    assert.strictEqual(otherDoc.status, 'completed');
+
+    const reopenDraft = mockRes();
+    await saveDraft(makeReq(adminUser, otherProject, { items: [ITEMS[0]] }), reopenDraft);
+    assert.strictEqual(reopenDraft.statusCode, 200, `Reopen save failed: ${JSON.stringify(reopenDraft.body)}`);
+    assert.strictEqual(reopenDraft.body.processSelection.status, 'draft');
+    otherDoc = await onboardingService.getOrCreateOnboarding(otherScope);
+    assert.strictEqual(otherDoc.status, 'completed', 'onboarding doc must stay completed during edit');
+    assert.strictEqual(otherDoc.processSelection.status, 'draft');
+
+    const reopenSubmit = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, {}), reopenSubmit);
+    assert.strictEqual(reopenSubmit.statusCode, 200);
+    otherDoc = await onboardingService.getOrCreateOnboarding(otherScope);
+    assert.strictEqual(otherDoc.status, 'completed');
+    assert.strictEqual(otherDoc.processSelection.status, 'in_review');
+
+    const reopenSmApprove = mockRes();
+    await approveSelectionReview(smApproveReq, reopenSmApprove);
+    assert.strictEqual(reopenSmApprove.statusCode, 200);
+    assert.strictEqual(reopenSmApprove.body.processSelection.status, 'sm_approved');
+
+    const reopenFinal = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, {}), reopenFinal);
+    assert.strictEqual(reopenFinal.statusCode, 200);
+    assert.strictEqual(reopenFinal.body.processSelection.status, 'approved');
+    otherDoc = await onboardingService.getOrCreateOnboarding(otherScope);
+    assert.strictEqual(otherDoc.status, 'completed');
+    assert.strictEqual(otherDoc.processSelection.status, 'approved');
+
+    // 14. Approve/submit persist items silently: no draft_saved entries, and
+    //     re-approving an unchanged approved list is an idempotent no-op.
+    const draftSavedCount = async () =>
+      (await onboardingService.getSelection(otherScope)).history.filter(h => h.action === 'draft_saved').length;
+    const draftsBefore = await draftSavedCount();
+    const historyBefore = (await onboardingService.getSelection(otherScope)).history.length;
+
+    const reapproveSame = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, { items: [ITEMS[1]] }), reapproveSame);
+    assert.strictEqual(reapproveSame.statusCode, 200, `Idempotent re-approve failed: ${JSON.stringify(reapproveSame.body)}`);
+    assert.strictEqual(reapproveSame.body.processSelection.status, 'approved');
+    assert.strictEqual((await onboardingService.getSelection(otherScope)).history.length, historyBefore);
+    assert.strictEqual(await draftSavedCount(), draftsBefore);
+
+    const reapproveChanged = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, { items: ITEMS }), reapproveChanged);
+    assert.strictEqual(reapproveChanged.statusCode, 200, `Changed re-approve failed: ${JSON.stringify(reapproveChanged.body)}`);
+    assert.strictEqual(reapproveChanged.body.processSelection.items.length, 2);
+    assert.strictEqual(reapproveChanged.body.processSelection.history.at(-1).action, 'approved');
+    assert.strictEqual(await draftSavedCount(), draftsBefore);
+
+    const submitEdited = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, { items: [ITEMS[0]] }), submitEdited);
+    assert.strictEqual(submitEdited.statusCode, 200, `Submit-with-items failed: ${JSON.stringify(submitEdited.body)}`);
+    assert.strictEqual(submitEdited.body.processSelection.status, 'in_review');
+    assert.strictEqual(submitEdited.body.processSelection.items.length, 1);
+    assert.strictEqual(submitEdited.body.processSelection.items[0].process, 'Recruitment');
+    assert.strictEqual(submitEdited.body.processSelection.history.at(-1).action, 'submitted_for_review');
+    assert.strictEqual(await draftSavedCount(), draftsBefore);
+
+    // 15. Completeness validation: every selected process needs a sub-process.
+    //     Draft saves stay exempt (work in progress); transitions reject.
+    const noLeafItem = { ...ITEMS[0], subProcesses: [], activities: [] };
+    const smNoLeafReq = {
+      ...makeReq(smUser, otherProject, { items: [noLeafItem] }),
+      project: undefined
+    };
+    const smNoLeaf = mockRes();
+    await sendBackForChanges(smNoLeafReq, smNoLeaf);
+    assert.strictEqual(smNoLeaf.statusCode, 400);
+    assert.match(smNoLeaf.body.message, /sub-process/);
+
+    const smSendBackNoNote = mockRes();
+    await sendBackForChanges(
+      { ...makeReq(smUser, otherProject, { items: [ITEMS[0]] }), project: undefined },
+      smSendBackNoNote
+    );
+    assert.strictEqual(smSendBackNoNote.statusCode, 400);
+    assert.match(smSendBackNoNote.body.message, /note/);
+
+    const smSendBackOk = mockRes();
+    await sendBackForChanges(
+      { ...makeReq(smUser, otherProject, { items: [ITEMS[0]], note: 'Please review the leaves.' }), project: undefined },
+      smSendBackOk
+    );
+    assert.strictEqual(smSendBackOk.statusCode, 200);
+    assert.strictEqual(smSendBackOk.body.processSelection.status, 'changes_requested');
+
+    const draftNoLeaf = mockRes();
+    await saveDraft(makeReq(adminUser, otherProject, { items: [noLeafItem] }), draftNoLeaf);
+    assert.strictEqual(draftNoLeaf.statusCode, 200, 'manual draft save stays exempt as work in progress');
+
+    const submitNoLeaf = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, {}), submitNoLeaf);
+    assert.strictEqual(submitNoLeaf.statusCode, 400);
+    assert.match(submitNoLeaf.body.message, /sub-process/);
+
+    const approveNoLeaf = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, {}), approveNoLeaf);
+    assert.strictEqual(approveNoLeaf.statusCode, 400);
+    assert.match(approveNoLeaf.body.message, /sub-process/);
+
+    // SM approving with edits but no explanatory note is rejected.
+    const validDraft = mockRes();
+    await saveDraft(makeReq(adminUser, otherProject, { items: ITEMS }), validDraft);
+    assert.strictEqual(validDraft.statusCode, 200);
+    const resubmit2 = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, {}), resubmit2);
+    assert.strictEqual(resubmit2.statusCode, 200);
+    const smApproveNoNote = mockRes();
+    await approveSelectionReview(
+      { ...makeReq(smUser, otherProject, { items: [ITEMS[1]] }), project: undefined },
+      smApproveNoNote
+    );
+    assert.strictEqual(smApproveNoNote.statusCode, 400);
+    assert.match(smApproveNoNote.body.message, /note/);
+    const smApproveWithNote = mockRes();
+    await approveSelectionReview(smApproveReq, smApproveWithNote);
+    assert.strictEqual(smApproveWithNote.statusCode, 200);
+    assert.strictEqual(smApproveWithNote.body.processSelection.status, 'sm_approved');
 
     console.log('================================================================');
     console.log('PROJECT ONBOARDING PROCESS WORKFLOW TESTS PASSED');

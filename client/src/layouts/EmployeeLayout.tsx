@@ -253,7 +253,7 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
           {user.role === 'manager' && (
             <motion.button
               type="button"
-              onClick={() => requestNavigation('/manager/forms')}
+              onClick={() => requestNavigation(tenant?.isSuperManager ? '/manager/process-review' : '/manager/forms')}
               className="mb-2 flex items-center w-full h-12 gap-3 px-4 justify-start rounded-md transition-colors duration-200 group text-white/65 hover:bg-white/5 hover:text-white"
             >
               <ArrowLeftRight className="w-5 h-5 shrink-0 text-white/90 group-hover:text-white" />
