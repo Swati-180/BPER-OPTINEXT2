@@ -39,11 +39,10 @@ const ManagerSixBySixAnalysis = lazy(() => import('./pages/manager/SixBySixAnaly
 const DeepAnalysis = lazy(() => import('./pages/manager/DeepAnalysis'));
 const ProcessOperationsHub = lazy(() => import('./pages/manager/ProcessOperationsHub'));
 const ProcessSelectionEditPage = lazy(() => import('./pages/admin/ProcessSelectionEditPage'));
-const SuperManagerInvitesPage = lazy(() => import('./pages/admin/SuperManagerInvitesPage'));
+const AdminInvitesPage = lazy(() => import('./pages/admin/AdminInvitesPage'));
 const PersonalProfile = lazy(() => import('./pages/manager/PersonalProfile'));
 const APIDebug = lazy(() => import('./pages/manager/APIDebug'));
 const EmployeeInvites = lazy(() => import('./pages/manager/EmployeeInvites'));
-const ManagerInvites = lazy(() => import('./pages/manager/ManagerInvites'));
 const ProcessReview = lazy(() => import('./pages/manager/ProcessReview'));
 const InviteRegistration = lazy(() => import('./pages/InviteRegistration'));
 const CalculationCenter = lazy(() => import('./pages/manager/CalculationCenter'));
@@ -55,7 +54,7 @@ const ProjectSelectionHub = lazy(() => import('./pages/admin/ProjectSelectionHub
 
 import Unauthorized from './pages/Unauthorized';
 import { clearActiveUnderReviewReferenceId } from './pages/employee/bperSubmissionStorage';
-import { clearAuthUser, getNormalizedTenantRole, loadAuthUser, loadTenantContext, saveAuthUser, type AppAuthUser, type PortalRole } from './lib/authStorage';
+import { clearAuthUser, loadAuthUser, loadTenantContext, saveAuthUser, type AppAuthUser, type PortalRole } from './lib/authStorage';
 import { API_ENDPOINTS } from './lib/config';
 
 const LOGIN_SESSION_KEY = 'bper.session.loginAt';
@@ -674,17 +673,10 @@ export default function App() {
                       <Route path="audit-logs" element={<Navigate to="/admin/process-operations?tab=audit" replace />} />
                       <Route path="api-debug" element={<APIDebug />} />
                       <Route path="my-profile" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <PersonalProfile />} />
-                      <Route path="employee-invites" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <EmployeeInvites />} />
-                      <Route path="manager-invites" element={
-                        user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && getNormalizedTenantRole() !== 'company_admin' && getNormalizedTenantRole() !== 'project_admin')
-                          ? <Navigate to="/admin/dashboard" replace />
-                          : <ManagerInvites />
-                      } />
-                      <Route path="super-manager-invites" element={
-                        user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && getNormalizedTenantRole() !== 'company_admin' && getNormalizedTenantRole() !== 'project_admin')
-                          ? <Navigate to="/admin/dashboard" replace />
-                          : <SuperManagerInvitesPage />
-                      } />
+                      <Route path="invites" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <AdminInvitesPage />} />
+                      <Route path="employee-invites" element={<Navigate to="/admin/invites?role=employee" replace />} />
+                      <Route path="manager-invites" element={<Navigate to="/admin/invites?role=manager" replace />} />
+                      <Route path="super-manager-invites" element={<Navigate to="/admin/invites?role=super_manager" replace />} />
                       <Route path="fitment-scorer" element={<DeepAnalysis />} />
                       <Route path="process-analytics" element={<ProcessOperationsHub />} />
                       <Route path="employee-360" element={<PersonalProfile />} />
