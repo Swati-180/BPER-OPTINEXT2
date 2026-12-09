@@ -93,8 +93,8 @@ export default function SuperManagerInviteStep({ data, onChanged, showSkip = tru
           <h2 className="text-lg font-semibold text-slate-900">Invite a Super Manager</h2>
         </div>
         <p className="mt-1 text-sm text-slate-600">
-          A Super Manager must accept the invitation before onboarding can be completed.
-          They can review and refine the process list you select in the next step.
+          Inviting a Super Manager is optional — you can skip this step and finish onboarding without one.
+          If they accept, they can review and refine the process list you select in the next step.
           Only one Super Manager is allowed per project at a time.
         </p>
       </div>

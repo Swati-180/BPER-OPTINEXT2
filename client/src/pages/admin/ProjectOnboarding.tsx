@@ -14,14 +14,14 @@ import SuperManagerInviteStep from './SuperManagerInviteStep';
 import OrganizationAssumptionsPage from '../manager/OrganizationAssumptions';
 
 const STEP_META = [
-  { key: 'superManagerInvite', label: 'Invite a Super Manager', hint: 'Required', icon: UserPlus },
+  { key: 'superManagerInvite', label: 'Invite a Super Manager', hint: 'Optional', icon: UserPlus },
   { key: 'processSelection', label: 'Select processes', hint: 'Required', icon: Layers },
   { key: 'assumptions', label: 'Organization Assumptions', hint: 'Required', icon: Sliders },
   { key: 'teamInvites', label: 'Invite your team', hint: 'Optional', icon: Users }
 ] as const;
 
 const TERMINAL_STATUSES: Record<string, string[]> = {
-  superManagerInvite: ['accepted'],
+  superManagerInvite: ['accepted', 'skipped'],
   processSelection: ['approved'],
   assumptions: ['completed', 'skipped'],
   teamInvites: ['completed', 'skipped']
@@ -60,15 +60,14 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
   const smInviteStatus = data.onboarding.steps.superManagerInvite.status;
 
   // One blocking reason at a time, in prerequisite order, while Finish is
-  // disabled — SM acceptance, then process approval, then assumptions.
+  // disabled — SM invite-or-skip, then process approval, then assumptions.
+  // (Accepted or explicitly skipped both satisfy the SM step.)
   const finishBlocker = data.onboarding.ready
     ? null
-    : smInviteStatus !== 'accepted'
+    : smInviteStatus !== 'accepted' && smInviteStatus !== 'skipped'
       ? (smInviteStatus === 'invited'
-        ? 'Waiting for the Super Manager to accept the invitation.'
-        : smInviteStatus === 'skipped'
-          ? 'The Super Manager must accept the invitation to finish onboarding.'
-          : 'Invite a Super Manager to finish onboarding.')
+        ? 'Waiting for the Super Manager to accept — or revoke the invitation and skip this step.'
+        : 'Invite a Super Manager, or skip this step, to finish onboarding.')
       : data.processSelection.status !== 'approved'
         ? (data.processSelection.status === 'in_review'
           ? 'Waiting for the Super Manager to review the process list.'

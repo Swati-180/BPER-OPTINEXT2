@@ -104,11 +104,8 @@ async function run() {
     assert.strictEqual(premature.body.reason, 'not_ready');
 
     // 4. Completing by one admin marks the shared doc — not a per-admin copy.
-    //    (SM acceptance is mandatory; the earlier skip alone was not enough.)
-    await onboardingService.markStep({
-      companyId: company._id, projectId: project._id,
-      step: 'superManagerInvite', status: 'accepted'
-    });
+    //    (The SM step is optional: the earlier explicit skip is terminal and
+    //    satisfies onboarding once process + assumptions are done.)
     await onboardingService.markStep({
       companyId: company._id, projectId: project._id,
       step: 'processSelection', status: 'approved'
@@ -128,6 +125,8 @@ async function run() {
     await completeProjectOnboarding({ project, user: adminA }, done);
     assert.strictEqual(done.statusCode, 200, `Completion failed: ${JSON.stringify(done.body)}`);
     assert.strictEqual(done.body.onboarding.completed, true);
+    assert.strictEqual(done.body.onboarding.steps.superManagerInvite.status, 'skipped', 'onboarding completes without an SM when the step was skipped');
+    assert.ok(done.body.onboarding.steps.superManagerInvite.completedAt);
     assert.strictEqual(done.body.onboarding.steps.assumptions.status, 'completed');
     assert.strictEqual(String(done.body.onboarding.completedBy), String(adminA._id));
     assert.strictEqual(await ProjectOnboarding.countDocuments({ projectId: project._id }), 1);
@@ -140,6 +139,25 @@ async function run() {
     assert.strictEqual(again.statusCode, 409);
     assert.strictEqual(again.body.reason, 'already_completed');
     assert.strictEqual(String(again.body.onboarding.completedBy), String(adminA._id));
+
+    // 6a. A sent-but-unaccepted SM invite still blocks Finish — only accepted
+    //     or explicitly skipped are terminal for the SM step.
+    await onboardingService.markStep({
+      companyId: company._id, projectId: otherProject._id,
+      step: 'processSelection', status: 'approved'
+    });
+    await onboardingService.markStep({
+      companyId: company._id, projectId: otherProject._id,
+      step: 'assumptions', status: 'completed'
+    });
+    await onboardingService.markStep({
+      companyId: company._id, projectId: otherProject._id,
+      step: 'superManagerInvite', status: 'invited'
+    });
+    const invitedBlock = mockRes();
+    await completeProjectOnboarding({ project: otherProject, user: adminA }, invitedBlock);
+    assert.strictEqual(invitedBlock.statusCode, 409);
+    assert.strictEqual(invitedBlock.body.reason, 'not_ready', 'pending SM invite must block Finish');
 
     // 6. Terminal steps are idempotent and distinct steps don't clobber each other.
     await Promise.all([

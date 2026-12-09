@@ -113,8 +113,10 @@ async function run() {
     await skipSuperManagerInvite({ project: projectA, user: admin }, skip);
     assert.strictEqual(skip.statusCode, 200, `Skip failed: ${JSON.stringify(skip.body)}`);
     assert.strictEqual(skip.body.onboarding.steps.superManagerInvite.status, 'skipped');
-    // Skipping is only a deferral now — acceptance is mandatory to complete.
-    assert.strictEqual(skip.body.onboarding.steps.superManagerInvite.completedAt, null);
+    // Skipping is terminal (the SM step is optional), so it carries a
+    // completedAt; ready stays false here only because process selection
+    // and assumptions are not done for this project yet.
+    assert.ok(skip.body.onboarding.steps.superManagerInvite.completedAt);
     assert.strictEqual(skip.body.onboarding.ready, false);
     // Skipping again is idempotent.
     const skipAgain = mockRes();
