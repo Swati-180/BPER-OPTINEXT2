@@ -331,7 +331,7 @@ export default function ProcessManagementPage() {
         console.error('Failed to load processes:', err);
       }
     },
-    []
+    [approvedSets]
   );
 
   const loadActivities = useCallback(
@@ -358,7 +358,7 @@ export default function ProcessManagementPage() {
         console.error('Failed to load activities:', err);
       }
     },
-    []
+    [approvedSets]
   );
 
   const handleTowerToggle = async (towerName: string) => {
@@ -782,7 +782,9 @@ export default function ProcessManagementPage() {
                       )}
                       <span className="font-semibold text-[#1C334E]">{towerName}</span>
                       <span className="ml-auto inline-flex items-center rounded-full bg-[#E3EBF6] px-2.5 py-0.5 text-xs font-bold text-[#5E7594]">
-                        {towerData?.data?.processCount ?? Object.keys(processes).length}
+                        {approvedSets.active
+                          ? [...approvedSets.processes].filter(key => key.startsWith(`${towerName}::`)).length
+                          : towerData?.data?.processCount ?? Object.keys(processes).length}
                       </span>
                     </button>
 
@@ -795,7 +797,6 @@ export default function ProcessManagementPage() {
                           Object.entries(processes).map(([processName, processData]) => {
                             const procExpanded = expanded.processes.has(`${towerName}-${processName}`);
                             const activities = processData.activities || [];
-
                             return (
                               <div key={`${towerName}-${processName}`}>
                                 {/* Process Row */}
@@ -810,7 +811,9 @@ export default function ProcessManagementPage() {
                                   )}
                                   <span className="text-sm font-semibold text-[#36506F]">{processName}</span>
                                   <span className="ml-auto inline-flex items-center rounded-full bg-[#EEF4FC] px-2 py-0.5 text-xs font-bold text-[#5E7594]">
-                                    {processData.data.activityCount}
+                                    {approvedSets.active
+                                      ? (approvedSets.leaves.get(`${towerName}::${processName}`)?.size ?? 0)
+                                      : processData.data.activityCount}
                                   </span>
                                 </button>
 
