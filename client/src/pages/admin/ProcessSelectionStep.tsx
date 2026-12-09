@@ -181,7 +181,6 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
         const payload = await res.json().catch(() => ({}));
         throw new Error(payload?.message || `Request failed (${res.status})`);
       }
-      setNotice('Process list sent to the Super Manager for review.');
       onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
