@@ -159,19 +159,39 @@ const createEnterpriseInvite = async (req, res) => {
       }
     } else {
       // Non-SuperAdmin permissions
-      // 1. Company Admin
-      const compMembership = await CompanyMembership.findOne({
+      // 1. Company Admin — scope the membership lookup to the requested
+      //    company (or the requested project's company): admins of multiple
+      //    companies must not be matched against an arbitrary membership.
+      const compMemberships = await CompanyMembership.find({
         userId: actorId,
         isActive: true,
         role: 'company_admin'
       });
+      let compMembership = null;
+      if (companyId) {
+        compMembership = compMemberships.find(cm => String(cm.companyId) === String(companyId)) || null;
+        if (!compMembership) {
+          // Not a Company Admin of this company — only Project Admin branch
+          // access (membership in the requested company/projects) may proceed.
+          const hasProjectAccess = targetProjectIds.length > 0
+            ? await UserProjectMembership.exists({ userId: actorId, projectId: { $in: targetProjectIds }, isActive: true })
+            : await UserProjectMembership.exists({ userId: actorId, companyId, isActive: true });
+          if (!hasProjectAccess) {
+            return res.status(403).json({ message: 'Unauthorized: cannot invite outside your authorized company.' });
+          }
+        }
+      } else if (targetProjectIds.length > 0) {
+        const requestedProject = await Project.findById(targetProjectIds[0]).select('companyId').lean();
+        if (requestedProject) {
+          compMembership = compMemberships.find(cm => String(cm.companyId) === String(requestedProject.companyId)) || null;
+        }
+        compMembership = compMembership || compMemberships[0] || null;
+      } else {
+        compMembership = compMemberships[0] || null;
+      }
 
       if (compMembership) {
         targetCompanyId = compMembership.companyId.toString();
-        // If companyId was passed, verify it matches
-        if (companyId && companyId.toString() !== targetCompanyId) {
-          return res.status(403).json({ message: 'Unauthorized: cannot invite outside your authorized company.' });
-        }
         // Company admin can invite project_admin, manager, employee
         if (cleanRole === 'company_admin') {
           return res.status(403).json({ message: 'Company Admins can only be invited by Super Admin.' });
