@@ -221,20 +221,20 @@ async function exportWDTSubmissionsExcel(req, res) {
     // ─── Sheet 2: Activity Detail ──────────────────────────────────────────────
     const detailSheet = workbook.addWorksheet('Activity Detail');
     detailSheet.columns = [
-      { header: 'Reference ID', key: 'referenceId' },
-      { header: 'Employee Name', key: 'name' },
-      { header: 'Department', key: 'department' },
-      { header: 'Major Process', key: 'majorProcess' },
-      { header: 'Process', key: 'process' },
-      { header: 'Sub-Process', key: 'subProcess' },
-      { header: 'Category', key: 'category' },
-      { header: 'Frequency', key: 'frequency' },
-      { header: 'Volume/Month', key: 'volume' },
-      { header: 'Time/Txn (min)', key: 'timeMins' },
-      { header: 'Hours/Month', key: 'hours' },
-      { header: 'FTE', key: 'fte' },
-      { header: 'Applications', key: 'apps' },
-      { header: 'Comments', key: 'comments' },
+      { header: 'Reference ID', key: 'referenceId', width: 18 },
+      { header: 'Employee Name', key: 'name', width: 22 },
+      { header: 'Department', key: 'department', width: 22 },
+      { header: 'Major Process', key: 'majorProcess', width: 24 },
+      { header: 'Process', key: 'process', width: 28 },
+      { header: 'Sub-Process', key: 'subProcess', width: 34 },
+      { header: 'Category', key: 'category', width: 14 },
+      { header: 'Frequency', key: 'frequency', width: 14 },
+      { header: 'Volume/Month', key: 'volume', width: 14 },
+      { header: 'Time/Txn (min)', key: 'timeMins', width: 15 },
+      { header: 'Hours/Month', key: 'hours', width: 14 },
+      { header: 'FTE', key: 'fte', width: 10 },
+      { header: 'Applications', key: 'apps', width: 24 },
+      { header: 'Comments', key: 'comments', width: 32 },
     ];
     detailSheet.views = [{ state: 'frozen', ySplit: 1 }];
     detailSheet.autoFilter = { from: 'A1', to: 'N1' };
@@ -314,7 +314,7 @@ async function exportWDTSubmissionsExcel(req, res) {
         });
       });
     });
-    autoWidth(detailSheet, 100);
+    // Fixed widths already configured on detailSheet.columns (avoids scanning 21k+ rows)
 
     // ─── Sheet 3: FTE by Department ────────────────────────────────────────────
     const fteSheet = workbook.addWorksheet('FTE by Department');
