@@ -9,15 +9,16 @@ const { logAction } = require('../utils/auditLogger');
 const { invalidateFitmentSummaryCache } = require('./reportsController');
 const { getEffectiveStandardMonthlyHours } = require('../services/assumptionsService');
 
-async function resolveUserProjectAdminFlags(userId) {
-  if (!userId) return { isProjectAdmin: false, projectAdminProjectIds: [] };
+async function resolveUserMembershipFlags(userId) {
+  const empty = { isProjectAdmin: false, projectAdminProjectIds: [], hasManagerMembership: false };
+  if (!userId) return empty;
   const [compMems, projMems] = await Promise.all([
     CompanyMembership.find({ userId }).select('companyId role isActive').lean(),
-    UserProjectMembership.find({ userId, role: 'project_admin', isActive: true }).select('projectId companyId').lean()
+    UserProjectMembership.find({ userId, role: { $in: ['project_admin', 'manager', 'super_manager'] }, isActive: true }).select('projectId companyId role').lean()
   ]);
 
   if (!projMems || projMems.length === 0) {
-    return { isProjectAdmin: false, projectAdminProjectIds: [] };
+    return empty;
   }
 
   const activeCompSet = new Set(compMems.filter(cm => cm.isActive).map(cm => String(cm.companyId)));
@@ -25,12 +26,16 @@ async function resolveUserProjectAdminFlags(userId) {
     compMems.filter(cm => !cm.isActive && cm.role === 'project_admin').map(cm => String(cm.companyId))
   );
 
-  const candidateIds = projMems
-    .filter(pm => !(pm.companyId && deactivatedPaCompSet.has(String(pm.companyId)) && !activeCompSet.has(String(pm.companyId))))
+  const paCandidateIds = projMems
+    .filter(pm => pm.role === 'project_admin' && !(pm.companyId && deactivatedPaCompSet.has(String(pm.companyId)) && !activeCompSet.has(String(pm.companyId))))
+    .map(pm => pm.projectId);
+  const managerCandidateIds = projMems
+    .filter(pm => pm.role === 'manager' || pm.role === 'super_manager')
     .map(pm => pm.projectId);
 
+  const candidateIds = [...new Set([...paCandidateIds, ...managerCandidateIds].map(String))];
   if (candidateIds.length === 0) {
-    return { isProjectAdmin: false, projectAdminProjectIds: [] };
+    return empty;
   }
 
   const activeProjects = await Project.find({
@@ -39,13 +44,17 @@ async function resolveUserProjectAdminFlags(userId) {
     isArchivedDemo: { $ne: true }
   }).populate('companyId', 'isActive').select('_id companyId').lean();
 
-  const validIds = activeProjects
-    .filter(p => p.companyId && p.companyId.isActive !== false)
-    .map(p => String(p._id));
+  const validIdSet = new Set(
+    activeProjects
+      .filter(p => p.companyId && p.companyId.isActive !== false)
+      .map(p => String(p._id))
+  );
+  const validIds = paCandidateIds.map(String).filter(id => validIdSet.has(id));
 
   return {
     isProjectAdmin: validIds.length > 0,
-    projectAdminProjectIds: validIds
+    projectAdminProjectIds: validIds,
+    hasManagerMembership: managerCandidateIds.some(id => validIdSet.has(String(id)))
   };
 }
 
@@ -275,9 +284,9 @@ const login = async (req, res) => {
     user.lastLoginAt = new Date();
     await user.save();
 
-    const [standardMonthlyHours, projectAdminFlags] = await Promise.all([
+    const [standardMonthlyHours, membershipFlags] = await Promise.all([
       getEffectiveStandardMonthlyHours(),
-      resolveUserProjectAdminFlags(user._id)
+      resolveUserMembershipFlags(user._id)
     ]);
     const token = jwt.sign(
       {
@@ -300,8 +309,9 @@ const login = async (req, res) => {
         email: user.email,
         role: user.role,
         mustChangePassword: Boolean(user.mustChangePassword),
-        isProjectAdmin: projectAdminFlags.isProjectAdmin,
-        projectAdminProjectIds: projectAdminFlags.projectAdminProjectIds,
+        isProjectAdmin: membershipFlags.isProjectAdmin,
+        projectAdminProjectIds: membershipFlags.projectAdminProjectIds,
+        hasManagerMembership: membershipFlags.hasManagerMembership,
         organization: user.organization,
         department: user.department || user.organization,
         employeeId: user.employeeId,
@@ -324,9 +334,9 @@ const getMe = async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: 'User not found.' });
     }
-    const [standardMonthlyHours, projectAdminFlags] = await Promise.all([
+    const [standardMonthlyHours, membershipFlags] = await Promise.all([
       getEffectiveStandardMonthlyHours(),
-      resolveUserProjectAdminFlags(user._id)
+      resolveUserMembershipFlags(user._id)
     ]);
     const userObj = user.toObject();
     const hasExplicitOverride = Boolean(
@@ -337,8 +347,9 @@ const getMe = async (req, res) => {
     userObj.effectiveMaxMonthlyHours = hasExplicitOverride ? userObj.maxMonthlyHours : standardMonthlyHours;
     userObj.standardMonthlyHours = standardMonthlyHours;
     userObj.mustChangePassword = Boolean(user.mustChangePassword);
-    userObj.isProjectAdmin = projectAdminFlags.isProjectAdmin;
-    userObj.projectAdminProjectIds = projectAdminFlags.projectAdminProjectIds;
+    userObj.isProjectAdmin = membershipFlags.isProjectAdmin;
+    userObj.projectAdminProjectIds = membershipFlags.projectAdminProjectIds;
+    userObj.hasManagerMembership = membershipFlags.hasManagerMembership;
     if (!hasExplicitOverride) {
       userObj.maxMonthlyHours = standardMonthlyHours;
     }
@@ -440,9 +451,9 @@ const changeMyPassword = async (req, res) => {
       description: 'User changed own password.',
     });
 
-    const [standardMonthlyHours, projectAdminFlags] = await Promise.all([
+    const [standardMonthlyHours, membershipFlags] = await Promise.all([
       getEffectiveStandardMonthlyHours(),
-      resolveUserProjectAdminFlags(user._id)
+      resolveUserMembershipFlags(user._id)
     ]);
 
     const freshToken = jwt.sign(
@@ -473,8 +484,9 @@ const changeMyPassword = async (req, res) => {
         email: user.email,
         role: user.role,
         mustChangePassword: false,
-        isProjectAdmin: projectAdminFlags.isProjectAdmin,
-        projectAdminProjectIds: projectAdminFlags.projectAdminProjectIds,
+        isProjectAdmin: membershipFlags.isProjectAdmin,
+        projectAdminProjectIds: membershipFlags.projectAdminProjectIds,
+        hasManagerMembership: membershipFlags.hasManagerMembership,
         organization: user.organization,
         department: user.department || user.organization,
         employeeId: user.employeeId,

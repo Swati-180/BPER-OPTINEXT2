@@ -132,6 +132,7 @@ function LoginPage({ onLogin }: { onLogin: (user: AppAuthUser) => void }) {
         mustChangePassword: Boolean(data.mustChangePassword || data.user?.mustChangePassword),
         isProjectAdmin: Boolean(data.user.isProjectAdmin),
         projectAdminProjectIds: Array.isArray(data.user.projectAdminProjectIds) ? data.user.projectAdminProjectIds : [],
+        hasManagerMembership: Boolean(data.user.hasManagerMembership),
         organization: data.user.organization || '',
         source: 'normal',
       };
@@ -150,7 +151,7 @@ function LoginPage({ onLogin }: { onLogin: (user: AppAuthUser) => void }) {
         navigate('/super-admin', { replace: true });
       } else if (nextUser.role === 'admin') {
         navigate('/admin/projects', { replace: true });
-      } else if (nextUser.role === 'manager') {
+      } else if (nextUser.role === 'manager' || nextUser.hasManagerMembership) {
         navigate('/choose-portal', { replace: true });
       } else if (nextUser.isProjectAdmin) {
         navigate('/choose-portal', { replace: true });
@@ -290,7 +291,7 @@ function ForceChangePasswordPage({ user, onLogin, onLogout }: { user: AppAuthUse
   if (!user.mustChangePassword) {
     if (user.role === 'super_admin') return <Navigate to="/super-admin" replace />;
     if (user.role === 'admin' || user.isProjectAdmin) return <Navigate to="/admin/projects" replace />;
-    if (user.role === 'manager') return <Navigate to="/choose-portal" replace />;
+    if (user.role === 'manager' || user.hasManagerMembership) return <Navigate to="/choose-portal" replace />;
     return <Navigate to="/employee-portal" replace />;
   }
 
@@ -341,6 +342,7 @@ function ForceChangePasswordPage({ user, onLogin, onLogout }: { user: AppAuthUse
         role: (data?.user?.role || user.role) as PortalRole,
         mustChangePassword: false,
         isProjectAdmin: Boolean(data?.user?.isProjectAdmin ?? user.isProjectAdmin),
+        hasManagerMembership: Boolean(data?.user?.hasManagerMembership ?? user.hasManagerMembership),
         projectAdminProjectIds: Array.isArray(data?.user?.projectAdminProjectIds)
           ? data.user.projectAdminProjectIds
           : (user.projectAdminProjectIds || [])
@@ -353,7 +355,7 @@ function ForceChangePasswordPage({ user, onLogin, onLogout }: { user: AppAuthUse
         navigate('/super-admin', { replace: true });
       } else if (updatedUser.role === 'admin') {
         navigate('/admin/projects', { replace: true });
-      } else if (updatedUser.role === 'manager' || updatedUser.isProjectAdmin) {
+      } else if (updatedUser.role === 'manager' || updatedUser.isProjectAdmin || updatedUser.hasManagerMembership) {
         navigate('/choose-portal', { replace: true });
       } else {
         navigate('/employee-portal', { replace: true });
@@ -460,7 +462,7 @@ function ManagerChoosePortalRoute({ user }: { user: AppAuthUser | null }) {
     return <Navigate to="/admin/projects" replace />;
   }
 
-  if (role === 'employee' && !user.isProjectAdmin) {
+  if (role === 'employee' && !user.isProjectAdmin && !user.hasManagerMembership) {
     return <Navigate to="/employee-portal" replace />;
   }
 
@@ -550,7 +552,7 @@ export default function App() {
         <Route
           path="/admin/projects"
           element={
-            <ProtectedRoute user={user} allowedRoles={["admin", "project_admin", "manager"]}>
+            <ProtectedRoute user={user} allowedRoles={["admin", "project_admin", "manager", "employee"]}>
               <Suspense fallback={<TablePageSkeleton rows={7} />}>
                 <ProjectSelectionHub user={user} onLogout={handleLogout} />
               </Suspense>
@@ -574,7 +576,7 @@ export default function App() {
           path="/manager-portal"
           element={
             user ? (
-              user.role === 'manager'
+              user.role === 'manager' || user.hasManagerMembership
                 ? <ManagerHomeRedirect />
                 : user.role === 'admin'
                   ? <Navigate to="/admin/projects" replace />
@@ -594,7 +596,7 @@ export default function App() {
                 ? <Navigate to="/admin/projects" replace />
                 : user.role === 'super_admin'
                   ? <Navigate to="/super-admin" replace />
-                  : <Navigate to={user.role === 'manager' ? '/manager-portal' : '/employee-portal'} replace />
+                  : <Navigate to={user.role === 'manager' || user.hasManagerMembership ? '/manager-portal' : '/employee-portal'} replace />
             ) : (
               <Navigate to="/auth/login" replace />
             )
@@ -637,7 +639,6 @@ export default function App() {
                     <Route path="users" element={<ManagerUsers />} />
                     <Route path="forms" element={<ManagerForms />} />
                     <Route path="employee-invites" element={<EmployeeInvites />} />
-                    <Route path="assumptions" element={<OrganizationAssumptions />} />
                     <Route path="process-review" element={<ProcessReview />} />
                     <Route path="dashboard" element={<ManagerHomeRedirect />} />
                     <Route path="*" element={<ManagerHomeRedirect />} />

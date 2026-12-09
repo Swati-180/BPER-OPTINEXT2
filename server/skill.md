@@ -264,7 +264,7 @@ Rate-limit instances in `routes/invite.js` (all `windowMs: 60000`):
 ### 4.2 Auth lifecycle
 
 - **Signup** (`POST /api/auth/signup` or `/register`): requires name/email/password; `AdminWhitelist` email gates global role (`admin` if whitelisted, otherwise `manager`); `role==='employee'` in body → `403 'strictly via email invitations'`; password ≥6; duplicate email/employeeId → 409; JWT `{userId}` only; 201 with user and computed hour fields. `POST /api/auth/request-access` is deprecated (always 410).
-- **Login** (`POST /api/auth/login`): email/password; inactive → 403 pending approval; roster-only/vacant/position/no-password → 401 not configured for web login; sets `lastLoginAt`; JWT `{userId, role, email, mustChangePassword}` for 30 days; response includes `isProjectAdmin`, `projectAdminProjectIds`, `effectiveMaxMonthlyHours`.
+- **Login** (`POST /api/auth/login`): email/password; inactive → 403 pending approval; roster-only/vacant/position/no-password → 401 not configured for web login; sets `lastLoginAt`; JWT `{userId, role, email, mustChangePassword}` for 30 days; response includes `isProjectAdmin`, `projectAdminProjectIds`, `hasManagerMembership` (active `manager`/`super_manager` project membership in a valid project — lets the client route employee-global users holding such memberships to portal selection), `effectiveMaxMonthlyHours`.
 - **`GET /api/auth/me`** / `PATCH /api/auth/me` / `POST /api/auth/me/change-password` (also `/api/auth/change-password`) / `POST /api/auth/users/:id/reset-password` — see §6.1.
 - **One-time bootstrap** (`POST /api/auth/bootstrap-super-admin`): no auth; requires `SUPER_ADMIN_BOOTSTRAP_KEY`; constant-time SHA-256 `timingSafeEqual` check; `SystemConfig{key:'super_admin_bootstrap_state'}`; atomic `findOneAndUpdate` claim; subsequent calls → 410; creates/elevates user to `super_admin` with `mustChangePassword:false`; `AuditLog('SUPER_ADMIN_BOOTSTRAP')`.
 - **No refresh-token endpoint.** JWT lifetime is 30 days.
@@ -454,7 +454,7 @@ All endpoints are mounted under `/api`. Unless noted, every route uses `verifyTo
 | `POST /signup`, `POST /register` | public | Whitelist-gated registration; see §4.2. 201 `{message,token,user}`; 400/403/409/500. |
 | `POST /request-access` | public | Always 410 deprecated. |
 | `POST /login` | public | See §4.2. 200 `{token,mustChangePassword,user}`; 401/403. |
-| `GET /me` | verifyToken | `User.findById(req.user.userId).select('-password')`, 404 if missing; injects `effectiveMaxMonthlyHours`, `standardMonthlyHours`, `isProjectAdmin`, `projectAdminProjectIds`; overrides `maxMonthlyHours` with standard when no explicit custom override. |
+| `GET /me` | verifyToken | `User.findById(req.user.userId).select('-password')`, 404 if missing; injects `effectiveMaxMonthlyHours`, `standardMonthlyHours`, `isProjectAdmin`, `projectAdminProjectIds`, `hasManagerMembership`; overrides `maxMonthlyHours` with standard when no explicit custom override. |
 | `PATCH /me` | verifyToken | Allowed fields: name, designation, location, organization, supervisorName, supervisorTitle, client, band, maxMonthlyHours, department. Empty name → 400; audits `PROFILE_UPDATED`; invalidates fitment cache. 200 `{message,user}`. |
 | `POST /me/change-password`, `POST /change-password` | verifyToken | Body `{currentPassword,newPassword}`; new ≥8, must differ; verifies current; sets `mustChangePassword:false`; audits `PASSWORD_CHANGED`; signs fresh JWT; 200 `{message,token,mustChangePassword:false,user}`. |
 | `GET /users` | verifyToken, optional scope, `requireRolesOrProjectRole(['manager','admin','company_admin','super_admin'],['project_admin'])` | Query `recordType` (`all|login_accounts|operational_staff|vacancies|archived_demos`), `role`, `department`, `status`, `search`, `companyId`, `projectId`, `page`, `limit`, `includeMemberships`. Excludes `super_admin`; super admins restricted to governance roles. **Write side effect on GET**: mutates users in place to fill missing name/employeeId/band/designation/client and auto BPER IDs. Computes 7 count breakdowns, `totalWorkforcePositions = operationalStaff + vacancies`, membership maps, `recordCategory`, tenant-scoped `effectiveRole`; optional WDT-participant fallback synthesizes `roster-*` records. 200 `{users,counts}`. |
@@ -464,7 +464,7 @@ All endpoints are mounted under `/api`. Unless noted, every route uses `verifyTo
 | `POST /users/:id/reset-password` | verifyToken, optional scope, role guard | Body `{tempPassword}`; hashes via pre-save; no email sent. |
 | `POST /bootstrap-super-admin` | public | One-time bootstrap; see §4.2. 201/400/401/410/500. |
 
-`resolveUserProjectAdminFlags(userId)` filters active `project_admin` project memberships whose company-level `project_admin` membership was deactivated and excludes archived/demo projects and inactive companies.
+`resolveUserMembershipFlags(userId)` (login/`me`/change-password) filters active `project_admin` project memberships whose company-level `project_admin` membership was deactivated, excludes archived/demo projects and inactive companies, and also computes `hasManagerMembership` from active `manager`/`super_manager` memberships in valid projects.
 
 ### 6.2 `/api/invite` (`controllers/inviteController.js`, `routes/invite.js`)
 

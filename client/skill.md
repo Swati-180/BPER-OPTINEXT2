@@ -104,7 +104,7 @@ Dependencies: React 19, react-dom, react-router-dom 7, Vite 6, TypeScript 5.8, T
 1. `mustChangePassword` → `/auth/change-password`
 2. `role === 'super_admin'` → `/super-admin`
 3. `role === 'admin'` → `/admin/projects`
-4. `role === 'manager'` **or** `isProjectAdmin` → `/choose-portal`
+4. `role === 'manager'` **or** `isProjectAdmin` **or** `hasManagerMembership` (backend flag: active `manager`/`super_manager` project membership, incl. employee-global users) → `/choose-portal`
 5. else → `/employee-portal`
 
 A global role literally `project_admin` without `isProjectAdmin` falls through to `/employee-portal`.
@@ -122,7 +122,7 @@ A global role literally `project_admin` without `isProjectAdmin` falls through t
 | `/register/invite/:token`, `/register/:token` | public `InviteRegistration` |
 | `/choose-portal` | `ManagerChoosePortalRoute` (role dispatch) |
 | `/super-admin/*` | `ProtectedRoute allowedRoles={["super_admin"]}` → `SuperAdminDashboard` |
-| `/admin/projects` | `ProtectedRoute ["admin","project_admin","manager"]` → `ProjectSelectionHub` (super admin deliberately excluded; `manager` included because Super Managers hold global role `manager` and multi-project managers are routed here by `PortalSelectionPage`) |
+| `/admin/projects` | `ProtectedRoute ["admin","project_admin","manager","employee"]` → `ProjectSelectionHub` (super admin deliberately excluded; `manager`/`employee` included because multi-project users of those roles are routed here by `PortalSelectionPage` and the layouts' Switch Project — membership check + backend `/projects/my` filtering still enforce tenant isolation) |
 | `/employee-portal` | super_admin → `/super-admin`, else → `/employee/dashboard` (any non-super role) |
 | `/manager-portal` | manager → `ManagerHomeRedirect`, admin → `/admin/projects`, super_admin → `/super-admin`, else employee portal |
 | `/admin-portal` | admin/isProjectAdmin → `/admin/projects`; super_admin check comes **after** this; manager → manager portal, others → employee portal |
@@ -134,7 +134,7 @@ A global role literally `project_admin` without `isProjectAdmin` falls through t
 
 Nested `/employee/*`: `dashboard`, `profile`, `form`, `form/:refId` (resubmit), `status`, `activity-requests`, `*` → dashboard. Wrapper has `key={user?.id || user?.employeeId || 'anon'}` to force remount on identity change.
 
-Nested `/manager/*`: `users`, `forms`, `employee-invites`, `assumptions`, `process-review`, `dashboard` → `ManagerHomeRedirect`, `*` → `ManagerHomeRedirect`.
+Nested `/manager/*`: `users`, `forms`, `employee-invites`, `process-review`, `dashboard` → `ManagerHomeRedirect`, `*` → `ManagerHomeRedirect` (no manager-port assumptions route; `/manager/assumptions` hits the wildcard → `ManagerHomeRedirect`).
 
 Nested `/admin/*`: `dashboard`, `all-records`/`forms` (`ManagerForms`), `users`, `wdt-analytics`, `workforce-capacity`, `6x6-analysis`, `deep-analysis`, `process-operations`, `process-operations/edit`, `api-debug`, `fitment-scorer` (**→ `DeepAnalysis`**, not the scorer page), `process-analytics`, `employee-360`, `calculation-center`, `utilization-analysis`, `assumptions`. Pure redirect shims: `activity-requests → process-operations?tab=requests`, `process-management → ?tab=process`, `taxonomy → ?tab=taxonomy`, `audit-logs → ?tab=audit`. `my-profile`/`employee-invites` send super_admin to `/admin/dashboard`. `manager-invites`/`super-manager-invites` additionally require global admin/isProjectAdmin or tenant role `admin`/`project_admin`.
 
@@ -177,16 +177,16 @@ Exports `EmployeeDraftGuardContext`, `useEmployeeDraftGuard()` (throws outside p
 - `beforeunload` guard only when `hasUnsavedDraft && pathname === '/employee/form'` (the `/employee/form/:refId` resubmit path is **not** guarded).
 - `requestNavigation(path)` defers navigation when a draft is unsaved on the form route; logout uses the magic pending path `'logout'`.
 - Topbar: tenant badge from `bper.auth.tenant`, "Switch Project" → `/admin/projects?role=<activeRole>`, messages/notifications with badge `0`.
-- Footer: for `user.role === 'manager'`, "Manager Portal" → tenant `isSuperManager ? '/manager/process-review' : '/manager/forms'`.
+- Footer: when global `manager`, `hasManagerMembership`, tenant `isSuperManager`, or normalized tenant role `manager`/`super_manager`, "Manager Portal" → tenant `isSuperManager ? '/manager/process-review' : '/manager/forms'`.
 - `LeaveWarningModal` (portal): "Save Draft & Leave" calls `window.__bperSaveDraftBeforeLeave?.()`, reading `window.__bperLastDraftError` on failure; "Discard" confirms, calls `deleteWdtDraft()`, then removes `localStorage['bper_wdt_draft']` — **the actual local draft key is `bper.employee.formDraft`**, so a discarded draft resurrects locally.
 - Context value `{hasUnsavedDraft, setHasUnsavedDraft}`; `registerSaveDraftHandler` is declared in the interface but never provided.
 
 ### 3.2 `ManagerLayout`
 
-- Validates tenant on route change: super admin with `?companyId=&projectId=` writes a minimal tenant context; managers with no scope auto-bootstrap from `/projects/my`; `/admin` routes require `?projectId` or stored tenant, then check `/projects/my` for membership and `canManage` (company_admin/project_admin or global admin). Failures show "Project Access Denied" with an authorized-projects button.
+- Validates tenant on route change: super admin with `?companyId=&projectId=` writes a minimal tenant context; non-super users with no scope auto-bootstrap from `/projects/my` (any global role); `/admin` routes require `?projectId` or stored tenant, then check `/projects/my` for membership and `canManage` (company_admin/project_admin or global admin). Failures show "Project Access Denied" with an authorized-projects button.
 - `bper:project-access-revoked` → clears tenant, shows the access-denied card with the event message.
 - Derived `isAdmin` from global role, normalized tenant company-admin (`getNormalizedTenantRole(tenant)==='company_admin'` — accepts saved `'admin'` or `'company_admin'`), `activeProjectRole==='project_admin'`, or `user.isProjectAdmin` on admin routes; `basePath = /admin | /manager`.
-- Admin sidebar: Dashboard, Forms, (non-super-admin) Users/Employee Invites/Manager Invites/Super Manager Invites, WDT Analytics, Workforce Capacity, 6x6 Analysis, Deep Analysis, Process Operations, Calculation Center, Assumptions. Manager sidebar: Process Review only when `tenant.isSuperManager`, then Forms/Users/Employee Invites/Assumptions.
+- Admin sidebar: Dashboard, Forms, (non-super-admin) Users/Employee Invites/Manager Invites/Super Manager Invites, WDT Analytics, Workforce Capacity, 6x6 Analysis, Deep Analysis, Process Operations, Calculation Center, Assumptions. Manager sidebar: Process Review only when `tenant.isSuperManager`, then Forms/Users/Employee Invites (no Assumptions tab for super-manager or normal manager; Assumptions remains admin-sidebar only).
 - No unsaved-draft guard here; logout calls `onLogout()` directly.
 - Main content id `manager-content-root`; validation spinner / access-denied card / `<AppErrorBoundary>{children}</AppErrorBoundary>`.
 
@@ -481,7 +481,7 @@ Hard client gate `tenant?.isSuperManager`; editable only at `in_review`. `GET /p
 
 ### 6.8 `manager/OrganizationAssumptions.tsx`
 
-Props `{embedded?, selectedMajorProcesses?, onSaved?}`; embedded as onboarding step 3. Read guard: `isAdmin` = global admin/super_admin or normalized tenant company-admin (`getNormalizedTenantRole()==='company_admin'`); project admins are read-only (backend also denies writes).
+Props `{embedded?, selectedMajorProcesses?, onSaved?}`; embedded as onboarding step 3; standalone route is `/admin/assumptions` only (removed from `/manager/*` — no manager/super-manager tab or route). Read guard: `isAdmin` = global admin/super_admin or normalized tenant company-admin (`getNormalizedTenantRole()==='company_admin'`); project admins are read-only (backend also denies writes).
 
 `GET /config/assumptions`; standalone also `GET /projects/:id/process-selection` to scope visible `processCategoryMappings` to majors in the approved list. `PUT /config/assumptions` with scenario/screening/mappings; dispatches `bper:assumptions-updated` and calls `onSaved()`. Validation: efficiency 0–1, cost 0–1000, std hours 1–744, threshold 0–744, ≥1 keyword. Distinguishes `err.rolledBack === true` ("Rollback Applied"), `false` (partial modification), else generic. Sends `workingDaysPerMonth`, which the backend schema does **not persist**.
 
