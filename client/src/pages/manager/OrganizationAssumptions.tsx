@@ -21,7 +21,7 @@ import {
   OrganizationAssumptions as IAssumptions,
   UpdateAssumptionsPayload
 } from '../../lib/api';
-import { loadAuthUser, loadTenantContext } from '../../lib/authStorage';
+import { getNormalizedTenantRole, loadAuthUser, loadTenantContext } from '../../lib/authStorage';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -36,7 +36,9 @@ export default function OrganizationAssumptionsPage({ embedded = false, selected
 } = {}) {
   const user = loadAuthUser();
   const tenantRole = loadTenantContext()?.role;
-  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin' || tenantRole === 'admin';
+  // Company-admin membership (saved as 'admin' or 'company_admin' depending on
+  // entry path) may write; project admins stay read-only, matching the backend guard.
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin' || getNormalizedTenantRole() === 'company_admin';
 
   // Loading & Data State
   const [loading, setLoading] = useState(true);

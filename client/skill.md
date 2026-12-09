@@ -185,7 +185,7 @@ Exports `EmployeeDraftGuardContext`, `useEmployeeDraftGuard()` (throws outside p
 
 - Validates tenant on route change: super admin with `?companyId=&projectId=` writes a minimal tenant context; managers with no scope auto-bootstrap from `/projects/my`; `/admin` routes require `?projectId` or stored tenant, then check `/projects/my` for membership and `canManage` (company_admin/project_admin or global admin). Failures show "Project Access Denied" with an authorized-projects button.
 - `bper:project-access-revoked` → clears tenant, shows the access-denied card with the event message.
-- Derived `isAdmin` from global role, tenant role `admin`, `activeProjectRole==='project_admin'`, or `user.isProjectAdmin` on admin routes; `basePath = /admin | /manager`.
+- Derived `isAdmin` from global role, normalized tenant company-admin (`getNormalizedTenantRole(tenant)==='company_admin'` — accepts saved `'admin'` or `'company_admin'`), `activeProjectRole==='project_admin'`, or `user.isProjectAdmin` on admin routes; `basePath = /admin | /manager`.
 - Admin sidebar: Dashboard, Forms, (non-super-admin) Users/Employee Invites/Manager Invites/Super Manager Invites, WDT Analytics, Workforce Capacity, 6x6 Analysis, Deep Analysis, Process Operations, Calculation Center, Assumptions. Manager sidebar: Process Review only when `tenant.isSuperManager`, then Forms/Users/Employee Invites/Assumptions.
 - No unsaved-draft guard here; logout calls `onLogout()` directly.
 - Main content id `manager-content-root`; validation spinner / access-denied card / `<AppErrorBoundary>{children}</AppErrorBoundary>`.
@@ -296,7 +296,7 @@ Exports `QueryCacheManager`, singleton `queryCache`, `QueryCacheOptions`, `DEFAU
 
 Types: `PortalRole`, `AuthSource`, `AppAuthUser` (includes `mustChangePassword`, `isProjectAdmin`, `projectAdminProjectIds`, `effectiveMaxMonthlyHours`, `standardMonthlyHours`, `source`), `InviteRecord`, `ActiveTenantContext` (`companyId`, `projectId`, `role?`, `companyName?`, `projectName?`, `projectCode?`, `department?`, `isSuperManager?`).
 
-Functions: `loadTenantContext`, `saveTenantContext` (dispatches `bper:tenant-changed`), `clearTenantContext`, `loadAuthUser`, `saveAuthUser`, `clearAuthUser` (clears tenant too, dispatches `bper:auth-cleared`), `loadInvites`, `saveInvites`, `createInvite`, `findInviteByToken`, `findInviteByEmail`, `acceptInvite`, `getInviteSignupLink`. Hardcoded defaults `'QG User2'` and `'QGGlobal'`.
+Functions: `loadTenantContext`, `saveTenantContext` (dispatches `bper:tenant-changed`), `clearTenantContext`, `loadAuthUser`, `saveAuthUser`, `clearAuthUser` (clears tenant too, dispatches `bper:auth-cleared`), `loadInvites`, `saveInvites`, `createInvite`, `findInviteByToken`, `findInviteByEmail`, `acceptInvite`, `getInviteSignupLink`, `getNormalizedTenantRole` (collapses saved tenant role `'admin'`/`'company_admin'` → `'company_admin'`; admin-area pages must derive company/project-admin authority from this membership role, not only the global `User.role`), `isCompanyAdminContext`. Hardcoded defaults `'QG User2'` and `'QGGlobal'`.
 
 `client/src/lib/config.ts`: `API_BASE_URL` + `API_ENDPOINTS` map (BASE/AUTH/ANALYSIS/WDT/FITMENT/TAXONOMY/REPORTS/ACTIVITIES/INVITE) — used by `App.tsx`, `InviteRegistration`, and `bperSubmissionStorage`.
 
@@ -435,7 +435,7 @@ A form can display e.g. 140 h yet be rejected server-side for exceeding 160 h wh
 
 ### 6.1 `manager/Forms.tsx` — WDT review hub
 
-Tabs: `overview|pending|edit_requests|history|user_approvals`. `isReadOnlyAdmin` is true for global admin/company_admin/super_admin or `isProjectAdmin` (unless global manager) — those users see a read-only "WDT Submissions Overview" with no review actions. `isPrivileged` (`admin|manager|userType==='manager'|admin@bper.com`) gates the pending-user-approvals fetch.
+Tabs: `overview|pending|edit_requests|history|user_approvals`. `isReadOnlyAdmin` is membership-derived: normalized tenant role `company_admin`/`project_admin` (or `isProjectAdmin`, or global admin/super_admin) **unless** the user is a reviewer (global `manager`, legacy `userType==='manager'`, or tenant `manager`/`super_manager`) — read-only admins see the "WDT Submissions Overview" with no review actions. `isPrivileged` (global admin/manager/super_admin, any tenant role in company_admin/project_admin/manager/super_manager, `userType==='manager'`, or legacy `admin@bper.com`) gates the pending-user-approvals fetch.
 
 Queues derive from `loadBperSubmissions({summary:true})`: pending = `Under Review`, history = rest, edit requests = `editRequest.status==='pending'`. Detail rows load on demand and are cached locally. Supervisor "flags" are client-only and prepend `[System] Returned with N flags attached.` to the review comment.
 
@@ -481,7 +481,7 @@ Hard client gate `tenant?.isSuperManager`; editable only at `in_review`. `GET /p
 
 ### 6.8 `manager/OrganizationAssumptions.tsx`
 
-Props `{embedded?, selectedMajorProcesses?, onSaved?}`; embedded as onboarding step 3. Read guard: `isAdmin` = global admin/super_admin or tenant role `admin`; project admins are read-only (backend also denies writes).
+Props `{embedded?, selectedMajorProcesses?, onSaved?}`; embedded as onboarding step 3. Read guard: `isAdmin` = global admin/super_admin or normalized tenant company-admin (`getNormalizedTenantRole()==='company_admin'`); project admins are read-only (backend also denies writes).
 
 `GET /config/assumptions`; standalone also `GET /projects/:id/process-selection` to scope visible `processCategoryMappings` to majors in the approved list. `PUT /config/assumptions` with scenario/screening/mappings; dispatches `bper:assumptions-updated` and calls `onSaved()`. Validation: efficiency 0–1, cost 0–1000, std hours 1–744, threshold 0–744, ≥1 keyword. Distinguishes `err.rolledBack === true` ("Rollback Applied"), `false` (partial modification), else generic. Sends `workingDaysPerMonth`, which the backend schema does **not persist**.
 

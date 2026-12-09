@@ -23,7 +23,7 @@ import {
   getFteSummaryReport,
   getFitmentSummaryReport,
 } from '../../lib/api';
-import { loadAuthUser, loadTenantContext } from '../../lib/authStorage';
+import { getNormalizedTenantRole, loadAuthUser, loadTenantContext } from '../../lib/authStorage';
 import { useNavigate } from 'react-router-dom';
 import { formatDateISO } from '../employee/bperSubmissionStorage';
 import { InlineUpdatingBadge, SkeletonBlock } from '../../components/PortalSkeletons';
@@ -237,10 +237,14 @@ export default function Dashboard() {
   const userEmail = (user?.email || 'anonymous').toLowerCase().trim();
   const currentTenantKey = `${activeTenant?.companyId || 'global'}::${activeTenant?.projectId || 'global'}`;
   const isSuperAdmin = user?.role === 'super_admin';
-  const isCompanyAdmin = user?.role === 'company_admin';
-  const isAdmin = user?.role === 'admin' || isSuperAdmin || isCompanyAdmin;
+  // Company/project admin authority comes from tenant membership, not the
+  // global User.role (which is preserved on promotion and may be employee/manager).
+  const tenantRole = getNormalizedTenantRole(activeTenant);
+  const isCompanyAdmin = tenantRole === 'company_admin';
+  const isProjectAdmin = tenantRole === 'project_admin' || Boolean(user?.isProjectAdmin);
+  const isAdmin = user?.role === 'admin' || isSuperAdmin || isCompanyAdmin || isProjectAdmin;
   const basePath = isAdmin ? '/admin' : '/manager';
-  const roleLabel = isSuperAdmin ? 'Super Admin' : isCompanyAdmin ? 'Company Admin' : isAdmin ? 'Admin' : 'Manager';
+  const roleLabel = isSuperAdmin ? 'Super Admin' : isCompanyAdmin ? 'Company Admin' : isProjectAdmin ? 'Project Admin' : isAdmin ? 'Admin' : 'Manager';
   const dashboardHeading = activeTenant?.projectName
     ? `${activeTenant.projectName} — Workforce Overview`
     : isSuperAdmin || isCompanyAdmin

@@ -28,7 +28,7 @@ import { labelTransition, sidebarTransition, sidebarVariants } from './sidebarCo
 import { topbarBadgeClass, topbarIconButtonClass } from './topbarConfig';
 import AppErrorBoundary from '../components/AppErrorBoundary';
 import { apiFetch } from '../lib/api';
-import { clearTenantContext, loadTenantContext, saveTenantContext, type ActiveTenantContext } from '../lib/authStorage';
+import { clearTenantContext, getNormalizedTenantRole, loadTenantContext, saveTenantContext, type ActiveTenantContext } from '../lib/authStorage';
 
 interface ManagerLayoutProps {
   children: ReactNode;
@@ -255,7 +255,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
 
   const isSuperAdmin = user.role === 'super_admin';
   const isAdminRoute = location.pathname.startsWith('/admin');
-  const tenantAdmin = tenant?.role === 'admin';
+  const tenantAdmin = getNormalizedTenantRole(tenant) === 'company_admin';
   const isProjectAdminUser = activeProjectRole === 'project_admin' || (isAdminRoute && Boolean(user.isProjectAdmin));
   // Portal/base path is driven by the route and tenant scope — a company admin
   // landing on a project scoped to the manager portal must not render admin chrome.
