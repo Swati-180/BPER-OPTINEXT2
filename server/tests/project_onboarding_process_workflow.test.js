@@ -274,12 +274,17 @@ async function run() {
     assert.strictEqual(smApproved2.body.processSelection.status, 'sm_approved');
 
     const finalApprove = mockRes();
-    await approveSelection(makeReq(adminUser, otherProject, {}), finalApprove);
+    await approveSelection(
+      makeReq(adminUser, otherProject, { note: 'Approved directly by the admin; Super Manager review was skipped.' }),
+      finalApprove
+    );
     assert.strictEqual(finalApprove.statusCode, 200, `Final admin approval failed: ${JSON.stringify(finalApprove.body)}`);
     assert.strictEqual(finalApprove.body.processSelection.status, 'approved');
     assert.ok(finalApprove.body.processSelection.approvedAt);
     assert.strictEqual(finalApprove.body.processSelection.history.at(-1).action, 'approved');
     assert.strictEqual(finalApprove.body.processSelection.history.at(-1).actorName, 'PA');
+    assert.strictEqual(finalApprove.body.processSelection.history.at(-1).note, '',
+      'legacy hardcoded approval note must be stripped from serialized history');
     assert.strictEqual(await stepStatus(otherScope), 'approved');
 
     // 13. Post-completion edit: saving from approved reopens the selection to

@@ -159,6 +159,27 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
   const base = `/projects/${projectId}/process-selection`;
   const items = buildItems();
 
+  // Submit/approve only persist a draft first when selections actually
+  // changed since the last save — otherwise every approval left a redundant
+  // "Draft saved" entry in the review trail.
+  const hasUnsavedChanges = (() => {
+    const canonical = (list: ProcessSelectionItem[]) => {
+      const map = new Map<string, string>();
+      for (const item of list) {
+        const leaves = [...new Set([...(item.subProcesses || []), ...(item.activities || [])])].sort();
+        map.set(`${item.majorProcess}::${item.process}`, leaves.join('\u0001'));
+      }
+      return map;
+    };
+    const current = canonical(items);
+    const stored = canonical(selection.items || []);
+    if (current.size !== stored.size) return true;
+    for (const [key, value] of current) {
+      if (stored.get(key) !== value) return true;
+    }
+    return false;
+  })();
+
   const saveDraft = () => run('draft', base, { items }, 'PUT', 'Process list saved as a draft.');
   // Submit persists current selections first, so edits made after an earlier
   // draft save cannot send a stale stored list to the Super Manager.
@@ -168,10 +189,12 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
     setError(null);
     setNotice(null);
     try {
-      const draftRes = await apiFetch(base, { method: 'PUT', body: JSON.stringify({ items }) });
-      if (!draftRes.ok) {
-        const payload = await draftRes.json().catch(() => ({}));
-        throw new Error(payload?.message || `Request failed (${draftRes.status})`);
+      if (hasUnsavedChanges) {
+        const draftRes = await apiFetch(base, { method: 'PUT', body: JSON.stringify({ items }) });
+        if (!draftRes.ok) {
+          const payload = await draftRes.json().catch(() => ({}));
+          throw new Error(payload?.message || `Request failed (${draftRes.status})`);
+        }
       }
       const res = await apiFetch(`${base}/submit`, {
         method: 'POST',
@@ -197,14 +220,16 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
     setError(null);
     setNotice(null);
     try {
-      const draftRes = await apiFetch(base, { method: 'PUT', body: JSON.stringify({ items }) });
-      if (!draftRes.ok) {
-        const payload = await draftRes.json().catch(() => ({}));
-        throw new Error(payload?.message || `Request failed (${draftRes.status})`);
+      if (hasUnsavedChanges) {
+        const draftRes = await apiFetch(base, { method: 'PUT', body: JSON.stringify({ items }) });
+        if (!draftRes.ok) {
+          const payload = await draftRes.json().catch(() => ({}));
+          throw new Error(payload?.message || `Request failed (${draftRes.status})`);
+        }
       }
       const res = await apiFetch(`${base}/approve`, {
         method: 'POST',
-        body: JSON.stringify({ note: 'Approved directly by the admin; Super Manager review was skipped.' })
+        body: JSON.stringify({ note: '' })
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));

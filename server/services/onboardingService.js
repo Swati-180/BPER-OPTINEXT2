@@ -218,9 +218,18 @@ function serializeSelection(doc) {
  * Like serializeSelection, but resolves history actor names/emails so the
  * review timeline is readable in the UI. No schema change — lookup only.
  */
+const LEGACY_APPROVED_NOTE = 'Approved directly by the admin; Super Manager review was skipped.';
+
 async function serializeSelectionDetailed(doc) {
   const base = serializeSelection(doc);
   if (!base) return null;
+
+  // Hide the legacy hardcoded approval note in existing history entries.
+  for (const entry of base.history || []) {
+    if (entry?.action === 'approved' && entry.note === LEGACY_APPROVED_NOTE) {
+      entry.note = '';
+    }
+  }
 
   const actorIds = [...new Set(
     (base.history || [])
