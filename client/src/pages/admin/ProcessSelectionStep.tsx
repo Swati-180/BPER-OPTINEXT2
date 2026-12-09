@@ -169,11 +169,26 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
   const base = `/projects/${projectId}/process-selection`;
   const items = buildItems();
 
+  // Every selected process needs at least one selected sub-process before it
+  // can be submitted or approved (manual draft saves stay exempt as WIP).
+  const completeValidationError = (() => {
+    if (items.length === 0) return 'Select at least one process.';
+    const incomplete = items.find(item =>
+      new Set([...(item.subProcesses || []), ...(item.activities || [])]).size === 0
+    );
+    return incomplete ? `Select at least one sub-process for "${incomplete.process}".` : null;
+  })();
+
   const saveDraft = () => run('draft', base, { items }, 'PUT', 'Process list saved as a draft.');
   // Submit sends the current selections with the request; the backend
   // persists them as part of the transition (no separate draft-save entry).
   const submit = async () => {
     if (!projectId || items.length === 0 || !smAccepted) return;
+    if (completeValidationError) {
+      setError(completeValidationError);
+      setNotice(null);
+      return;
+    }
     setBusy('submit');
     setError(null);
     setNotice(null);
@@ -198,6 +213,11 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
   // persists them as part of the approval (no separate draft-save entry).
   const approve = async () => {
     if (!projectId || items.length === 0) return;
+    if (completeValidationError) {
+      setError(completeValidationError);
+      setNotice(null);
+      return;
+    }
     setBusy('approve');
     setError(null);
     setNotice(null);

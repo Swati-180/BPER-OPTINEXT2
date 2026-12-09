@@ -354,6 +354,40 @@ async function run() {
     assert.strictEqual(submitEdited.body.processSelection.history.at(-1).action, 'submitted_for_review');
     assert.strictEqual(await draftSavedCount(), draftsBefore);
 
+    // 15. Completeness validation: every selected process needs a sub-process.
+    //     Draft saves stay exempt (work in progress); transitions reject.
+    const noLeafItem = { ...ITEMS[0], subProcesses: [], activities: [] };
+    const smNoLeafReq = {
+      ...makeReq(smUser, otherProject, { items: [noLeafItem] }),
+      project: undefined
+    };
+    const smNoLeaf = mockRes();
+    await sendBackForChanges(smNoLeafReq, smNoLeaf);
+    assert.strictEqual(smNoLeaf.statusCode, 400);
+    assert.match(smNoLeaf.body.message, /sub-process/);
+
+    const smSendBackOk = mockRes();
+    await sendBackForChanges(
+      { ...makeReq(smUser, otherProject, { items: [ITEMS[0]] }), project: undefined },
+      smSendBackOk
+    );
+    assert.strictEqual(smSendBackOk.statusCode, 200);
+    assert.strictEqual(smSendBackOk.body.processSelection.status, 'changes_requested');
+
+    const draftNoLeaf = mockRes();
+    await saveDraft(makeReq(adminUser, otherProject, { items: [noLeafItem] }), draftNoLeaf);
+    assert.strictEqual(draftNoLeaf.statusCode, 200, 'manual draft save stays exempt as work in progress');
+
+    const submitNoLeaf = mockRes();
+    await submitForReview(makeReq(adminUser, otherProject, {}), submitNoLeaf);
+    assert.strictEqual(submitNoLeaf.statusCode, 400);
+    assert.match(submitNoLeaf.body.message, /sub-process/);
+
+    const approveNoLeaf = mockRes();
+    await approveSelection(makeReq(adminUser, otherProject, {}), approveNoLeaf);
+    assert.strictEqual(approveNoLeaf.statusCode, 400);
+    assert.match(approveNoLeaf.body.message, /sub-process/);
+
     console.log('================================================================');
     console.log('PROJECT ONBOARDING PROCESS WORKFLOW TESTS PASSED');
     console.log('================================================================');

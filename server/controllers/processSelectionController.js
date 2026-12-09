@@ -69,6 +69,19 @@ function resolveIncomingItems(req, selection) {
   }
 }
 
+// A submittable/approvable list needs at least one process, and every
+// selected process needs at least one selected sub-process/activity.
+// Manual draft saves stay exempt so work-in-progress can be checkpointed.
+function validateCompleteItems(items) {
+  if (!items || items.length === 0) {
+    return 'Select at least one process before continuing.';
+  }
+  const incomplete = items.find(item =>
+    new Set([...(item.subProcesses || []), ...(item.activities || [])]).size === 0
+  );
+  return incomplete ? `Select at least one sub-process for "${incomplete.process}".` : null;
+}
+
 async function projectNameFor(scope, req) {
   if (req.project?.name) return req.project.name;
   const project = await Project.findById(scope.projectId).select('name').lean();
@@ -196,8 +209,9 @@ async function submitForReview(req, res) {
       return res.status(400).json({ message: resolved.error });
     }
     const items = resolved.items;
-    if (!items || items.length === 0) {
-      return res.status(400).json({ message: 'Select at least one process before sending it for review.' });
+    const validationError = validateCompleteItems(items);
+    if (validationError) {
+      return res.status(400).json({ message: validationError });
     }
 
     const acceptedSM = await UserProjectMembership.findOne({
@@ -257,6 +271,10 @@ async function sendBackForChanges(req, res) {
     } catch (err) {
       return res.status(400).json({ message: err.message });
     }
+    const validationError = validateCompleteItems(items);
+    if (validationError) {
+      return res.status(400).json({ message: validationError });
+    }
 
     const note = String(req.body?.note || '').slice(0, 1000);
     const actor = actorIdFrom(req);
@@ -302,8 +320,9 @@ async function approveSelection(req, res) {
       return res.status(400).json({ message: resolved.error });
     }
     const items = resolved.items;
-    if (!items || items.length === 0) {
-      return res.status(400).json({ message: 'Select at least one process before approving the list.' });
+    const validationError = validateCompleteItems(items);
+    if (validationError) {
+      return res.status(400).json({ message: validationError });
     }
 
     // Re-approving an already-approved list with unchanged items is a no-op.
@@ -363,8 +382,9 @@ async function approveSelectionReview(req, res) {
         return res.status(400).json({ message: err.message });
       }
     }
-    if (!items || items.length === 0) {
-      return res.status(400).json({ message: 'Select at least one process before approving the list.' });
+    const validationError = validateCompleteItems(items);
+    if (validationError) {
+      return res.status(400).json({ message: validationError });
     }
 
     const actor = actorIdFrom(req);
