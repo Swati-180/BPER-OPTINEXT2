@@ -16,7 +16,7 @@ import OrganizationAssumptionsPage from '../manager/OrganizationAssumptions';
 const STEP_META = [
   { key: 'superManagerInvite', label: 'Invite a Super Manager', hint: 'Required', icon: UserPlus },
   { key: 'processSelection', label: 'Select processes', hint: 'Required', icon: Layers },
-  { key: 'assumptions', label: 'Organization Assumptions', hint: 'Optional', icon: Sliders },
+  { key: 'assumptions', label: 'Organization Assumptions', hint: 'Required', icon: Sliders },
   { key: 'teamInvites', label: 'Invite your team', hint: 'Optional', icon: Users }
 ] as const;
 

@@ -289,6 +289,7 @@ async function run() {
     // 13. Post-completion edit: saving from approved reopens the selection to
     //     draft while the onboarding doc itself stays completed.
     await onboardingService.markStep({ ...otherScope, step: 'superManagerInvite', status: 'accepted' });
+    await onboardingService.markStep({ ...otherScope, step: 'assumptions', status: 'completed' });
     const completedDoc = await onboardingService.completeIfReady({ ...otherScope, actorId: admin._id });
     assert.strictEqual(completedDoc.completed, true);
     let otherDoc = await onboardingService.getOrCreateOnboarding(otherScope);

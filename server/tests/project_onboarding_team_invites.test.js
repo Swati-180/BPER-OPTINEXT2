@@ -57,6 +57,10 @@ async function run() {
         step: key, status: key === 'processSelection' ? 'approved' : 'accepted'
       });
     }
+    await onboardingService.markStep({
+      companyId: company._id, projectId: skipProject._id,
+      step: 'assumptions', status: 'completed'
+    });
     const skipRes = mockRes();
     await skipTeamInvites({ project: skipProject, user: actor }, skipRes);
     assert.strictEqual(skipRes.statusCode, 200, `Skip failed: ${JSON.stringify(skipRes.body)}`);
@@ -109,6 +113,10 @@ async function run() {
         step: key, status: key === 'processSelection' ? 'approved' : 'accepted'
       });
     }
+    await onboardingService.markStep({
+      companyId: company._id, projectId: finishProject._id,
+      step: 'assumptions', status: 'completed'
+    });
     state = await onboardingService.getOrCreateOnboarding({ companyId: company._id, projectId: finishProject._id });
     assert.strictEqual(state.teamInvites.status, 'not_started');
     const implicitDone = mockRes();

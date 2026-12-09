@@ -36,9 +36,11 @@ function isTerminal(step, status) {
 function isReady(doc) {
   if (!doc || doc.status === 'completed') return false;
   // Team invites are optional: finishing with nobody invited implicitly
-  // skips that step, so only the Super Manager and process steps gate Finish.
+  // skips that step. Super Manager, process, and assumptions gate Finish —
+  // assumptions must be genuinely completed, not merely skipped.
   return isTerminal('superManagerInvite', doc.superManagerInvite?.status)
-    && isTerminal('processSelection', doc.processSelection?.status);
+    && isTerminal('processSelection', doc.processSelection?.status)
+    && doc.assumptions?.status === 'completed';
 }
 
 function getOrCreateOnboarding({ companyId, projectId }) {
@@ -160,8 +162,8 @@ async function resetStep({ companyId, projectId, step }) {
 
 /**
  * Completes onboarding when the required steps are terminal. Finishing with
- * nobody invited implicitly skips the optional team-invite and assumptions
- * steps (recorded as skipped, never overwriting a completed step).
+ * nobody invited implicitly skips only the optional team-invite step
+ * (recorded as skipped, never overwriting a completed step).
  */
 async function completeIfReady({ companyId, projectId, actorId }) {
   const onboarding = await getOrCreateOnboarding({ companyId, projectId });
@@ -172,10 +174,8 @@ async function completeIfReady({ companyId, projectId, actorId }) {
     return { onboarding, completed: false, reason: 'not_ready' };
   }
 
-  for (const optionalStep of ['assumptions', 'teamInvites']) {
-    if (!isTerminal(optionalStep, onboarding[optionalStep]?.status)) {
-      await markStep({ companyId, projectId, step: optionalStep, status: 'skipped' });
-    }
+  if (!isTerminal('teamInvites', onboarding.teamInvites?.status)) {
+    await markStep({ companyId, projectId, step: 'teamInvites', status: 'skipped' });
   }
 
   const updated = await ProjectOnboarding.findOneAndUpdate(

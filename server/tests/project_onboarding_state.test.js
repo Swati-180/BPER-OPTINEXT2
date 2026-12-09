@@ -113,12 +113,22 @@ async function run() {
       companyId: company._id, projectId: project._id,
       step: 'processSelection', status: 'approved'
     });
+    // Assumptions are required too — finishing before completing them fails.
+    const prematureAssumptions = mockRes();
+    await completeProjectOnboarding({ project, user: adminA }, prematureAssumptions);
+    assert.strictEqual(prematureAssumptions.statusCode, 409);
+    assert.strictEqual(prematureAssumptions.body.reason, 'not_ready');
+
+    const assumptionsDoneMain = mockRes();
+    await completeAssumptionsStep({ project, user: adminA }, assumptionsDoneMain);
+    assert.strictEqual(assumptionsDoneMain.statusCode, 200, `Assumptions complete failed: ${JSON.stringify(assumptionsDoneMain.body)}`);
+    assert.strictEqual(assumptionsDoneMain.body.onboarding.steps.assumptions.status, 'completed');
+
     const done = mockRes();
     await completeProjectOnboarding({ project, user: adminA }, done);
     assert.strictEqual(done.statusCode, 200, `Completion failed: ${JSON.stringify(done.body)}`);
     assert.strictEqual(done.body.onboarding.completed, true);
-    assert.strictEqual(done.body.onboarding.steps.assumptions.status, 'skipped',
-      'finishing implicitly skips the optional assumptions step');
+    assert.strictEqual(done.body.onboarding.steps.assumptions.status, 'completed');
     assert.strictEqual(String(done.body.onboarding.completedBy), String(adminA._id));
     assert.strictEqual(await ProjectOnboarding.countDocuments({ projectId: project._id }), 1);
 
