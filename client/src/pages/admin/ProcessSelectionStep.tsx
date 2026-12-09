@@ -63,14 +63,20 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
     setLeaves(leafMap);
   }, [selection.items]);
 
-  const loadCatalog = useCallback(async () => {
+  const loadCatalog = useCallback(async (forceRefresh = false) => {
     setLoadingCatalog(true);
     setCatalogError(null);
     try {
-      const rows = await getTaxonomyProcesses(tenant?.department || 'All');
-      setCatalog(Array.isArray(rows) ? rows : []);
+      const rows = await getTaxonomyProcesses(
+        tenant?.department || 'All',
+        forceRefresh ? { forceRefresh: true } : undefined
+      );
+      const safeRows = Array.isArray(rows) ? rows : [];
+      setCatalog(safeRows);
+      return safeRows;
     } catch (err) {
       setCatalogError(err instanceof Error ? err.message : 'Unable to load the process catalog.');
+      return [] as TaxonomyRow[];
     } finally {
       setLoadingCatalog(false);
     }
@@ -245,8 +251,19 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
           await createCustomActivity({ departmentId, towerId: major, processId: processName, name: leaf });
         }
       }
-      await loadCatalog();
+      const freshRows = await loadCatalog(true);
       const key = keyOf(major, processName);
+      if (!freshRows.some(row => keyOf(row.majorProcess, row.process) === key)) {
+        // Catalog endpoint didn't return the new row yet (e.g. department
+        // filtering) — render it locally so it shows up checked immediately.
+        setCatalog(previous => [...previous, {
+          _id: `custom-${key}`,
+          majorProcess: major,
+          process: processName,
+          subProcesses: leafNames,
+          department: departmentId
+        }]);
+      }
       setSelectedProcesses(previous => new Set(previous).add(key));
       setLeaves(previous => ({
         ...previous,
