@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, ShieldCheck, UserRound, Building2, Users } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { loadAuthUser, saveTenantContext } from '../lib/authStorage';
+import NoMembershipAccess from '../components/NoMembershipAccess';
 import { apiFetch } from '../lib/api';
 
 type RoleKey = 'company_admin' | 'project_admin' | 'manager' | 'employee';
@@ -103,7 +104,9 @@ export default function PortalSelectionPage() {
           }
         }
 
-        setRoles(resolved.length > 0 ? resolved : fallbackRoles(user));
+        // A successful empty response means no accessible company/project
+        // membership — show the no-access screen instead of falling back.
+        setRoles(resolved);
       } catch {
         if (!cancelled) setRoles(fallbackRoles(user));
       }
@@ -141,10 +144,8 @@ export default function PortalSelectionPage() {
     return null;
   }
 
-  // No roles resolved (no projects yet): fall back to the employee portal.
   if (roles.length === 0) {
-    navigate('/employee/dashboard', { replace: true });
-    return null;
+    return <NoMembershipAccess />;
   }
 
   const gridColsClass = roles.length >= 4
