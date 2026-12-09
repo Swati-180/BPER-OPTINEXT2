@@ -22,6 +22,7 @@ export interface ProjectOnboardingData {
     steps: {
       superManagerInvite: { status: string; inviteId?: string | null; completedAt?: string | null };
       processSelection: { status: string; completedAt?: string | null };
+      assumptions: { status: string; completedAt?: string | null };
       teamInvites: { status: string; completedAt?: string | null };
     };
   };

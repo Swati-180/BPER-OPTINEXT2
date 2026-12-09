@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle, ArrowLeft, ArrowRight, Check, CheckCircle2, Clock, FolderKanban, Layers,
-  Loader2, Mail, RefreshCw, ShieldCheck, UserPlus, Users, XCircle
+  Loader2, Mail, RefreshCw, ShieldCheck, Sliders, UserPlus, Users, XCircle
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
@@ -11,16 +11,19 @@ import type { ProjectOnboardingData } from '../../components/AdminOnboardingGate
 import ProcessSelectionStep from './ProcessSelectionStep';
 import TeamInvitesStep from './TeamInvitesStep';
 import SuperManagerInviteStep from './SuperManagerInviteStep';
+import OrganizationAssumptionsPage from '../manager/OrganizationAssumptions';
 
 const STEP_META = [
-  { key: 'superManagerInvite', label: 'Invite a Super Manager', hint: 'Optional', icon: UserPlus },
+  { key: 'superManagerInvite', label: 'Invite a Super Manager', hint: 'Required', icon: UserPlus },
   { key: 'processSelection', label: 'Select processes', hint: 'Required', icon: Layers },
+  { key: 'assumptions', label: 'Organization Assumptions', hint: 'Required', icon: Sliders },
   { key: 'teamInvites', label: 'Invite your team', hint: 'Optional', icon: Users }
 ] as const;
 
 const TERMINAL_STATUSES: Record<string, string[]> = {
-  superManagerInvite: ['accepted', 'skipped'],
+  superManagerInvite: ['accepted'],
   processSelection: ['approved'],
+  assumptions: ['completed', 'skipped'],
   teamInvites: ['completed', 'skipped']
 };
 
@@ -56,6 +59,24 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
   const activeDone = isStepDone(data, STEP_META[active].key);
   const smInviteStatus = data.onboarding.steps.superManagerInvite.status;
 
+  // One blocking reason at a time, in prerequisite order, while Finish is
+  // disabled — SM acceptance, then process approval, then assumptions.
+  const finishBlocker = data.onboarding.ready
+    ? null
+    : smInviteStatus !== 'accepted'
+      ? (smInviteStatus === 'invited'
+        ? 'Waiting for the Super Manager to accept the invitation.'
+        : smInviteStatus === 'skipped'
+          ? 'The Super Manager must accept the invitation to finish onboarding.'
+          : 'Invite a Super Manager to finish onboarding.')
+      : data.processSelection.status !== 'approved'
+        ? (data.processSelection.status === 'in_review'
+          ? 'Waiting for the Super Manager to review the process list.'
+          : 'Select and approve the processes to finish onboarding.')
+        : data.onboarding.steps.assumptions?.status !== 'completed'
+          ? 'Complete Organization Assumptions to finish onboarding.'
+          : 'Complete the remaining steps to finish onboarding.';
+
   // An invited (but not yet accepted) Super Manager does not block drafting:
   // Page 2 is reachable, only submit-for-review waits for acceptance. Page 3
   // unlocks once the mandatory process step is approved. Completed steps are
@@ -69,10 +90,21 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
     }
     return isStepDone(data, 'processSelection') || isStepDone(data, 'teamInvites');
   };
+  const selectedMajorProcesses = [...new Set(data.processSelection.items.map(item => item.majorProcess))];
+
+  const markAssumptionsComplete = () => {
+    if (!tenant?.projectId || isStepDone(data, 'assumptions')) return;
+    void apiFetch(`/projects/${tenant.projectId}/onboarding/assumptions/complete`, {
+      method: 'POST',
+      body: JSON.stringify({})
+    }).then(() => onChanged()).catch(() => {});
+  };
+
   const canAdvance = active < STEP_META.length - 1
-    && (activeDone || (active === 0 && smInviteStatus === 'invited'));
+    && (activeDone || active === 2 || (active === 0 && (smInviteStatus === 'invited' || smInviteStatus === 'skipped')));
 
   const goToStep = (index: number) => {
+    if (active === 2 && index > 2) markAssumptionsComplete();
     setDirection(index >= active ? 1 : -1);
     setActive(index);
   };
@@ -145,7 +177,7 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
           </div>
         </div>
 
-        <div className="mt-8 grid gap-3 sm:grid-cols-3">
+        <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {STEP_META.map((step, index) => {
             const done = isStepDone(data, step.key);
             const reachable = canReachStep(index) || done;
@@ -195,7 +227,14 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
                   onAdvanced={() => goToStep(2)}
                 />
               )}
-              {active === 2 && <TeamInvitesStep />}
+              {active === 2 && (
+                <OrganizationAssumptionsPage
+                  embedded
+                  selectedMajorProcesses={selectedMajorProcesses}
+                  onSaved={markAssumptionsComplete}
+                />
+              )}
+              {active === 3 && <TeamInvitesStep />}
             </motion.div>
           </AnimatePresence>
         </div>
@@ -227,6 +266,11 @@ export default function ProjectOnboarding({ data, onChanged, onCompleted }: {
             )}
             {active === STEP_META.length - 1 && (
               <>
+                {!data.onboarding.ready && !finishing && finishBlocker && (
+                  <span className="hidden max-w-xs text-right text-xs text-slate-500 sm:inline">
+                    {finishBlocker}
+                  </span>
+                )}
                 <button
                   type="button"
                   disabled={!data.onboarding.ready || finishing}
