@@ -55,7 +55,7 @@ const ProjectSelectionHub = lazy(() => import('./pages/admin/ProjectSelectionHub
 
 import Unauthorized from './pages/Unauthorized';
 import { clearActiveUnderReviewReferenceId } from './pages/employee/bperSubmissionStorage';
-import { clearAuthUser, loadAuthUser, loadTenantContext, saveAuthUser, type AppAuthUser, type PortalRole } from './lib/authStorage';
+import { clearAuthUser, getNormalizedTenantRole, loadAuthUser, loadTenantContext, saveAuthUser, type AppAuthUser, type PortalRole } from './lib/authStorage';
 import { API_ENDPOINTS } from './lib/config';
 
 const LOGIN_SESSION_KEY = 'bper.session.loginAt';
@@ -675,12 +675,12 @@ export default function App() {
                       <Route path="my-profile" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <PersonalProfile />} />
                       <Route path="employee-invites" element={user?.role === 'super_admin' ? <Navigate to="/admin/dashboard" replace /> : <EmployeeInvites />} />
                       <Route path="manager-invites" element={
-                        user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && loadTenantContext()?.role !== 'admin' && loadTenantContext()?.role !== 'project_admin')
+                        user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && getNormalizedTenantRole() !== 'company_admin' && getNormalizedTenantRole() !== 'project_admin')
                           ? <Navigate to="/admin/dashboard" replace />
                           : <ManagerInvites />
                       } />
                       <Route path="super-manager-invites" element={
-                        user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && loadTenantContext()?.role !== 'admin' && loadTenantContext()?.role !== 'project_admin')
+                        user?.role === 'super_admin' || (user?.role !== 'admin' && !user?.isProjectAdmin && getNormalizedTenantRole() !== 'company_admin' && getNormalizedTenantRole() !== 'project_admin')
                           ? <Navigate to="/admin/dashboard" replace />
                           : <SuperManagerInvitesPage />
                       } />

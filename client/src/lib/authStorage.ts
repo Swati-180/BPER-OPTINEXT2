@@ -169,3 +169,19 @@ export function getInviteSignupLink(organization = 'QGGlobal') {
   if (typeof window === 'undefined') return `/auth/signup?org=${encodedOrg}&role=employee`;
   return `${window.location.origin}/auth/signup?org=${encodedOrg}&role=employee`;
 }
+
+/**
+ * Normalized active-tenant (membership) role for the saved tenant context.
+ * Hub writes company admins as 'admin' while PortalSelection writes the raw
+ * myProjectRole 'company_admin' — both mean the same membership, so collapse
+ * 'admin' to 'company_admin' here instead of at every call site.
+ */
+export function getNormalizedTenantRole(context?: ActiveTenantContext | null): string | null {
+  const role = String((context ?? loadTenantContext())?.role || '').toLowerCase();
+  if (!role) return null;
+  return role === 'admin' ? 'company_admin' : role;
+}
+
+export function isCompanyAdminContext(context?: ActiveTenantContext | null): boolean {
+  return getNormalizedTenantRole(context) === 'company_admin';
+}

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, Copy, Link2, MailPlus, Search, Users, X, Pencil, Trash2, FileUp, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { apiFetch } from '../../lib/api';
-import { getInviteSignupLink, loadAuthUser } from '../../lib/authStorage';
+import { getInviteSignupLink, getNormalizedTenantRole, loadAuthUser } from '../../lib/authStorage';
 import { TableLoadingRow } from '../../components/PortalSkeletons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
@@ -138,6 +138,8 @@ export default function UsersPage() {
 	const [uploadResult, setUploadResult] = useState<{ added: number, updated: number, skipped?: number, failed?: number, errors: string[] } | null>(null);
 	const modalRoot = typeof document !== 'undefined' ? document.body : null;
 	const currentUser = loadAuthUser();
+	// Mirrors backend updateUser authority: global admin/super_admin OR company-admin membership.
+	const canEditGlobalRole = currentUser?.role === 'admin' || currentUser?.role === 'super_admin' || getNormalizedTenantRole() === 'company_admin';
 
 	const fetchUsers = async () => {
 		setIsLoading(true);
@@ -1224,7 +1226,7 @@ export default function UsersPage() {
 
 									<label className="md:col-span-2 space-y-1.5">
 										<span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6A809E]">Role</span>
-										<select disabled={currentUser?.role !== 'admin'} value={editingUser.role} onChange={(e) => setEditingUser(prev => prev ? { ...prev, role: e.target.value as UserRole } : null)} className={`h-11 w-full rounded-xl border border-[#D8E2F0] ${currentUser?.role !== 'admin' ? 'bg-[#F3F7FC] cursor-not-allowed opacity-70' : 'bg-white'} px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]`}>
+										<select disabled={!canEditGlobalRole} value={editingUser.role} onChange={(e) => setEditingUser(prev => prev ? { ...prev, role: e.target.value as UserRole } : null)} className={`h-11 w-full rounded-xl border border-[#D8E2F0] ${!canEditGlobalRole ? 'bg-[#F3F7FC] cursor-not-allowed opacity-70' : 'bg-white'} px-4 text-sm text-[#243A59] outline-none focus:border-[#7BA0CF] focus:ring-2 focus:ring-[#D7E6F7]`}>
 											<option value="employee">Employee</option>
 											<option value="manager">Manager</option>
 											<option value="admin">Admin</option>

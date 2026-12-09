@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Download, Flag, Loader2, X, FileSpreadsheet } from 'lucide-react';
 import { apiFetch, decideWdtEditRequest, exportToCSV } from '../../lib/api';
-import { loadAuthUser } from '../../lib/authStorage';
+import { getNormalizedTenantRole, loadAuthUser } from '../../lib/authStorage';
 import { TableLoadingRow, TablePageSkeleton } from '../../components/PortalSkeletons';
 import { UniversalDownloadButton } from '../../components/common/UniversalDownloadButton';
 import { PaginationBar } from '../../components/common/PaginationBar';
@@ -59,12 +59,17 @@ function getSubmissionAccountBadge(employeeId?: string, email?: string): { label
 
 export default function FormsPage() {
 	const authUser = loadAuthUser();
+	// Admin vs reviewer authority is membership-derived (tenant role), not the
+	// preserved global User.role. Reviewers (manager/super_manager memberships)
+	// keep the review queue; company/project admins get read-only oversight.
+	const tenantRole = getNormalizedTenantRole();
+	const globalRole = String(authUser?.role || '').toLowerCase();
+	const isReviewer = globalRole === 'manager' || (authUser as any)?.userType === 'manager' || tenantRole === 'manager' || tenantRole === 'super_manager';
 	const isReadOnlyAdmin = Boolean(
 		authUser &&
-		(['admin', 'company_admin', 'super_admin'].includes(String(authUser.role || '').toLowerCase()) ||
-			authUser.isProjectAdmin) &&
-		String(authUser.role || '').toLowerCase() !== 'manager' &&
-		(authUser as any).userType !== 'manager'
+		!isReviewer &&
+		(tenantRole === 'company_admin' || tenantRole === 'project_admin' || authUser.isProjectAdmin ||
+			['admin', 'company_admin', 'super_admin'].includes(globalRole))
 	);
 	const [refreshTick, setRefreshTick] = useState(0);
 	const [activeTab, setActiveTab] = useState<QueueTab>(isReadOnlyAdmin ? 'overview' : 'pending');
@@ -138,9 +143,12 @@ export default function FormsPage() {
 
 			// Safely check current role from cached auth to determine if users call is required
 			const currentUser = loadAuthUser();
+			const currentTenantRole = getNormalizedTenantRole();
 			const isPrivileged = currentUser && (
 				currentUser.role === 'admin' ||
 				currentUser.role === 'manager' ||
+				currentUser.role === 'super_admin' ||
+				['company_admin', 'project_admin', 'manager', 'super_manager'].includes(currentTenantRole || '') ||
 				(currentUser as any).userType === 'manager' ||
 				currentUser.email === 'admin@bper.com'
 			);
