@@ -303,7 +303,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
     }
   };
 
-  const latestNote = [...(selection.history || [])].reverse().find(entry => entry.note)?.note;
+  const latestNote = (selection.history || []).at(-1)?.note || undefined;
 
   return (
     <div className="space-y-5">
