@@ -238,7 +238,7 @@ const getProjectById = async (req, res) => {
 const updateProject = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, department, description } = req.body;
+    const { name, department, description, code } = req.body;
 
     const project = await Project.findById(id);
     if (!project) {
@@ -253,6 +253,22 @@ const updateProject = async (req, res) => {
       return res.status(400).json({ message: 'Cannot modify project under an inactive or nonexistent company.' });
     }
 
+    if (code !== undefined) {
+      const normalizedCode = String(code || '').trim().toUpperCase();
+      if (normalizedCode && normalizedCode !== project.code) {
+        const existing = await Project.findOne({
+          companyId: project.companyId,
+          code: normalizedCode,
+          _id: { $ne: id }
+        });
+        if (existing) {
+          return res.status(409).json({
+            message: `Project with code '${normalizedCode}' already exists under this company.`
+          });
+        }
+        project.code = normalizedCode;
+      }
+    }
     if (name) project.name = name.trim();
     if (department) project.department = department.trim();
     if (description !== undefined) project.description = description.trim();
