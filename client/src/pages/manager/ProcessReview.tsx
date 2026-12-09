@@ -231,7 +231,9 @@ export default function ProcessReview() {
   const applyReviewAction = async (kind: 'changes' | 'approve') => {
     if (!projectId) return;
     if (kind === 'changes' && !note.trim()) {
-      setError('Please add a note explaining your requested changes for the admin.');
+      setError(hasEdits
+        ? 'Please add a note explaining your changes for the admin.'
+        : 'Please add a note explaining your requested changes for the admin.');
       setNotice(null);
       return;
     }

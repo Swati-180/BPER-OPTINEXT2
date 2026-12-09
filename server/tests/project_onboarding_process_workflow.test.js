@@ -367,13 +367,21 @@ async function run() {
     assert.strictEqual(smNoLeaf.statusCode, 400);
     assert.match(smNoLeaf.body.message, /sub-process/);
 
+    const smEditedNoNote = mockRes();
+    await sendBackForChanges(
+      { ...makeReq(smUser, otherProject, { items: [ITEMS[1]] }), project: undefined },
+      smEditedNoNote
+    );
+    assert.strictEqual(smEditedNoNote.statusCode, 400);
+    assert.match(smEditedNoNote.body.message, /explaining your changes/);
+
     const smSendBackNoNote = mockRes();
     await sendBackForChanges(
       { ...makeReq(smUser, otherProject, { items: [ITEMS[0]] }), project: undefined },
       smSendBackNoNote
     );
     assert.strictEqual(smSendBackNoNote.statusCode, 400);
-    assert.match(smSendBackNoNote.body.message, /note/);
+    assert.match(smSendBackNoNote.body.message, /requested changes/);
 
     const smSendBackOk = mockRes();
     await sendBackForChanges(

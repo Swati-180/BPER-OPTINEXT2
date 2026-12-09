@@ -276,13 +276,17 @@ async function sendBackForChanges(req, res) {
       return res.status(400).json({ message: validationError });
     }
 
+    const edited = !itemsEqual(items, selection.items);
     const note = String(req.body?.note || '').slice(0, 1000);
     if (!note.trim()) {
-      return res.status(400).json({ message: 'Please add a note explaining your requested changes for the admin.' });
+      return res.status(400).json({
+        message: edited
+          ? 'Please add a note explaining your changes for the admin.'
+          : 'Please add a note explaining your requested changes for the admin.'
+      });
     }
     const actor = actorIdFrom(req);
     const prev = { status: selection.status, items: selection.items };
-    const edited = !itemsEqual(items, selection.items);
     const mode = edited ? 'changes_made' : 'changes_requested';
     selection.items = items;
     selection.status = mode;
