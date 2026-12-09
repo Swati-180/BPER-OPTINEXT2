@@ -10,6 +10,7 @@ export interface AppAuthUser {
   role: string;
   mustChangePassword?: boolean;
   isProjectAdmin?: boolean;
+  hasManagerMembership?: boolean;
   projectAdminProjectIds?: string[];
   organization?: string;
   employeeId?: string;

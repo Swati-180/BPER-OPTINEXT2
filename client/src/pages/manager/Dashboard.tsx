@@ -1243,21 +1243,13 @@ export default function Dashboard() {
             <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-200 border border-amber-400/30">
               Planning Scenario (Hypothetical Model)
             </span>
-            {roleLabel.toLowerCase() === 'admin' ? (
+            {roleLabel.toLowerCase() === 'admin' && (
               <button
                 type="button"
                 onClick={() => navigate('/admin/assumptions')}
                 className="inline-flex items-center gap-1 rounded bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-white/25 transition border border-white/20"
               >
                 Configure Assumptions
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => navigate('/manager/assumptions')}
-                className="inline-flex items-center gap-1 rounded bg-white/10 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:bg-white/20 transition border border-white/15"
-              >
-                View Assumptions
               </button>
             )}
           </div>

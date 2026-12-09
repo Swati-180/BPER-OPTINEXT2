@@ -21,7 +21,7 @@ import { X } from 'lucide-react';
 import { labelTransition, sidebarTransition, sidebarVariants } from './sidebarConfig';
 import { topbarBadgeClass, topbarIconButtonClass } from './topbarConfig';
 import AppErrorBoundary from '../components/AppErrorBoundary';
-import { loadTenantContext, type ActiveTenantContext } from '../lib/authStorage';
+import { getNormalizedTenantRole, loadTenantContext, type ActiveTenantContext } from '../lib/authStorage';
 
 interface EmployeeDraftGuardContextValue {
   hasUnsavedDraft: boolean;
@@ -46,6 +46,7 @@ interface EmployeeLayoutProps {
     name: string;
     role: string;
     email: string;
+    hasManagerMembership?: boolean;
   };
 }
 
@@ -68,6 +69,9 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
     window.addEventListener('bper:tenant-changed', handleTenantChanged);
     return () => window.removeEventListener('bper:tenant-changed', handleTenantChanged);
   }, []);
+
+  const tenantRole = getNormalizedTenantRole(tenant);
+  const showManagerPortal = user.role === 'manager' || Boolean(user.hasManagerMembership) || Boolean(tenant?.isSuperManager) || tenantRole === 'manager' || tenantRole === 'super_manager';
 
   const navItems = [
     { name: 'Dashboard', path: '/employee/dashboard', icon: LayoutDashboard },
@@ -250,7 +254,7 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
 
         {/* Sidebar Footer - Logout */}
         <div className="p-3 border-t border-white/5 shrink-0">
-          {user.role === 'manager' && (
+          {showManagerPortal && (
             <motion.button
               type="button"
               onClick={() => requestNavigation(tenant?.isSuperManager ? '/manager/process-review' : '/manager/forms')}

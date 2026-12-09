@@ -37,6 +37,7 @@ interface ManagerLayoutProps {
     role: string;
     email: string;
     isProjectAdmin?: boolean;
+    hasManagerMembership?: boolean;
   };
   onLogout: () => void;
 }
@@ -89,7 +90,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
         // Keep the Super Manager flag fresh on the manager portal too, so the
         // Process Review entry appears even when arriving by direct URL.
         const currentCtx = loadTenantContext();
-        if (String(user.role || '').toLowerCase() === 'manager' && !cancelled) {
+        if (!cancelled) {
           try {
             const res = await apiFetch('/projects/my');
             if (res.ok) {
@@ -289,7 +290,6 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
         { name: 'Forms', path: `${basePath}/forms`, icon: FileText },
         { name: 'Users', path: `${basePath}/users`, icon: Users },
         { name: 'Employee Invites', path: `${basePath}/employee-invites`, icon: Mail },
-        { name: 'Assumptions', path: `${basePath}/assumptions`, icon: Sliders },
       ];
 
   const isSidebarExpanded = isSidebarOpen || isSidebarHovered;
@@ -433,7 +433,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
 
         {/* Sidebar Footer - Logout */}
         <div className="p-3 border-t border-white/5 shrink-0">
-          {user.role === 'manager' && (
+          {(user.role === 'manager' || user.hasManagerMembership || tenant?.isSuperManager || ['manager', 'super_manager'].includes(getNormalizedTenantRole(tenant) || '')) && (
             <motion.button
               type="button"
               onClick={() => navigate('/employee/dashboard')}
