@@ -147,12 +147,15 @@ async function exportWDTSubmissionsExcel(req, res) {
       pamQuery.department = req.query.department;
     }
 
+    const tStart = Date.now();
     const [assumptions, submissions, pamRecords, taxonomyList] = await Promise.all([
       getEffectiveAssumptions(),
       getScopedSubmissions(req),
       ProcessAnalysis.find(pamQuery).sort({ department: 1, process: 1 }).lean(),
       Taxonomy.find({}).lean()
     ]);
+    const tDbDone = Date.now();
+    console.log(`[Export:WDT] db_query_ms=${tDbDone - tStart} submissions=${submissions.length} pam=${pamRecords.length}`);
 
     const standardMonthlyHours = assumptions?.screeningSettings?.standardMonthlyHours || DEFAULT_STANDARD_MONTHLY_HOURS;
     const categoryMappingMap = buildCategoryMappingMap(assumptions?.processCategoryMappings);
@@ -510,8 +513,12 @@ async function exportWDTSubmissionsExcel(req, res) {
     autoWidth(pamSheet, 100);
 
     // ─── Output ────────────────────────────────────────────────────────────────
+    const tBuildDone = Date.now();
     const dateStr = new Date().toISOString().slice(0, 10);
     const buffer = await workbook.xlsx.writeBuffer();
+    const tWriteDone = Date.now();
+    const heapMB = Math.round(process.memoryUsage().heapUsed / (1024 * 1024));
+    console.log(`[Export:WDT] workbook_build_ms=${tBuildDone - tDbDone} write_buffer_ms=${tWriteDone - tBuildDone} bytes=${buffer.length} heapMB=${heapMB}`);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="bper-wdt-${dateStr}.xlsx"`);
     res.setHeader('Content-Length', buffer.length);

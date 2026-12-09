@@ -793,16 +793,6 @@ export default function Dashboard() {
                     <FileText className="h-4 w-4 shrink-0 text-[#2B579A]" />
                     <span>Word Report</span>
                   </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={anyExporting || !dashboard}
-                    onClick={() => { setIsExportMenuOpen(false); handleDownloadPdf(); }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    <Download className="h-4 w-4 shrink-0 text-rose-600" />
-                    <span>PDF Report</span>
-                  </button>
                 </div>
               )}
 
