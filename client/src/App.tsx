@@ -466,6 +466,13 @@ function ManagerChoosePortalRoute({ user }: { user: AppAuthUser | null }) {
   return <PortalSelectionPage />;
 }
 
+function ManagerHomeRedirect() {
+  const target = loadTenantContext()?.isSuperManager
+    ? '/manager/process-review'
+    : '/manager/forms';
+  return <Navigate to={target} replace />;
+}
+
 export default function App() {
   const [user, setUser] = useState<AppAuthUser | null>(() => loadAuthUser());
 
@@ -567,7 +574,7 @@ export default function App() {
           element={
             user ? (
               user.role === 'manager'
-                ? <Navigate to="/manager/forms" replace />
+                ? <ManagerHomeRedirect />
                 : user.role === 'admin'
                   ? <Navigate to="/admin/projects" replace />
                   : user.role === 'super_admin'
@@ -631,8 +638,8 @@ export default function App() {
                     <Route path="employee-invites" element={<EmployeeInvites />} />
                     <Route path="assumptions" element={<OrganizationAssumptions />} />
                     <Route path="process-review" element={<ProcessReview />} />
-                    <Route path="dashboard" element={<Navigate to="/manager/forms" replace />} />
-                    <Route path="*" element={<Navigate to="/manager/forms" replace />} />
+                    <Route path="dashboard" element={<ManagerHomeRedirect />} />
+                    <Route path="*" element={<ManagerHomeRedirect />} />
                   </Routes>
                 </Suspense>
               </ManagerLayout>

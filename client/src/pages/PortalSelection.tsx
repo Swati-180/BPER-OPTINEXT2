@@ -93,7 +93,11 @@ export default function PortalSelectionPage() {
               department: project.department,
               isSuperManager: Boolean(project.isSuperManager)
             });
-            setSingleDestination(singleRoleDestination(resolved[0]));
+            setSingleDestination(
+              resolved[0] === 'manager' && project.isSuperManager
+                ? '/manager/process-review'
+                : singleRoleDestination(resolved[0])
+            );
           } else if (matching.length > 1) {
             setSingleDestination(`/admin/projects?role=${resolved[0]}`);
           }
