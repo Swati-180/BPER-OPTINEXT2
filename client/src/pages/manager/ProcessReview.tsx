@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { Link } from 'react-router-dom';
 import {
-  AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers, Loader2, Plus, Send, ShieldCheck, Trash2
+  AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers, Loader2, Plus, Search, Send, ShieldCheck, Trash2, X
 } from 'lucide-react';
 import { apiFetch, createCustomActivity, createCustomProcess, getTaxonomyProcesses } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
@@ -48,6 +48,7 @@ export default function ProcessReview() {
   const [selectedProcesses, setSelectedProcesses] = useState<Set<string>>(() => new Set());
   const [leaves, setLeaves] = useState<Record<string, Set<string>>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [searchQuery, setSearchQuery] = useState('');
   const [customMajor, setCustomMajor] = useState('');
   const [showNewMajor, setShowNewMajor] = useState(false);
   const [newMajorName, setNewMajorName] = useState('');
@@ -137,6 +138,42 @@ export default function ProcessReview() {
     }
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [catalog]);
+
+  // View-only search filter over the catalog tree (mirrors
+  // ProcessSelectionStep). Selections are never touched: hidden selected
+  // items stay selected and are still submitted.
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isSearching = normalizedQuery.length > 0;
+  const visibleGroups = useMemo(() => {
+    if (!isSearching) {
+      return grouped.map(([major, rows]) => ({
+        major,
+        fullRows: rows,
+        entries: rows.map(row => ({ row, leaves: row.subProcesses || [] })),
+      }));
+    }
+    const result: Array<{
+      major: string;
+      fullRows: TaxonomyRow[];
+      entries: Array<{ row: TaxonomyRow; leaves: string[] }>;
+    }> = [];
+    for (const [major, rows] of grouped) {
+      const majorMatches = major.toLowerCase().includes(normalizedQuery);
+      const entries: Array<{ row: TaxonomyRow; leaves: string[] }> = [];
+      for (const row of rows) {
+        const processMatches = row.process.toLowerCase().includes(normalizedQuery);
+        const matchingLeaves = (row.subProcesses || []).filter(leaf =>
+          leaf.toLowerCase().includes(normalizedQuery));
+        if (!majorMatches && !processMatches && matchingLeaves.length === 0) continue;
+        entries.push({
+          row,
+          leaves: majorMatches || processMatches ? (row.subProcesses || []) : matchingLeaves,
+        });
+      }
+      if (entries.length > 0) result.push({ major, fullRows: rows, entries });
+    }
+    return result;
+  }, [grouped, isSearching, normalizedQuery]);
 
   const catalogKeys = useMemo(
     () => new Set(catalog.map(row => keyOf(row.majorProcess, row.process))),
@@ -420,13 +457,39 @@ export default function ProcessReview() {
               </div>
             )}
 
+            <div className="relative mt-4">
+              <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <label className="sr-only" htmlFor="sm-process-search">Search processes</label>
+              <input
+                id="sm-process-search"
+                type="text"
+                value={searchQuery}
+                onChange={event => setSearchQuery(event.target.value)}
+                placeholder="Search processes and sub-processes…"
+                className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-8 text-sm text-slate-800 outline-none focus:border-[#165BAA]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-600"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
             <div className="mt-4 max-h-[460px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/60 p-4">
               {grouped.length === 0 && (
                 <p className="text-sm text-slate-500">No processes are available in the catalog for this department.</p>
               )}
-              {grouped.map(([major, rows]) => {
-                const open = expanded[major] === true;
-                const selectedInGroup = rows.filter(row => selectedProcesses.has(keyOf(row.majorProcess, row.process))).length;
+              {grouped.length > 0 && isSearching && visibleGroups.length === 0 && (
+                <p className="text-sm text-slate-500">{`No processes match "${searchQuery.trim()}".`}</p>
+              )}
+              {visibleGroups.map(({ major, fullRows, entries }) => {
+                const open = expanded[major] === true || isSearching;
+                const selectedInGroup = fullRows.filter(row => selectedProcesses.has(keyOf(row.majorProcess, row.process))).length;
                 return (
                   <div key={major} className="border-b border-slate-200 py-2 last:border-0">
                     <button
@@ -436,11 +499,11 @@ export default function ProcessReview() {
                     >
                       {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                       <span className="text-sm font-semibold text-slate-800">{major}</span>
-                      <span className="ml-auto text-[11px] text-slate-500">{selectedInGroup}/{rows.length} selected</span>
+                      <span className="ml-auto text-[11px] text-slate-500">{selectedInGroup}/{fullRows.length} selected</span>
                     </button>
                     {open && (
                       <div className="mt-1 space-y-2 pl-6">
-                        {rows.map(row => {
+                        {entries.map(({ row, leaves: visibleLeaves }) => {
                           const key = keyOf(row.majorProcess, row.process);
                           const checked = selectedProcesses.has(key);
                           const selectedLeaves = leaves[key] || new Set<string>();
@@ -450,9 +513,9 @@ export default function ProcessReview() {
                                 <input type="checkbox" checked={checked} disabled={!editable} onChange={() => toggleProcess(key)} />
                                 {row.process}
                               </label>
-                              {checked && (row.subProcesses || []).length > 0 && (
+                              {((checked || isSearching) && visibleLeaves.length > 0) && (
                                 <div className="mt-2 flex flex-wrap gap-2 pl-6">
-                                  {row.subProcesses!.map(leaf => (
+                                  {visibleLeaves.map(leaf => (
                                     <label key={leaf} className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-600">
                                       <input
                                         type="checkbox"

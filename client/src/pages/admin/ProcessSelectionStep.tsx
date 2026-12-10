@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Clock, Layers,
-  Loader2, Plus, Send, ShieldCheck
+  Loader2, Plus, Search, Send, ShieldCheck, X
 } from 'lucide-react';
 import { apiFetch, createCustomActivity, createCustomProcess, getTaxonomyProcesses } from '../../lib/api';
 import { loadTenantContext } from '../../lib/authStorage';
@@ -40,6 +40,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
   const [selectedProcesses, setSelectedProcesses] = useState<Set<string>>(() => new Set());
   const [leaves, setLeaves] = useState<Record<string, Set<string>>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [searchQuery, setSearchQuery] = useState('');
   const [customMajor, setCustomMajor] = useState('');
   const [showNewMajor, setShowNewMajor] = useState(false);
   const [newMajorName, setNewMajorName] = useState('');
@@ -100,6 +101,44 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
     }
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [catalog]);
+
+  // View-only search filter over the catalog tree. Selections are never
+  // touched: hidden (filtered-out) selected items stay selected and are
+  // still submitted. Each visible entry carries the leaves to display:
+  // all leaves when the major/process matches, only matching leaves when
+  // just a sub-process matches.
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isSearching = normalizedQuery.length > 0;
+  const visibleGroups = useMemo(() => {
+    if (!isSearching) {
+      return grouped.map(([major, rows]) => ({
+        major,
+        fullRows: rows,
+        entries: rows.map(row => ({ row, leaves: row.subProcesses || [] })),
+      }));
+    }
+    const result: Array<{
+      major: string;
+      fullRows: TaxonomyRow[];
+      entries: Array<{ row: TaxonomyRow; leaves: string[] }>;
+    }> = [];
+    for (const [major, rows] of grouped) {
+      const majorMatches = major.toLowerCase().includes(normalizedQuery);
+      const entries: Array<{ row: TaxonomyRow; leaves: string[] }> = [];
+      for (const row of rows) {
+        const processMatches = row.process.toLowerCase().includes(normalizedQuery);
+        const matchingLeaves = (row.subProcesses || []).filter(leaf =>
+          leaf.toLowerCase().includes(normalizedQuery));
+        if (!majorMatches && !processMatches && matchingLeaves.length === 0) continue;
+        entries.push({
+          row,
+          leaves: majorMatches || processMatches ? (row.subProcesses || []) : matchingLeaves,
+        });
+      }
+      if (entries.length > 0) result.push({ major, fullRows: rows, entries });
+    }
+    return result;
+  }, [grouped, isSearching, normalizedQuery]);
 
   const buildItems = (): ProcessSelectionItem[] => {
     const items: ProcessSelectionItem[] = [];
@@ -419,7 +458,51 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
       )}
 
       <div className="grid gap-5 lg:grid-cols-[1fr_280px]">
-        <div className="max-h-[420px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+        <div className="min-w-0">
+          <div className="mb-3 flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <label className="sr-only" htmlFor="process-search">Search processes</label>
+              <input
+                id="process-search"
+                type="text"
+                value={searchQuery}
+                onChange={event => setSearchQuery(event.target.value)}
+                placeholder="Search processes and sub-processes…"
+                disabled={loadingCatalog || Boolean(catalogError)}
+                className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-8 text-sm text-slate-800 outline-none focus:border-[#165BAA] disabled:opacity-60"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-600"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={selectAll}
+              disabled={locked || isSearching}
+              title={isSearching ? 'Clear the search to select all processes' : undefined}
+              className="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Select All
+            </button>
+            <button
+              type="button"
+              onClick={deselectAll}
+              disabled={locked || isSearching || selectedProcesses.size === 0}
+              title={isSearching ? 'Clear the search to deselect all processes' : undefined}
+              className="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Deselect All
+            </button>
+          </div>
+          <div className="max-h-[420px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/60 p-4">
           {loadingCatalog && (
             <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 size={16} className="animate-spin" /> Loading processes…</div>
           )}
@@ -432,31 +515,15 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
           {!loadingCatalog && !catalogError && grouped.length === 0 && (
             <p className="text-sm text-slate-500">No processes are available in the catalog for this department.</p>
           )}
-          {!loadingCatalog && !catalogError && grouped.length > 0 && (
-            <div className="mb-2 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={selectAll}
-                disabled={locked}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                Select All
-              </button>
-              <button
-                type="button"
-                onClick={deselectAll}
-                disabled={locked || selectedProcesses.size === 0}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                Deselect All
-              </button>
-            </div>
+          {!loadingCatalog && !catalogError && isSearching && visibleGroups.length === 0 && (
+            <p className="text-sm text-slate-500">{`No processes match "${searchQuery.trim()}".`}</p>
           )}
-          {grouped.map(([major, rows]) => {
-            const open = expanded[major] === true;
-            const selectedInGroup = rows.filter(row => selectedProcesses.has(keyOf(row.majorProcess, row.process))).length;
-            const allInGroup = rows.length > 0 && selectedInGroup === rows.length;
-            const someInGroup = selectedInGroup > 0 && selectedInGroup < rows.length;
+          {visibleGroups.map(({ major, fullRows, entries }) => {
+            const open = expanded[major] === true || isSearching;
+            const selectedInGroup = fullRows.filter(row => selectedProcesses.has(keyOf(row.majorProcess, row.process))).length;
+            const visibleSelected = entries.filter(entry => selectedProcesses.has(keyOf(entry.row.majorProcess, entry.row.process))).length;
+            const allInGroup = entries.length > 0 && visibleSelected === entries.length;
+            const someInGroup = visibleSelected > 0 && visibleSelected < entries.length;
             return (
               <div key={major} className="border-b border-slate-200 py-2 last:border-0">
                 <div className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white">
@@ -465,7 +532,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
                     checked={allInGroup}
                     ref={(el) => { if (el) el.indeterminate = someInGroup; }}
                     disabled={locked}
-                    onChange={() => toggleMajor(rows)}
+                    onChange={() => toggleMajor(entries.map(entry => entry.row))}
                     aria-label={`Select all processes in ${major}`}
                   />
                   <button
@@ -475,12 +542,12 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
                   >
                     {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                     <span className="text-sm font-semibold text-slate-800">{major}</span>
-                    <span className="ml-auto text-[11px] text-slate-500">{selectedInGroup}/{rows.length} selected</span>
+                    <span className="ml-auto text-[11px] text-slate-500">{selectedInGroup}/{fullRows.length} selected</span>
                   </button>
                 </div>
                 {open && (
                   <div className="mt-1 space-y-2 pl-6">
-                    {rows.map(row => {
+                    {entries.map(({ row, leaves: visibleLeaves }) => {
                       const key = keyOf(row.majorProcess, row.process);
                       const checked = selectedProcesses.has(key);
                       const selectedLeaves = leaves[key] || new Set<string>();
@@ -490,9 +557,9 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
                             <input type="checkbox" checked={checked} disabled={locked} onChange={() => toggleProcess(key)} />
                             {row.process}
                           </label>
-                          {checked && (row.subProcesses || []).length > 0 && (
+                          {((checked || isSearching) && visibleLeaves.length > 0) && (
                             <div className="mt-2 flex flex-wrap gap-2 pl-6">
-                              {row.subProcesses!.map(leaf => (
+                              {visibleLeaves.map(leaf => (
                                 <label key={leaf} className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-600">
                                   <input
                                     type="checkbox"
@@ -513,6 +580,7 @@ export default function ProcessSelectionStep({ data, onChanged, onAdvanced, isEd
               </div>
             );
           })}
+          </div>
         </div>
 
         <div className="flex h-full flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4">
