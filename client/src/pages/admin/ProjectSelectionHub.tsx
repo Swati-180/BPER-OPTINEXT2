@@ -242,11 +242,11 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
       <header className="h-16 bg-[#0A192F] text-white flex items-center justify-between px-8 border-b border-[#1E293B] shadow-md sticky top-0 z-30 shrink-0">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#1E40AF] to-[#3B82F6] flex items-center justify-center font-black text-white shadow-lg tracking-wider text-sm shrink-0">
-            BP
+            ON
           </div>
           <div>
             <h1 className="text-sm font-black tracking-tight text-white uppercase flex items-center gap-2">
-              BPER Platform
+              OptiNXT Platform
               <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider border ${
                 isSuperAdmin 
                   ? 'bg-blue-500/20 text-blue-300 border-blue-400/40' 
@@ -320,7 +320,7 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
           <div>
             <h2 className="text-2xl font-bold tracking-tight text-slate-900">Your Authorized Projects</h2>
             <p className="text-sm text-slate-500 mt-1">
-              Select a project card to enter the existing BPER workspace scoped to that company and project.
+              Select a project card to enter the existing OptiNXT workspace scoped to that company and project.
             </p>
           </div>
 
@@ -483,7 +483,7 @@ export default function ProjectSelectionHub({ user, onLogout }: { user: AppAuthU
                       onClick={() => handleSelectProject(proj)}
                       className="w-full bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-10 gap-2 font-semibold shadow-sm transition-transform active:scale-[0.99]"
                     >
-                      <span>Open BPER Workspace</span>
+                      <span>Open OptiNXT Workspace</span>
                       <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
                     </Button>
                   </CardFooter>

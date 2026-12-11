@@ -41,7 +41,7 @@ function getEmailCredentials() {
   const user = stripWrappingQuotes(process.env.SMTP_USER);
   const pass = stripWrappingQuotes(process.env.SMTP_PASS || '').replace(/\s/g, '');
   const rawFrom = stripWrappingQuotes(process.env.SMTP_FROM);
-  const from = rawFrom || (user ? `"BPER Platform" <${user}>` : '"BPER Platform" <no-reply@bper.local>');
+  const from = rawFrom || (user ? `"OptiNXT Platform" <${user}>` : '"OptiNXT Platform" <no-reply@bper.local>');
 
   return { host, port, secure, user, pass, from };
 }
@@ -109,15 +109,16 @@ function baseTemplate(content) {
 <body style="margin:0;padding:0;background:#EAF2FB;font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
 <table width="100%" cellpadding="0" cellspacing="0" style="background:#EAF2FB;padding:36px 16px;">
 <tr><td align="center">
-  <img src="https://quintesglobal.com/wp-content/uploads/2021/11/logo-quintesglobal-1.png" alt="QG Tools" height="56" style="display:block;height:56px;width:auto;margin:0 auto 18px auto;">
+  <img src="${FRONTEND_URL}/optinext-logo.png" alt="OptiNXT" height="56" style="display:block;height:56px;width:auto;margin:0 auto 10px auto;">
+  <p style="margin:0 auto 16px;text-align:center;color:#102846;font-size:13px;font-weight:700;">AI-Driven Workforce Intelligence and Optimization</p>
 <table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border:1px solid #D9E4F2;border-radius:14px;overflow:hidden;box-shadow:0 4px 24px rgba(16,42,80,0.08);">
   <tr><td style="background:linear-gradient(135deg,#102846 0%,#165BAA 100%);padding:28px 36px;">
-    <p style="margin:0;color:#93c5fd;font-size:11px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;">QG Tools</p>
-    <p style="margin:8px 0 0;color:#fff;font-size:22px;font-weight:800;">BPER Platform</p>
+    <p style="margin:0;color:#93c5fd;font-size:11px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;">OptiNXT</p>
+    <p style="margin:8px 0 0;color:#fff;font-size:22px;font-weight:800;">OptiNXT Platform</p>
   </td></tr>
   <tr><td style="padding:36px;">${content}</td></tr>
   <tr><td style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:18px 36px;text-align:center;">
-    <p style="margin:0;font-size:11px;color:#94a3b8;">Automated notification — please do not reply &middot; &copy; ${new Date().getFullYear()} Quintes Global</p>
+    <p style="margin:0;font-size:11px;color:#94a3b8;">Automated notification — please do not reply &middot; &copy; ${new Date().getFullYear()} OptiNXT</p>
   </td></tr>
 </table></td></tr></table></body></html>`;
 }
@@ -142,12 +143,12 @@ async function sendSubmissionConfirmationEmail(employee, referenceId) {
   if (!employee?.email) return;
   await sendEmail({
     to: employee.email,
-    subject: `[BPER] Submission Confirmed — ${referenceId}`,
+    subject: `[OptiNXT] Submission Confirmed — ${referenceId}`,
     html: baseTemplate(`
       <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Form Submitted</p>
       <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#102846;">Submission Confirmed ✓</h2>
       <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${employee.name || 'there'}</strong>,<br><br>
-        Your BPER Work Detail Template has been submitted successfully and is now <strong>pending manager review</strong>.</p>
+        Your OptiNXT Work Detail Template has been submitted successfully and is now <strong>pending manager review</strong>.</p>
       ${refBox(referenceId)}
       <p style="font-size:14px;color:#4b5563;line-height:1.65;margin-bottom:24px;">You will receive another email once your manager reviews your submission.</p>
       ${cta(`${FRONTEND_URL}/employee/status`, 'View Form Status')}
@@ -166,7 +167,7 @@ async function sendReviewNotificationEmail(employee, referenceId, status, commen
 
   await sendEmail({
     to: employee.email,
-    subject: `[BPER] ${label} — ${referenceId}`,
+    subject: `[OptiNXT] ${label} — ${referenceId}`,
     html: baseTemplate(`
       <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Manager Review</p>
       <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#102846;">Your Form Has Been Reviewed</h2>
@@ -200,12 +201,12 @@ async function sendResubmissionEmail(employee, referenceId) {
   if (!employee?.email) return;
   await sendEmail({
     to: employee.email,
-    subject: `[BPER] Resubmission Received — ${referenceId}`,
+    subject: `[OptiNXT] Resubmission Received — ${referenceId}`,
     html: baseTemplate(`
       <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Resubmission</p>
       <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#102846;">Form Resubmitted</h2>
       <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${employee.name || 'there'}</strong>,<br><br>
-        Your updated BPER submission has been sent back for manager review.</p>
+        Your updated OptiNXT submission has been sent back for manager review.</p>
       ${refBox(referenceId, '#f0fdf4', '#166534')}
       <p style="font-size:14px;color:#4b5563;margin-bottom:24px;">You will be notified once your manager completes the review.</p>
       ${cta(`${FRONTEND_URL}/employee/status`, 'View Form Status')}
@@ -263,16 +264,16 @@ async function sendInviteEmail(invite) {
       : '';
 
     const subject = isProjectAdminInvite
-      ? `[BPER] Activate Your Project Admin Account${invite.companyName ? ` — ${invite.companyName}` : ''}`
-      : 'You are invited to join BPER Platform';
+      ? `[OptiNXT] Activate Your Project Admin Account${invite.companyName ? ` — ${invite.companyName}` : ''}`
+      : 'You are invited to join OptiNXT Platform';
 
     const eybrowText = isProjectAdminInvite
       ? 'Project Admin Account Activation'
       : 'User Onboarding';
 
     const headlineText = isProjectAdminInvite
-      ? 'Activate Your BPER Account'
-      : 'Welcome to BPER Platform';
+      ? 'Activate Your OptiNXT Account'
+      : 'Welcome to OptiNXT Platform';
 
     const ctaLabel = isProjectAdminInvite ? 'Set Password & Activate Account' : 'Complete Registration';
 
@@ -285,8 +286,8 @@ async function sendInviteEmail(invite) {
         <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#102846;">${headlineText}</h2>
         <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${escapeHtml(invite.name || 'there')}</strong>,<br><br>
           ${isProjectAdminInvite
-            ? 'Your BPER Project Administrator account has been provisioned by the Platform Super Admin.'
-            : "You've been invited to register on the BPER Platform by your administrator."}</p>
+            ? 'Your OptiNXT Project Administrator account has been provisioned by the Platform Super Admin.'
+            : "You've been invited to register on the OptiNXT Platform by your administrator."}</p>
         ${scopeHtml}
         <p style="font-size:14px;color:#4b5563;line-height:1.65;margin-bottom:24px;">
           Click the button below to set your own password and activate your account. This link is <strong>single-use</strong> and expires in <strong>${expiryDays} day${expiryDays === 1 ? '' : 's'}</strong>.
@@ -321,14 +322,14 @@ async function sendVerificationCodeEmail({ email, name, code }) {
 
     const { from } = getEmailCredentials();
     const info = await transporter.sendMail({
-      from: from.includes('<') ? from.replace(/<.*>/, `<${getEmailCredentials().user}>`) : `"BPER Security" <${getEmailCredentials().user}>`,
+      from: from.includes('<') ? from.replace(/<.*>/, `<${getEmailCredentials().user}>`) : `"OptiNXT Security" <${getEmailCredentials().user}>`,
       to: email,
-      subject: `[BPER] Verification Code: ${code}`,
+      subject: `[OptiNXT] Verification Code: ${code}`,
       html: baseTemplate(`
         <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.12em;">Security Verification</p>
         <h2 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#102846;">Verify Your Email Address</h2>
         <p style="font-size:15px;color:#374151;line-height:1.65;">Hi <strong>${name || 'there'}</strong>,<br><br>
-          Please enter the following 6-digit verification code to confirm ownership of your email address and complete your BPER account activation:</p>
+          Please enter the following 6-digit verification code to confirm ownership of your email address and complete your OptiNXT account activation:</p>
         <div style="background:#eff6ff;border:2px dashed #93c5fd;border-radius:12px;padding:18px;text-align:center;margin:24px 0;">
           <p style="margin:0;font-size:32px;font-weight:900;letter-spacing:0.25em;color:#1e40af;font-family:monospace;">${code}</p>
         </div>
@@ -398,7 +399,7 @@ async function sendOnboardingReviewEmail({
   try {
     await sendEmail({
       to,
-      subject: `${template.label} — ${projectName || 'Project'} | BPER Platform`,
+      subject: `${template.label} — ${projectName || 'Project'} | OptiNXT Platform`,
       html: baseTemplate(`
         <p style="margin:0 0 8px;font-size:11px;font-weight:700;color:${colors.text};text-transform:uppercase;letter-spacing:0.14em;">${template.label}</p>
         <p style="margin:0;font-size:15px;color:#374151;line-height:1.65;">

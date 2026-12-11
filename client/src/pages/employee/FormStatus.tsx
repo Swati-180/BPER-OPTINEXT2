@@ -111,8 +111,8 @@ export default function FormStatus() {
     return (
       <div className="space-y-6 animate-in fade-in duration-500">
         <div className="mb-7">
-          <h1 className="text-3xl font-bold text-gray-900">BPER Form Status</h1>
-          <p className="text-sm text-slate-500">No submitted BPER form is available yet. Submit a form first to view its status.</p>
+          <h1 className="text-3xl font-bold text-gray-900">OptiNXT Form Status</h1>
+          <p className="text-sm text-slate-500">No submitted OptiNXT form is available yet. Submit a form first to view its status.</p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm min-h-65 flex items-center justify-center text-slate-500">
           <div className="text-center">
@@ -137,7 +137,7 @@ export default function FormStatus() {
     <div className="space-y-6 animate-in fade-in duration-500">
       <div className="flex items-start justify-between gap-4 flex-col lg:flex-row mb-7">
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">BPER Form Status</h1>
+          <h1 className="text-3xl font-bold text-gray-900">OptiNXT Form Status</h1>
           <p className="mt-2 text-sm text-slate-500 max-w-3xl">
             Track the selected submission, review its timeline, and act on any requested changes.
           </p>
@@ -318,7 +318,7 @@ export default function FormStatus() {
               </div>
               <div>
                 <h3 className="text-xl font-bold text-slate-900">Submitted Form Snapshot</h3>
-                <p className="text-sm text-slate-500">A quick summary of the latest BPER submission.</p>
+                <p className="text-sm text-slate-500">A quick summary of the latest OptiNXT submission.</p>
               </div>
             </div>
 

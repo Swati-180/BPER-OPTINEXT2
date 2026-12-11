@@ -68,7 +68,7 @@ export function exportDashboardExcel(params: DashboardExcelExportParams): void {
   // Sheet 1: Executive KPIs
   // ----------------------------------------------------
   const kpiData = [
-    ['Enterprise BPER Dashboard — Executive Summary'],
+    ['Enterprise OptiNXT Dashboard — Executive Summary'],
     [`Generated: ${new Date(generatedAt).toLocaleString()}`],
     [],
     ['Key Performance Indicator', 'Value', 'Unit / Details'],

@@ -63,7 +63,7 @@ Dependencies: React 19, react-dom, react-router-dom 7, Vite 6, TypeScript 5.8, T
 - `client/tsconfig.json`: ES2022, `moduleResolution: bundler`, `jsx: react-jsx`, `allowImportingTsExtensions`, `noEmit`, `paths {"@/*": ["./*"]}`, no `strict`/`noUnusedLocals`, no `include`/`exclude`.
 - `client/vite-env.d.ts`: types only `VITE_API_URL?` and `GEMINI_API_KEY?`.
 - `client/components.json`: shadcn `style: base-nova`, Tailwind CSS-first (`css: src/index.css`), `baseColor: neutral`, lucide icons, aliases `@/components`, `@/lib/utils`, `@/components/ui`, `@/lib`, `@/hooks` (the hooks directory does **not** exist).
-- `client/index.html`: `<title>QG Tools - BPER Platform</title>`, `#root`, `/src/main.tsx`.
+- `client/index.html`: `<title>OptiNXT Platform</title>`, `#root`, `/src/main.tsx`. Brand logo asset: `client/public/optinext-logo.png` (served at `/optinext-logo.png`; used by the login/signup pages and referenced by email templates via `FRONTEND_URL`). Sidebar/registration monograms are programmatic text (`ON` badge + two-tone `OptiNXT` label), not images.
 - `client/.env.example`: documents only `VITE_API_URL` (local default `http://localhost:5000`).
 - `client/vercel.json`: SPA rewrite `/(.*) → /index.html`, output `dist`.
 - `client/public/staticwebapp.config.json`: navigation fallback `/index.html` excluding `/assets/*` and `/api/*`; 404 override rewrites index with **statusCode 200**.

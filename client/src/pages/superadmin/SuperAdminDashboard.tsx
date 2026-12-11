@@ -1826,11 +1826,11 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
         {/* Brand Header */}
         <div className="p-5 flex items-center gap-3 border-b border-[#1E293B]/80 shrink-0">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#1E40AF] to-[#3B82F6] flex items-center justify-center font-black text-white shadow-lg tracking-wider text-sm shrink-0">
-            BP
+            ON
           </div>
           <div className="min-w-0">
             <h1 className="text-sm font-black tracking-tight text-white uppercase flex items-center gap-1.5">
-              BPER Platform
+              OptiNXT Platform
             </h1>
             <p className="text-[11px] font-semibold text-blue-400/90 tracking-wide">
               Super Admin Portal
@@ -1894,7 +1894,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
               onClick={() => setActiveTab('overview')}
               className="hover:text-blue-600 cursor-pointer transition-colors"
             >
-              BPER
+              OptiNXT
             </span>
             <span className="text-slate-300">/</span>
             <span
@@ -2141,7 +2141,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="text-lg font-black text-slate-900 tracking-tight">Companies Registry</h2>
-                    <p className="text-xs text-slate-500 font-medium">Enterprise companies registered in BPER</p>
+                    <p className="text-xs text-slate-500 font-medium">Enterprise companies registered in OptiNXT</p>
                   </div>
                   <span className="text-xs font-semibold text-slate-500">
                     Showing top {Math.min(5, companies.length)} of {companies.length}
@@ -4778,7 +4778,7 @@ export default function SuperAdminDashboard({ onLogout }: { onLogout: () => void
                   </div>
                   <h3 className="text-lg font-black text-slate-900">Company Created Successfully!</h3>
                   <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                    Enterprise tenant <strong className="text-slate-900 font-bold">{onboardingCompany.name}</strong> ({onboardingCompany.code}) is now active in BPER.
+                    Enterprise tenant <strong className="text-slate-900 font-bold">{onboardingCompany.name}</strong> ({onboardingCompany.code}) is now active in OptiNXT.
                   </p>
                 </div>
 

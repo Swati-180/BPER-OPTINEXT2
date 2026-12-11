@@ -823,17 +823,17 @@ Actor = `req.user.userId || req.user.id`, accepted when a valid ObjectId and `Us
 
 ### 9.2 `utils/emailService.js`
 
-Config: `SMTP_HOST` default `smtp.gmail.com`, `SMTP_PORT` default `587` (`secure = port===465`), `SMTP_USER`, `SMTP_PASS` (all whitespace stripped), `SMTP_FROM` default `"BPER Platform" <user>` or `<no-reply@bper.local>`, `FRONTEND_URL` captured at module load (default `http://localhost:3001`). The transporter is cached by signature `host|port|secure|user|pass.length`. `isEmailConfigured()` is true only when both `SMTP_USER` and `SMTP_PASS` exist. `sendEmail` silently skips when unconfigured and **rethrows** on failure, so callers wrap it.
+Config: `SMTP_HOST` default `smtp.gmail.com`, `SMTP_PORT` default `587` (`secure = port===465`), `SMTP_USER`, `SMTP_PASS` (all whitespace stripped), `SMTP_FROM` default `"OptiNXT Platform" <user>` or `<no-reply@bper.local>`, `FRONTEND_URL` captured at module load (default `http://localhost:3001`). The transporter is cached by signature `host|port|secure|user|pass.length`. `isEmailConfigured()` is true only when both `SMTP_USER` and `SMTP_PASS` exist. `sendEmail` silently skips when unconfigured and **rethrows** on failure, so callers wrap it.
 
-HTML templates use the QG Tools logo, a `#102846→#165BAA` gradient header, a 600px white card, and a standard footer. Status colors: Approved green, Changes Requested amber, default blue.
+HTML templates use the OptiNXT logo (`${FRONTEND_URL}/optinext-logo.png`, asset in `client/public/`), a `#102846→#165BAA` gradient header, a 600px white card, and a standard footer. Status colors: Approved green, Changes Requested amber, default blue.
 
 | Function | When sent | Subject / CTA |
 |---|---|---|
-| `sendSubmissionConfirmationEmail(employee, ref)` | `wdtController.submitWDT` after create | `[BPER] Submission Confirmed — <ref>`; CTA `${FRONTEND_URL}/employee/status` |
-| `sendReviewNotificationEmail(employee, ref, status, comment, managerName)` | WDT review status change | `[BPER] <label> — <ref>`; CTA update/view submission |
-| `sendResubmissionEmail(employee, ref)` | employee resubmits Changes Requested | `[BPER] Resubmission Received — <ref>` |
-| `sendInviteEmail(invite)` | invite create/resend/bulk, PA activation | `[BPER] Activate Your Project Admin Account — <company>` for project_admin, else `You are invited to join BPER Platform`; role labels and copyable link; returns `{sent:false,reason}` on failure |
-| `sendVerificationCodeEmail({email,name,code})` | `inviteController.requestVerification` | `[BPER] Verification Code: <code>`; from rewritten as `"BPER Security" <user>`; copy says 15 minutes (controller uses 10) |
+| `sendSubmissionConfirmationEmail(employee, ref)` | `wdtController.submitWDT` after create | `[OptiNXT] Submission Confirmed — <ref>`; CTA `${FRONTEND_URL}/employee/status` |
+| `sendReviewNotificationEmail(employee, ref, status, comment, managerName)` | WDT review status change | `[OptiNXT] <label> — <ref>`; CTA update/view submission |
+| `sendResubmissionEmail(employee, ref)` | employee resubmits Changes Requested | `[OptiNXT] Resubmission Received — <ref>` |
+| `sendInviteEmail(invite)` | invite create/resend/bulk, PA activation | `[OptiNXT] Activate Your Project Admin Account — <company>` for project_admin, else `You are invited to join OptiNXT Platform`; role labels and copyable link; returns `{sent:false,reason}` on failure |
+| `sendVerificationCodeEmail({email,name,code})` | `inviteController.requestVerification` | `[OptiNXT] Verification Code: <code>`; from rewritten as `"OptiNXT Security" <user>`; copy says 15 minutes (controller uses 10) |
 | `sendOnboardingReviewEmail({to,recipientName,projectName,action,actorName,note})` | process-selection submit/send-back/SM approve/final approve | 5 actions: `review_requested`, `changes_requested`, `changes_made`, `sm_approved`, `approved`; CTA `${FRONTEND_URL}/admin/dashboard` |
 
 ### 9.3 `utils/inviteExpiry.js`

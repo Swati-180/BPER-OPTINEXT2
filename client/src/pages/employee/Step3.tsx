@@ -159,7 +159,7 @@ export function Step3({ payload, onPrev, onSubmit, onSaveDraft, onEditSection, s
               disabled={submitDisabled || !isCertified || isGenuinelyBlank || isOverLimit}
               className="w-full bg-blue-700 hover:bg-blue-800 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold py-4 px-6 rounded-md transition-colors flex items-center justify-center gap-3 shadow-md"
             >
-              <Send size={18} /> {submitDisabled ? "Form has been submitted" : "Submit BPER Form"}
+              <Send size={18} /> {submitDisabled ? "Form has been submitted" : "Submit OptiNXT Form"}
             </button>
             {!submitDisabled && (
               <button

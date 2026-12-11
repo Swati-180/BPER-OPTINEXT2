@@ -275,7 +275,7 @@ export default function BPERForm() {
     summaryWindow.document.write(`
       <html>
         <head>
-          <title>BPER Submission Summary</title>
+          <title>OptiNXT Submission Summary</title>
           <style>
             body { font-family: Arial, sans-serif; margin: 32px; color: #0f172a; }
             h1 { margin: 0 0 8px; font-size: 28px; }
@@ -290,7 +290,7 @@ export default function BPERForm() {
           </style>
         </head>
         <body>
-          <h1>BPER Submission Summary</h1>
+          <h1>OptiNXT Submission Summary</h1>
           <div class="sub">Employee submission snapshot ready for download or print-to-PDF.</div>
           <div class="grid">
             <div class="card"><div class="label">Employee</div><div class="value">${escapeHtml(profile.name)}</div></div>
@@ -408,7 +408,7 @@ export default function BPERForm() {
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       <div className="mb-7">
-        <h1 className="text-3xl font-bold text-gray-900">BPER Form</h1>
+        <h1 className="text-3xl font-bold text-gray-900">OptiNXT Form</h1>
       </div>
 
       {isLoadingProfile ? (
@@ -706,7 +706,7 @@ export default function BPERForm() {
                           Submission Confirmed
                         </h3>
                         <p className="mt-2 text-sm text-slate-500 max-w-2xl">
-                          Your BPER filing was submitted successfully and is now
+                          Your OptiNXT filing was submitted successfully and is now
                           available in Form Status for review.
                         </p>
                       </div>

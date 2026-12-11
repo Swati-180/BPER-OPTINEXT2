@@ -141,7 +141,7 @@ export default function InviteRegistration() {
 
     if (isExistingAccount) {
       if (!existingUserPassword) {
-        setMessage('Please enter your existing BPER account password to verify identity.');
+        setMessage('Please enter your existing OptiNXT account password to verify identity.');
         return;
       }
     } else {
@@ -207,11 +207,11 @@ export default function InviteRegistration() {
           <div className="absolute right-0 top-0 translate-x-4 -translate-y-4 w-36 h-36 bg-blue-600/10 rounded-full blur-2xl pointer-events-none" />
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#165BAA] to-[#1E73D1] flex items-center justify-center font-black text-white shadow-lg text-base">
-              BP
+              ON
             </div>
             <div>
               <h1 className="text-base font-extrabold tracking-tight text-white flex items-center gap-2">
-                BPER Platform
+                OptiNXT Platform
                 <span className="bg-blue-500/20 text-blue-200 border border-blue-400/40 text-[10px] px-2 py-0.5 rounded-full font-bold uppercase">
                   Account Activation
                 </span>
@@ -229,7 +229,7 @@ export default function InviteRegistration() {
             <div className="py-16 text-center space-y-4">
               <Loader2 className="w-10 h-10 text-blue-600 animate-spin mx-auto" />
               <p className="text-sm font-bold text-slate-700">Verifying your secure invitation link...</p>
-              <p className="text-xs text-slate-400">Validating cryptographic credentials with BPER platform</p>
+              <p className="text-xs text-slate-400">Validating cryptographic credentials with OptiNXT platform</p>
             </div>
           )}
 
@@ -247,7 +247,7 @@ export default function InviteRegistration() {
                 onClick={() => navigate('/login')}
                 className="w-full bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-10 rounded-xl font-bold transition-all shadow-sm"
               >
-                Go to BPER Login
+                Go to OptiNXT Login
               </button>
             </div>
           )}
@@ -261,14 +261,14 @@ export default function InviteRegistration() {
               <div>
                 <h2 className="text-lg font-black text-slate-900 tracking-tight">Account Activated Successfully!</h2>
                 <p className="text-xs text-slate-500 mt-1.5 max-w-sm mx-auto leading-relaxed">
-                  Your BPER account and authorized enterprise memberships are ready. You can now log in using your credentials.
+                  Your OptiNXT account and authorized enterprise memberships are ready. You can now log in using your credentials.
                 </p>
               </div>
               <button
                 onClick={() => navigate('/login')}
                 className="w-full bg-[#165BAA] hover:bg-[#124a8a] text-white text-xs h-10 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-sm"
               >
-                <span>Proceed to BPER Login</span>
+                <span>Proceed to OptiNXT Login</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -327,10 +327,10 @@ export default function InviteRegistration() {
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-800 space-y-1">
                   <p className="font-bold flex items-center gap-1.5">
                     <UserCheck className="w-4 h-4 text-amber-600" />
-                    Existing BPER Account Detected
+                    Existing OptiNXT Account Detected
                   </p>
                   <p className="text-[11px] text-amber-700 leading-relaxed">
-                    This email is already registered in BPER. Enter your existing password to verify ownership and link your new authorized role.
+                    This email is already registered in OptiNXT. Enter your existing password to verify ownership and link your new authorized role.
                   </p>
                 </div>
               ) : (
@@ -511,7 +511,7 @@ export default function InviteRegistration() {
       
       {/* Footer Branding */}
       <p className="text-[11px] text-slate-400 mt-6 text-center">
-        &copy; {new Date().getFullYear()} BPER Platform &middot; Enterprise Workforce & Process Governance
+        &copy; {new Date().getFullYear()} OptiNXT Platform &middot; Enterprise Workforce & Process Governance
       </p>
     </div>
   );

@@ -245,7 +245,7 @@ export function RequestActivityModal({ isOpen, onClose, onSuccess, department, t
           </div>
 
           <div className="rounded-xl bg-blue-50/70 p-3 text-xs text-blue-800 border border-blue-100">
-            <strong>Note:</strong> Submitting this request creates an independent review entry for admin approval. It will <em>not</em> alter your current BPER form draft or submit your monthly BPER form.
+            <strong>Note:</strong> Submitting this request creates an independent review entry for admin approval. It will <em>not</em> alter your current OptiNXT form draft or submit your monthly OptiNXT form.
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
