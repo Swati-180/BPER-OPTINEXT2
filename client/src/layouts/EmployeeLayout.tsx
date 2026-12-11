@@ -162,7 +162,7 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
               transition={sidebarTransition}
               className="w-12 h-12 rounded-full bg-[#0F243A] shadow-[0_6px_16px_rgba(0,0,0,0.35)] flex items-center justify-center shrink-0"
             >
-              <span className="text-[17px] font-bold tracking-tight text-[#4D89C9]">QG</span>
+              <span className="text-[17px] font-bold tracking-tight text-[#4D89C9]">ON</span>
             </motion.div>
             <motion.span
               animate={{
@@ -174,7 +174,7 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
               transition={labelTransition}
               className="font-medium text-[15px] tracking-tight text-white/90 overflow-hidden whitespace-nowrap"
             >
-              Quintes Global
+              <span className="text-[#FF7A45]">Opti</span><span className="text-[#6FA8DC]">NXT</span>
             </motion.span>
           </div>
         </div>
@@ -316,7 +316,7 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
             </Button>
             <div className="hidden md:block">
               <nav className="flex items-center text-xs font-medium text-gray-400 uppercase tracking-widest">
-                <span className="hover:text-[#165BAA] cursor-pointer transition-colors">BPER</span>
+                <span className="hover:text-[#165BAA] cursor-pointer transition-colors">OptiNXT</span>
                 <span className="mx-2">/</span>
                 <span className="text-gray-900">Employee Portal</span>
               </nav>
@@ -425,7 +425,7 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
             onStay={cancelLeave}
             onLeave={confirmLeave}
             title="Unsaved WDT Draft"
-            message="You have an in-progress BPER draft. If you leave now, the current step progress and added rows will be discarded and you will return to Step 1 when you come back."
+            message="You have an in-progress OptiNXT draft. If you leave now, the current step progress and added rows will be discarded and you will return to Step 1 when you come back."
           />,
           document.body
         )}
@@ -440,7 +440,7 @@ export default function EmployeeLayout({ children, user, onLogout }: EmployeeLay
               onLogout();
             }}
             title="Leave form draft?"
-            message="You are still working on the BPER form. Logging out will discard the in-progress draft and reset the form to Step 1 next time."
+            message="You are still working on the OptiNXT form. Logging out will discard the in-progress draft and reset the form to Step 1 next time."
           />,
           document.body
         )}

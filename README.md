@@ -1,10 +1,10 @@
 <div align="center">
-   <img src="https://quintesglobal.com/wp-content/uploads/2021/11/logo-quintesglobal-1.png" alt="QG Tools logo" width="220" />
+   <img src="client/public/optinext-logo.png" alt="OptiNXT logo" width="220" />
 
-   # QG Tools - BPER Platform
+   # OptiNXT - BPER Platform
 
    **BPER: Business Process and Efforts Review**  
-   **QG: Quintes-Global**
+   **OptiNXT: AI-Driven Workforce Intelligence and Optimization**
 
    A role-based platform to capture employee process effort data, standardize it through taxonomy mapping, and generate manager-ready operational analytics.
 </div>

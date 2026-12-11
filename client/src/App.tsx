@@ -63,10 +63,13 @@ function Logo() {
   return (
     <div className="flex flex-col items-center mb-4 md:mb-6">
       <img
-        src="https://quintesglobal.com/wp-content/uploads/2021/11/logo-quintesglobal-1.png"
-        alt="QG Tools"
+        src="/optinext-logo.png"
+        alt="OptiNXT"
         className="block h-14 md:h-16 w-auto object-contain"
       />
+      <p className="mt-2 text-center text-sm font-bold text-[#102846]">
+        AI-Driven Workforce Intelligence and Optimization
+      </p>
     </div>
   );
 }
@@ -176,11 +179,11 @@ function LoginPage({ onLogin }: { onLogin: (user: AppAuthUser) => void }) {
         <Card className="w-full border-none shadow-xl bg-card rounded-xl overflow-hidden">
           <CardHeader className="space-y-1 pb-4 pt-6 px-8">
             <div className="text-[11px] font-bold text-[#165BAA] uppercase tracking-wider mb-1">
-              BPER Platform
+              OptiNXT Platform
             </div>
             <CardTitle className="text-3xl font-bold text-[#1A1A1A]">Sign In</CardTitle>
             <CardDescription className="text-sm text-[#666666]">
-              Institutional access to BPER to start your session.
+              Institutional access to OptiNXT to start your session.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 px-8 pb-6">

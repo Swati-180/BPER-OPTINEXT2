@@ -329,7 +329,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
               transition={sidebarTransition}
               className="w-12 h-12 rounded-full bg-[#0F243A] shadow-[0_6px_16px_rgba(0,0,0,0.35)] flex items-center justify-center shrink-0"
             >
-              <span className="text-[17px] font-bold tracking-tight text-[#4D89C9]">QG</span>
+              <span className="text-[17px] font-bold tracking-tight text-[#4D89C9]">ON</span>
             </motion.div>
             <motion.span
               animate={{
@@ -341,7 +341,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
               transition={labelTransition}
               className="font-medium text-[15px] tracking-tight text-white/90 overflow-hidden whitespace-nowrap"
             >
-              Quintes Global
+              <span className="text-[#FF7A45]">Opti</span><span className="text-[#6FA8DC]">NXT</span>
             </motion.span>
           </div>
         </div>
@@ -487,7 +487,7 @@ export default function ManagerLayout({ children, user, onLogout }: ManagerLayou
             </Button>
             <div className="hidden md:block">
               <nav className="flex items-center text-xs font-medium text-gray-400 uppercase tracking-widest">
-                <span className="hover:text-[#165BAA] cursor-pointer transition-colors">BPER</span>
+                <span className="hover:text-[#165BAA] cursor-pointer transition-colors">OptiNXT</span>
                 <span className="mx-2">/</span>
                 <span className="text-gray-900">{isSuperAdmin ? 'Governance Workspace' : (isAdmin ? 'Admin Portal' : 'Manager Portal')}</span>
               </nav>

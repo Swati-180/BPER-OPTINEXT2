@@ -183,7 +183,7 @@ export default function Dashboard() {
           </div>
 
           <div className="mt-4">
-            <p className="text-xl font-bold text-[#111E38]">BPER Form Status</p>
+            <p className="text-xl font-bold text-[#111E38]">OptiNXT Form Status</p>
             <p className="text-xs font-bold uppercase tracking-[0.17em] text-[#8BA0BE] mt-2">
               Latest form: {latestSubmission ? buildDashboardFormId(latestSubmission.referenceId, latestSubmission.employee.employeeId) : 'Not submitted'}
             </p>
@@ -196,7 +196,7 @@ export default function Dashboard() {
               </p>
             ) : (
               <p className="text-sm leading-relaxed text-[#49607C]">
-                Fill your BPER submission from the Forms section to begin the submission cycle.
+                Fill your OptiNXT submission from the Forms section to begin the submission cycle.
               </p>
             )}
           </div>
@@ -346,7 +346,7 @@ export default function Dashboard() {
                 ) : filteredSubmissions.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-6 py-8 text-center text-sm text-slate-500">
-                      No submission activity yet in this login session. Submit your BPER form in Forms to populate this section.
+                      No submission activity yet in this login session. Submit your OptiNXT form in Forms to populate this section.
                     </td>
                   </tr>
                 ) : (
@@ -415,7 +415,7 @@ export default function Dashboard() {
           <div className="space-y-2">
             <h3 className="text-xl font-bold text-[#112240]">Need Assistance?</h3>
             <p className="text-sm leading-relaxed text-[#4E6684] max-w-md">
-              Our support team is available 24/7 for technical queries regarding the BPER submission portal.
+              Our support team is available 24/7 for technical queries regarding the OptiNXT submission portal.
             </p>
             <button
               type="button"

@@ -461,7 +461,7 @@ export default function UsersPage() {
 				<div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
 					<div className="space-y-1.5">
 						<h1 className="text-xl font-bold tracking-tight text-[#102B52]">Admin Users Management</h1>
-						<p className="text-xs text-[#4E6787]">Manage platform access and role assignments for BPER users.</p>
+						<p className="text-xs text-[#4E6787]">Manage platform access and role assignments for OptiNXT users.</p>
 					</div>
 
 					<div className="flex flex-wrap items-center gap-2">

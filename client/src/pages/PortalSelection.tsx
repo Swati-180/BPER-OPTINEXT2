@@ -30,7 +30,7 @@ const ROLE_CARDS: Record<RoleKey, { title: string; description: string; icon: an
   },
   employee: {
     title: 'Employee Portal',
-    description: 'Submit BPER forms, track status, and review your work profile.',
+    description: 'Submit OptiNXT forms, track status, and review your work profile.',
     icon: UserRound,
     destination: '/admin/projects?role=employee',
   },
@@ -158,7 +158,7 @@ export default function PortalSelectionPage() {
     <div className="min-h-screen bg-[#EAF2FB] px-4 py-10 flex items-center justify-center">
       <div className="w-full max-w-6xl">
         <div className="mb-6 text-center">
-          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#5E7EA6]">BPER Platform</p>
+          <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#5E7EA6]">OptiNXT Platform</p>
           <h1 className="mt-2 text-4xl font-bold tracking-tight text-[#102846]">Choose your portal</h1>
           <p className="mt-2 text-sm text-[#607A9A]">Select the workspace you want to open for this session.</p>
         </div>

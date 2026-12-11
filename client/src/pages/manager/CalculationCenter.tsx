@@ -425,10 +425,10 @@ export default function CalculationCenter() {
               </span>
             </div>
             <h1 className="mt-2 text-2xl font-bold text-[#0F2649] tracking-tight">
-              BPER Platform Calculation Center
+              OptiNXT Platform Calculation Center
             </h1>
             <p className="mt-1 text-xs text-[#5C7799] max-w-3xl leading-relaxed">
-              Centralized mathematical reference, formula library, and data pipeline documentation for the Quintes Global BPER platform. Every rule, divisor, and threshold documented below is cross-verified directly against active backend controllers and frontend consumers.
+              Centralized mathematical reference, formula library, and data pipeline documentation for the OptiNXT Platform. Every rule, divisor, and threshold documented below is cross-verified directly against active backend controllers and frontend consumers.
             </p>
           </div>
 
